@@ -2,8 +2,12 @@
 
 One page: what is verified, what is not, and the order to do things in. The
 step-by-step sheets are [`HARDWARE_TEST.md`](HARDWARE_TEST.md) (robot tests by
-gamepad) and gemini_pupper's `skate/DEMO.md` (the voice demo runbook, branch
-`skate-voice`). This page does not replace them.
+gamepad) and [`../gemini_pupper/skate/DEMO.md`](../gemini_pupper/skate/DEMO.md)
+(the voice demo runbook). This page does not replace them.
+
+Gemini Pupper lives in this repo, in [`../gemini_pupper/`](../gemini_pupper/).
+It is a copy of the `skate-voice` branch of its own repo; run it from that
+folder on the robot.
 
 ## What is verified, and how
 

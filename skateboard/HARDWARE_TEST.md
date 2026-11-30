@@ -401,7 +401,9 @@ not select it; use one that has.
 
 Setup, by Ethan on the robot:
 
-- [ ] `git pull` the `skate-voice` branch of gemini_pupper on the robot. The
+- [ ] Get Gemini Pupper onto the robot: it is the `gemini_pupper/` folder of
+      this repo (`git pull` this repo there), the same code as the
+      `skate-voice` branch of the gemini_pupper repo. The
       robot's copy may be ahead of the Mac snapshot: merge, do not overwrite.
 - [ ] `python3 lab/test.py skate` on the robot: all checks pass.
 - [ ] `policy:` in `skate/skate.yaml` names the catalogue entry to run
