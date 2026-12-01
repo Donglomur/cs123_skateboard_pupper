@@ -1,0 +1,14 @@
+{
+  "version": 1,
+  "controller": "board_aware_host_contract4_support_v1",
+  "files": {
+    "src/mount_board_aware.hpp": "ce7a7e80deb802aa8c34c79426ef3b749735157df9a4ddb1d2cfa72eb83cb88d",
+    "src/mount_handoff.hpp": "81f053196684108eadfa36945b775bda27ae8cdecbfabd7edf170a0e292c8460",
+    "src/mount_reference.hpp": "458d4368799939828cc2a6bb6f6fa6f248776853606b97a56036fdee764ecd79",
+    "mount_policy_validation.py": "47fec4fbf5e13bda05053d7faac8e5f79a9f9642f8014b545d1c24e8abc6ef4d"
+  },
+  "rider_sha256": {
+    "v6": "d7164e00aeb5bfb67e7744c45ad149698af89ce21866f337a9e82c874c0d09d1",
+    "v13": "578da7ab20babf954f22545f914e1412768ba203578db89d673a9a790435d016"
+  }
+}

@@ -166,8 +166,11 @@ readiness triggers the actual C++ 0.5 s target blend; neutral-stick arming follo
 Qualification requires ten seconds of neutral retention after RIDING, tested
 separately with the real v6 and v13 actors in the free-board floor-start plant.
 
-The host implementation includes freshness, cadence and fault checks, but no
-physical simulation of this new controller pairing has passed yet. The ROS
+The [portable simulator launcher](deploy/BUTTON_HANDOFF_SIM.md) exercises this
+software-button sequence with explicit policy and companion paths. Its 900-step
+untrained timeout control matches the corrected frozen harness physically; no
+mounting or rider-handoff success has passed yet. The host implementation also
+checks freshness, cadence and faults. The ROS
 launch path currently rejects contract 4 because the board estimator/subscriber
 is absent. There is no hardware or ROS qualification, and no robot launch recipe
 is implied by the simulation commands above.

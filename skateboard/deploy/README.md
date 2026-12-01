@@ -63,6 +63,9 @@ Historical single-world results are unaffected. See
 [nominal handoff evidence](MOUNT_REFERENCE.md#nominal-scripted-baseline-evidence)
 for the measured scope and remaining limits.
 
+For the headless simulator command and recorded software-button events, see
+[BUTTON_HANDOFF_SIM.md](BUTTON_HANDOFF_SIM.md). It does not start ROS or a robot.
+
 ## One-time setup
 
 Review the patch and apply it to your companion checkout. Resolve any local

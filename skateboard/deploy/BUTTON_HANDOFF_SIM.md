@@ -1,0 +1,136 @@
+# Simulate the mounting buttons and rider handoff
+
+`skateboard/tools/button_mount.py` runs one nominal MuJoCo trial using a
+board-aware mount JSON and the actual capped v6 or v13 rider. The companion's
+C++ host controller handles Square, readiness, fresh L1, target blending and
+history transfer. It does not start ROS or connect to a robot.
+
+You need this repository's CPU simulation environment, a C++17 compiler, the
+matching board-aware companion patch, and a **full `floor_free` contract-4
+mount export**. Partial curriculum checkpoints are rejected. No qualified
+mounting weights are supplied by this command.
+
+## Check, then run
+
+Run from the simulator repository. Paths may be relative to your current
+directory; the command resolves them before setup.
+
+```bash
+python3 skateboard/tools/button_mount.py \
+  --deploy-repo ../pupper_gait_deploy \
+  --mount /path/to/floor_free/policy.json \
+  --rider skateboard/policies/split_steer_v6_max0.3_policy.json \
+  --output outputs/mount-to-v6 \
+  --check
+```
+
+`--check` validates the source version, policy contract, rider identity and
+paths. It does not compile, create a cache or output directory, import the
+simulator, or step physics. The companion files must match
+`board_handoff/controller_contract.json`; a mismatch means the matching patch
+must be applied separately. The command never installs or patches anything.
+
+To run the headless software-button sequence in the repository's CPU environment:
+
+```bash
+uv run --frozen --extra cpu python skateboard/tools/button_mount.py \
+  --deploy-repo ../pupper_gait_deploy \
+  --mount /path/to/floor_free/policy.json \
+  --rider skateboard/policies/split_steer_v6_max0.3_policy.json \
+  --output outputs/mount-to-v6 \
+  --buttons auto
+```
+
+For v13, select `split_steer_v13_max0.3_policy.json` and a different output
+directory. Both rider files are checked by their exact content hashes. Use
+`--sim-repo /path/to/cs123_skateboard_pupper` when running the command from a
+separate package checkout. An existing output directory is never overwritten.
+The runtime sets `FORCE_CPU=1` before simulator imports, requests the native
+CPU backend, and limits Torch to two threads.
+
+The bridge compiles only on an actual run. Its cache defaults to
+`$XDG_CACHE_HOME/pupper-board-handoff` or `~/.cache/pupper-board-handoff`.
+`--cache-dir /path/outside/the/source/trees` overrides it. Cache keys include
+the selected C++ headers, compiler, flags and platform; cache publication is
+locked and atomic. Source directories receive no build products.
+
+## What the buttons do
+
+The event clock starts with one second of physical HOME settling. Square then
+captures measured joint positions. The controller holds that target for two
+seconds at kp7.5/kd.25, starts mount inference, and fades physical targets in
+over two seconds at kp5.5/kd.25. The original fifteen-second mount deadline
+starts with inference and continues during fade. Native cadence is 50 Hz over
+4 ms physics steps.
+
+Readiness requires fresh board/support data, all four qualified supports and
+the unchanged proprioceptive dwell. In `--buttons auto`, a **simulated operator**
+also verifies the full physical placement criterion for 1.5 seconds before
+issuing one fresh L1 press after READY. This does not enable the C++ automatic
+handoff option or relax the physical criterion.
+
+The actual selected rider starts on the accepted L1 tick, with a 0.5-second
+blend from the latched physical target. Mount history is 67×4 oldest-first;
+the independent measured rider history is 48×20 newest-first. Every retained
+rider frame is remapped, all reference slots are cleared, and previous actions
+describe the issued clipped/blended target. The rider must finish blending
+before the deadline, complete a new 0.3-second neutral dwell, and retain all
+physical support/alignment, joint-limit and saturation criteria for ten seconds
+after RIDING. The original fifteen-second audit is scored separately.
+
+For explicit reproducible software presses, supply `--buttons events --events
+buttons.json`. The JSON format is:
+
+```json
+{
+  "version": 1,
+  "events": [
+    {"time_s": 1.0, "button": "square", "pressed": true},
+    {"time_s": 1.02, "button": "square", "pressed": false},
+    {"time_s": 12.0, "button": "l1", "pressed": true},
+    {"time_s": 12.02, "button": "l1", "pressed": false}
+  ]
+}
+```
+
+The L1 times above illustrate the format; they are not a validated timing for
+any mount. Set the times for the sequence being tested. Events must be on the
+20 ms grid, use exactly one Square rise at 1.0 s, and change the button level.
+Held and early L1 presses pass unchanged to C++ and cannot become a later fresh
+edge. An accepted press lacking the full physical confirmation evidence fails
+the trial. An `estop` press ends the trial; releasing it does not retry. This
+first CLI has no interactive gamepad or keyboard steering.
+
+## Outputs and limits
+
+Each attempt writes `manifest.json`, `attempt.json`, `report.json`, a per-step
+`trace.jsonl`, and mount/rider `actor_inputs.npz` when runtime setup reaches
+those stages. Setup failures still produce a failure report and consume that
+output directory. The manifest records policy/source hashes, button sequence,
+seed and budgets; the report records the compiled bridge, package versions,
+event acceptance, physical predicates, counters and runtime. Changed inputs
+cannot produce a PASS. Ctrl-C stops the attempt and preserves available evidence.
+
+`--max-wall-seconds` defaults to 300 seconds including setup; each trial is also
+capped at 1,400 control steps and 7,000 physics steps. No automatic retry or
+policy selection occurs. These counters include HOME settling and measured
+hold. The runtime observes through the later of the original 15-second audit
+and ten seconds after RIDING; its plant timeout is one control step later,
+so an early handoff cannot truncate the original audit. The command uses simulator-derived board pose and
+support measurements, retains the canonical configured IMU latency exactly
+once, and supplies neutral rider commands. It establishes neither randomized
+robustness, general steering, actual ROS timing, nor hardware readiness.
+
+A registered native comparison exercised the complete startup and 15-second
+attempt with an explicitly untrained constant-stance control. All 900 control
+steps and saved actor-input arrays matched the corrected frozen harness exactly.
+Both timed out without deck support or a handoff, with no joint-limit violations
+or saturation. The original strict comparator reported FAIL because its budget
+metadata used integer `300` versus float `300.0`; a separate read-only comparison
+found no other shared-report or physical-trace difference. That strict result is
+preserved. Coverage is MOUNTING only: READY, L1 transfer, rider inference and
+retention still require validation with a successful mounting policy.
+
+Host/interface tests and a successful `--check` do not establish mounting or
+handoff success. The initial zero-step harness failure and its termination-buffer
+repair are preserved in the experiment record.
