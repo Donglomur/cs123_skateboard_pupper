@@ -26,16 +26,26 @@ below). Sim first, then robot.
 - [ ] Fit test with the robot powered off (SIM2REAL "Plan before the first real
       run", step 2).
 
-Deploy: install the local file named in each test, from `policies/`. Copy it
-to the robot, then in `~/pupper_gait_deploy` run
-`python3 download_policy.py --file <file> --output policies/test_policy.json`
-and `./deploy.sh`. Press square to start the policy; right-stick press is the
-e-stop. Tests 4 and 5 need the capped `*_max0.3_policy.json` files; tests 1
-and 2 use the `_policy.json` files. Do not use `./deploy.sh mjlab/<run>` for
-these tests: it fetches the run's W&B export, which is not the capped file. The
-file table and commands are in [`SIM2REAL.md`](SIM2REAL.md) ("Plan before the
-first real run"). The robot-side commands have not yet been run with a skate
-policy. Do not improvise other commands.
+Deploy: install the local file named in each test, from `policies/`. On the
+robot the policy files are in `~/gemini_pupper/skate/policies/` after a
+`git pull`. Install one with these commands, verified on the robot on
+2026-11-30:
+
+```
+cd ~/pupper_gait_deploy
+cp <file> policies/test_policy.json
+./deploy.sh
+```
+
+`download_policy.py --file` is for W&B runs. Press square to start the policy;
+right-stick press is the e-stop. Tests 4 and 5 need the capped
+`*_max0.3_policy.json` files; tests 1 and 2 use the `_policy.json` files. Do
+not use `./deploy.sh mjlab/<run>` for these tests: it fetches the run's W&B
+export, which is not the capped file. The file table is in
+[`SIM2REAL.md`](SIM2REAL.md) ("Plan before the first real run"); its install
+command there is the old one, so use the commands above. Do not improvise
+other commands. Ride length and the reset after an e-stop are in
+[`DEMO_PREP.md`](DEMO_PREP.md).
 
 Stop any test at once if: a foot slips off the deck edge, a joint buzzes or
 shakes, the robot leans past the hands, or anything smells hot.

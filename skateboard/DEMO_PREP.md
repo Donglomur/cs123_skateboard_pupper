@@ -13,9 +13,9 @@ folder on the robot.
 
 | Thing | Sim | Desk (fake robot) | Real robot |
 | --- | --- | --- | --- |
-| Steer v6 ride and carve | 16 of 16 audit rows | n/a | 2026-11-26: rolled the board forward on carpet for a whole clip, by gamepad. Not measured. |
-| Steer v10 (carpet drag) | 18 of 21 audit rows; 0.96 of asked speed at 6x wheel drag, 0.58 at 10x | n/a | 2026-11-26: rolled the board forward on carpet for a whole clip, by gamepad. Not measured. |
-| Steer v13 (holds its line better) | 18 of 21 audit rows; 20 of 21 steering runs; 25 s drift 16.8 cm mean, 41.4 cm worst (v10: 29.0, 84.7) | n/a | Never run. |
+| Steer v6 ride and carve | 16 of 16 audit rows | n/a | 2026-11-26: rolled the board forward on carpet for a whole clip, by gamepad. 2026-11-30: ran by gamepad. Not measured. |
+| Steer v10 (carpet drag) | 18 of 21 audit rows; 0.96 of asked speed at 6x wheel drag, 0.58 at 10x | n/a | 2026-11-26: rolled the board forward on carpet for a whole clip, by gamepad. 2026-11-30: ran by gamepad; Ethan judged it the best of the three; on long rides it fell off within 30 s. Not measured. |
+| Steer v13 (holds its line better) | 18 of 21 audit rows; 20 of 21 steering runs; 25 s drift 16.8 cm mean, 41.4 cm worst (v10: 29.0, 84.7) | n/a | 2026-11-30: ran by gamepad. Not measured. |
 | Voice skate tools (start, forward, turn, stop, end) | n/a | 629 checks pass, including the whole demo scripted for each of the three policies | Never run. |
 | Stop, Disconnect, gamepad e-stop, tip-over on the board | n/a | Covered, including tests that fail when each one is deliberately broken | Never run through Gemini Pupper. |
 
@@ -37,6 +37,99 @@ estimates.
   middle line (one ahead of the middle, one behind), right feet on the floor.
   The 2026-11-24 failure was placement, not the policy.
 
+## Ride length
+
+By gamepad, ride at most 10 s at a time. Then put the stick back to zero and
+check the left feet. If either has moved more than about 2 cm along the deck,
+press the e-stop, lift Pupper and place it again (see "Reset after an e-stop"
+below).
+
+Why: the left (deck) feet creep along the deck toward the nose. On 2026-11-30
+the robot fell off the board in under 30 s on long rides. Sim shows the same
+creep, slower: in a 60 s sim ride with steer v10 no board was lost, but the
+worst board's feet had slid 7.19 cm of the 8 cm limit. The policy cannot see
+the board, so it cannot re-centre the feet, and a zero command does not
+re-centre them either. The real creep rate is not established.
+
+Voice already caps this: one command lasts at most 5 s, and at most 10 s of
+riding can be queued (`skate.yaml`).
+
+## Reset after an e-stop
+
+After the gamepad e-stop (right-stick press) the motors go limp with light
+damping, so the legs are left tangled. This is the reset for the gamepad
+`./deploy.sh` flow, before pressing square again. The voice app has its own
+steps (`skate/DEMO.md`).
+
+What the buttons do: options releases the e-stop and re-activates the last
+controller. Square starts the skate policy: it eases the legs in a straight
+line, joint by joint, from wherever they are to the split pose over 2 s, then
+fades the policy in over 2 s. Nothing holds the pose after that.
+
+### Today, no change
+
+1. Hold Pupper in the air, off the board.
+2. Untangle the legs roughly by hand.
+3. Press options to release the e-stop, then press square.
+4. The legs reach the split pose at 2 s and the policy is fully on at 4 s.
+   Place Pupper on the board inside the first 2 s.
+
+Options re-activates the last controller, so the ease may start on options,
+before square. Keep Pupper in the air from step 1 on. Whether square is
+still needed after options is not established.
+
+### Proposal, not applied: triangle as a "split hold"
+
+This needs Ethan's and a TA's OK. It has not been applied or tested. It
+changes the robot's own config, `~/pupper_gait_deploy/config.yaml`, not
+anything in this repo.
+
+Point triangle's `neural_controller` slot at the same skate policy as square,
+with a fade-in so long that the policy never comes on. Triangle then eases the
+legs to the split pose over 5 s and holds it there.
+
+```yaml
+neural_controller:
+  ros__parameters:
+    init_kps: [5.5, 5.5, 5.5, 5.5, 5.5, 5.5, 5.5, 5.5, 5.5, 5.5, 5.5, 5.5]   # was 7.5
+    init_duration: 5.0                 # was 2.0
+    fade_in_duration: 1000000.0        # was 2.0
+    model_path: "$(find-pkg-share neural_controller)/launch/test_policy.json"  # same JSON as square
+```
+
+The controller reads these when it starts, so relaunch after the edit. The
+"was" values come from a copy of the robot's config that may be out of date:
+the installed config is not established. Read it on the robot first.
+
+Flow:
+
+1. Press the e-stop.
+2. Hold Pupper in the air, off the board.
+3. Press triangle: the legs ease to the split pose over 5 s, then hold.
+4. Wait 5 s.
+5. Place Pupper on the board.
+6. Press square: it eases again from almost the same pose, then fades the
+   policy in.
+
+Triangle then no longer walks (it is the legacy walk today). Keeping the walk
+would need a fifth controller instead: a copy of square's section, listed in
+`switch_button_indices` and `controller_names`, with a spawner in `launch.py`.
+
+Risks:
+
+- The ease is a straight line in joint space. Out of a tangle it can sweep a
+  leg through another or the body. Do it in the air, off the board.
+- The tilt and topic e-stop checks are skipped during the ease. The gamepad
+  e-stop still works.
+- How stiff the hold is at kp 5.5 under load is not measured.
+- The tilt e-stop (`max_body_angle` 1.5) can fire while Pupper is carried.
+- The right feet sit 14.5 cm and the left feet 6.4 cm below the body. Held
+  too low, the left feet touch first and can push the board away.
+- A second copy of the big policy JSON slows launch (the spawner times out
+  at 120 s).
+
+Cost: about 0.5 h plus a relaunch.
+
 ## Test session (before Demo Day), in this order
 
 Every step that moves the robot needs Ethan's OK right then, and a TA's OK
@@ -52,7 +145,7 @@ before the first run of any policy file new to the robot.
 4. **Gamepad, steer v13**, only with a TA's OK for the new file. Look for a
    straighter line than v10. A slow steady curve with the stick centred may be
    IMU yaw drift: note the direction and size.
-5. **Voice, steer v6** (test 6 and `skate/DEMO.md`), only after step 2 has
+5. **Voice, steer v10** (test 6 and `skate/DEMO.md`), only after step 3 has
    passed. This is the first time the skate tools run on the robot, so treat
    it as a hardware test: a hand on the harness the whole time, the gamepad in
    a second person's hands.
@@ -63,8 +156,8 @@ before the first run of any policy file new to the robot.
 
 - Run `skate/DEMO.md` top to bottom. Its "Before the day" list is the
   checklist; its "Script" is what to say.
-- Default policy is `steer_v6`. `steer_v10` and `steer_v13` are options in the
-  catalogue; `steer_v13` is marked sim only until step 4 passes.
+- Default policy is `steer_v10`, Ethan's pick after the 2026-11-30 gamepad
+  runs. `steer_v6` and `steer_v13` are options in the catalogue.
 - Two people: one holds the harness and places Pupper, one holds the gamepad.
 
 ## Five things to remember at the robot
@@ -85,7 +178,7 @@ before the first run of any policy file new to the robot.
 - Skipped: any robot run; measuring real carpet drag, speed or drift; a
   backward gait.
 - Assumed: Demo Day floor is unknown, so both a low-drag (v6) and a
-  carpet-trained (v10) policy stay ready; `steer_v6` stays the default until
-  the test session says otherwise.
-- Issues: the voice tools and steer v13 have never run on the robot; whether
+  carpet-trained (v10) policy stay ready; `steer_v10` is the default since
+  the 2026-11-30 gamepad runs.
+- Issues: the voice tools have never run on the robot; whether
   the castle end is the nose on the real board is not recorded anywhere.

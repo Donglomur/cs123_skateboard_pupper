@@ -21,10 +21,14 @@ Read this first:
   measured on the robot.
 - What has happened on the robot so far: on 2026-11-26, driven by gamepad
   (not through Gemini Pupper), steer v6 and steer v10 each rolled the board
-  forward on carpet for a whole clip. Nothing was measured.
+  forward on carpet for a whole clip. On 2026-11-30 steer v6, v10 and v13
+  all ran by gamepad, and Ethan judged v10 the best; on long rides it fell
+  off within 30 s. Nothing was measured.
 - The board drifts sideways over long rides in sim (tens of cm in 25 s).
   In the 2026-11-26 gamepad clips the board went forward and a bit to one
-  side; nothing was measured. Keep rides short.
+  side; nothing was measured. The left feet also creep along the deck
+  toward the nose. Keep rides short (pupper-mjlab's
+  `skateboard/DEMO_PREP.md`, "Ride length").
 - The gamepad e-stop (right-stick press) outranks everything. One person
   holds it, one keeps a hand on the harness, the whole time.
 
@@ -40,11 +44,12 @@ Read this first:
       is given or recorded: confirm that with the TA, and write down who
       gave it, when, and for which file.
 - [ ] **`policy:` in `skate.yaml`** names the policy for the demo
-      (`steer_v6` now). See "Changing policy". Steer v6 is the one to run
-      first; steer v10 is provisional; steer v13 has only run in simulation
-      and has never run on the robot. Before steer v13 is selected for
-      voice, it must pass the gamepad ride test (test 5 of pupper-mjlab's
-      `skateboard/HARDWARE_TEST.md`) with a TA's OK.
+      (`steer_v10` now: Ethan judged it the best of the three on the robot
+      by gamepad on 2026-11-30). See "Changing policy". Steer v6 and steer
+      v13 are options. Steer v13 has run on the robot only by gamepad, and
+      its ride test is not recorded as passed. Before steer v13 is selected
+      for voice, it must pass the gamepad ride test (test 5 of
+      pupper-mjlab's `skateboard/HARDWARE_TEST.md`) with a TA's OK.
 - [ ] **`python3 lab/test.py skate` passes**, on the robot's copy of the
       repo, after the last `git pull`.
 - [ ] pupper-mjlab's `skateboard/HARDWARE_TEST.md` says voice control (its
@@ -57,9 +62,9 @@ Read this first:
       that end first. The sheet says no doc tells that end on the real board
       beyond that name, so check which end has the castle picture before you
       place Pupper.
-- [ ] The surface. Carpet is the only surface steer v6 and steer v10 have
-      rolled the board on; steer v13 has never run on the robot. Test 6 of
-      the sheet asks for 4 m of clear floor ahead.
+- [ ] The surface. Carpet is the only surface steer v6 and steer v10 are
+      recorded rolling the board on. Test 6 of the sheet asks for 4 m of
+      clear floor ahead.
 - [ ] The Gemini key is set up on the robot (`robot/setup.sh` saves it; see
       the README). Never in this repo.
 - [ ] A gamepad connected to Pupper, for its e-stop.
@@ -85,10 +90,10 @@ Read this first:
    says to stop the robot software and start it again. It cannot see a
    policy file replaced under the same name, so stop first anyway.
 3. Open http://localhost:8000/system/status in a browser tab (a read-only
-   GET). Its `skate` block should read, for steer v6:
+   GET). Its `skate` block should read, for steer v10:
 
    ```
-   "skate": {"installed": true, "policy": "steer_v6", "tested": "robot 2026-11-26: ...",
+   "skate": {"installed": true, "policy": "steer_v10", "tested": "robot 2026-11-30: ...",
              "error": null, "controller": "inactive"}
    ```
 
@@ -183,19 +188,19 @@ These are `travel_m_per_s × 3`, `turn_deg_per_s.gentle × 3` and `coast_m` from
    `placed=false`, the tool refuses and gives the placement text. The reply
    is "start skating queued"; Pupper eases into the stance (about 4 s) and
    balances without rolling. Asked for status, Gemini hears "skating (policy
-   steer_v6)".
+   steer_v10)".
 4. **"Go forward."** Gemini should ask whether the path is clear, unless you
    just said so. Pupper pushes for 3 s at 0.3 m/s, then stops pushing. The
    reply ends with "Estimate from simulation, not measured: about 0.9 m
-   forward, then the board rolls on about 0.1 m. Pupper cannot see
-   obstacles: a person must keep the path clear." (steer v6; for steer v10
-   and steer v13 the roll is 0.2 m: see the table above). Gemini should say
+   forward, then the board rolls on about 0.2 m. Pupper cannot see
+   obstacles: a person must keep the path clear." (steer v10 and steer v13;
+   for steer v6 the roll is 0.1 m: see the table above). Gemini should say
    "about".
 5. **"Turn left gently."** A gentle carve: Pupper rides forward at 0.3 m/s
    and leans left (a yaw command of 0.15 rad/s). If Gemini leaves the time
    out it is 3 s, and the reply says "about 0.9 m forward, curving left by
-   about 3 degrees" (steer v6 and steer v13) or "... about 2 degrees"
-   (steer v10). It is a wide, slow curve, not a corner: expect the heading to move only a few degrees. If the board
+   about 2 degrees" (steer v10) or "... about 3 degrees" (steer v6 and
+   steer v13). It is a wide, slow curve, not a corner: expect the heading to move only a few degrees. If the board
    rides dead straight, write it down; do not raise the carve.
 6. **"Stop."** Gemini calls `stop` first. Pushing stops; the board has no
    brake and rolls on a little. Pupper stays in skate mode, balancing.
@@ -264,8 +269,8 @@ lying down. "Walk forward" on the board is a good thing to show.
 - **The board does not roll.** The repo has no fix for this; these are
   checks, not known causes: the placement (left feet on the deck centre
   line, body beside the board), Pupper facing the castle end, the trucks,
-  and the floor (steer v6 and steer v10 have only rolled the board on
-  carpet; steer v13 has never run on the robot). Do not
+  and the floor (steer v6 and steer v10 are recorded rolling the board
+  only on carpet). Do not
   raise the speed, the carve or the gains: the limits in
   `robot/skateboard.py` are ceilings, and `skate.yaml` can only go lower.
 
@@ -281,9 +286,10 @@ Stop testing and let the motors cool if Pupper is hot or a motor faults.
    cannot come off first, a person holds it before `stop.sh`, because the
    legs go limp.
 2. In the robot's copy of the repo, set `policy:` in `skate/skate.yaml` to
-   another name under `policies:`. Steer v13 has never run on the robot:
-   select it only after it has passed the gamepad ride test (test 5 of
-   pupper-mjlab's `skateboard/HARDWARE_TEST.md`) with a TA's OK.
+   another name under `policies:`. Steer v13 has run on the robot only by
+   gamepad, and its ride test is not recorded as passed: select it only
+   after it has passed the gamepad ride test (test 5 of pupper-mjlab's
+   `skateboard/HARDWARE_TEST.md`) with a TA's OK.
 3. With the student's OK, given right then: `robot/stop.sh`, then
    `robot/start.sh`. Both, always: `start.sh` alone, with the stack still
    up, restarts only the server and leaves the old policy in the skate
@@ -300,12 +306,12 @@ before its first run on the robot.
 | | steer_v6 | steer_v10 | steer_v13 |
 | --- | --- | --- | --- |
 | File | `policies/split_steer_v6_max0.3_policy.json` | `policies/split_steer_v10_max0.3_policy.json` | `policies/split_steer_v13_max0.3_policy.json` |
-| On the robot (`tested`) | 2026-11-26: rolled forward on carpet by gamepad; not measured | 2026-11-26: rolled forward on carpet by gamepad; not measured | sim only: not run on the robot |
+| On the robot (`tested`) | 2026-11-30: ran by gamepad; v10 judged better; not measured | 2026-11-30: ran by gamepad, judged best of v6, v10, v13; fell off within 30 s on long rides; not measured | 2026-11-30: ran by gamepad; v10 judged better; not measured |
 | Through Gemini Pupper | never | never | never |
 | Sim: travel | 0.29 m per second of riding | 0.30 m per second of riding | 0.29 m per second of riding |
 | Sim: turn, gentle / medium / hard | 1.1 / 1.4 / 2.2 degrees per second | 0.8 / 0.9 / 1.1 degrees per second | 1.1 / 1.1 / 1.4 degrees per second |
 | Sim: roll after the last push | 0.1 m | 0.2 m | 0.2 m |
-| Note | the one to run first | provisional: missed its sim bar at x10 wheel drag | provisional, sim only: holds its line better (sideways drift over a 25 s ride about half as wide as v10's, still to one side); never run on the robot; must pass the gamepad ride test (test 5 of the hardware sheet) with a TA's OK before it is selected for voice, and needs the student's OK before its first run |
+| Note | an option; the first one run on the robot | the default; missed its sim bar at x10 wheel drag | provisional: holds its line better in sim (sideways drift over a 25 s ride about half as wide as v10's, still to one side); run on the robot only by gamepad; must pass the gamepad ride test (test 5 of the hardware sheet) with a TA's OK before it is selected for voice |
 
 Not tested on any of them: steering on the robot, any distance or turn, a hard
 floor, the voice tools.

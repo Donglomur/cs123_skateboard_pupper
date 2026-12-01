@@ -1502,11 +1502,14 @@ def _safe(d: Path):
 async def skate_catalogue() -> None:
     print("Skate: the policy catalogue in skate.yaml, and a bad config turns skate mode off")
     real = load_skate()
-    check("the repo's skate/skate.yaml selects steer_v6", real is not None and real.name == "steer_v6", f"got {real}")
-    check("... its policy file is policies/split_steer_v6_max0.3_policy.json, and it is there", real is not None
-          and real.policy_path.as_posix().endswith("policies/split_steer_v6_max0.3_policy.json")
+    check("the repo's skate/skate.yaml selects steer_v10",
+          real is not None and real.name == "steer_v10", f"got {real}")
+    v10_file = "policies/split_steer_v10_max0.3_policy.json"
+    check(f"... its policy file is {v10_file}, and it is there", real is not None
+          and real.policy_path.as_posix().endswith(v10_file)
           and real.policy_path.exists(), f"got {real and real.policy_path}")
-    check("... and it says what it has done on the robot", real is not None and real.tested.startswith("robot 2026-11-26"),
+    check("... and it says what it has done on the robot",
+          real is not None and real.tested.startswith("robot 2026-11-30"),
           f"got {real and real.tested!r}")
 
     spec = yaml.safe_load((skateboard.SKATE_DIR / "skate.yaml").read_text())
