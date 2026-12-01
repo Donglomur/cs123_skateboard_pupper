@@ -588,6 +588,76 @@ command: 0 resets. A pass is exported as `split_back_v1_*` with `vx` clipped
 to [-0.3, 0]; on the robot it is its own `test_policy.json`, never mixed with
 the forward policy in one ride.
 
+## Task 8: charge the unloaded deck foot (steer v17, "Grip")
+
+Added 2026-11-30 after the mid-run checks (see the ledger): the Long run at
+60% was worse than v10 on the 60 s ride, and every uphill fall of the Slope
+run at 62% is `board_slid`, late in the ride. Both are the deck-foot creep.
+Charging the creep rate harder did not help, because the policy cannot sense
+where it stands along the deck. This task charges the cause instead. The
+config comments record the mechanism (steer v6): when one right foot pushes
+alone, the deck foot on the same end drops to 1 to 2 N and scuffs about 5 mm,
+and about 1 mm of that stays each stride. A foot that keeps its load does not
+scuff.
+
+**Files:**
+- Modify: `src/mjlab/tasks/pupper_skate/mdp/rewards.py` (new term),
+  `src/mjlab/tasks/pupper_skate/mdp/__init__.py` if terms are exported there
+- Modify: `src/mjlab/tasks/pupper_skate/pupper_skate_split_env_cfg.py`,
+  `src/mjlab/tasks/pupper_skate/config/__init__.py`,
+  `skateboard/tools/make_notebook.py` and the regenerated notebook
+- Test: `tests/test_pupper_skate_split.py`, `tests/test_skate_notebook.py`
+
+**Interfaces, produces:**
+- `mdp.deck_foot_unloaded(env, sensor_name: str, min_load: float) -> torch.Tensor`:
+  per env, the sum over the deck feet of
+  `clamp((min_load - normal_force) / min_load, 0, 1)`, so 0 when both deck
+  feet carry at least `min_load` newtons and 2 when both are in the air. Use
+  the deck feet's existing contact sensor (the one `feet_on_deck` reads) and
+  its normal force against the deck; if that sensor does not expose a force,
+  add the field to it rather than a second sensor.
+- `DECK_FOOT_MIN_LOAD = 4.0` (N) and `DECK_FOOT_UNLOADED_WEIGHT = -2.0`.
+- `pupper_skate_split_grip_env_cfg(play: bool = False) -> ManagerBasedRlEnvCfg`
+  = `pupper_skate_split_course_env_cfg(play, slope=True)` plus the reward
+  term `deck_foot_unloaded` at `DECK_FOOT_UNLOADED_WEIGHT`.
+- Task id `Mjlab-SkateSplit-Steer-Grip-Pupper-v3`.
+- The notebook's reward table must give the Grip task
+  `deck_foot_unloaded: -2.0` and must not add the term to any other task
+  (the table sets weights by name, so a weight listed for every steer task
+  would be wrong; follow how the table already branches on the task name).
+
+- [ ] **Step 1: failing tests.**
+  - The term: with hand-set forces (patch or stub the sensor data the way the
+    existing reward tests in this file do) both feet at or above 4 N give 0;
+    one at 2 N gives 0.5; one at 0 N and one at 8 N give 1.0; both at 0 give
+    2.0.
+  - Config: the Grip task has the term at -2.0 with `min_load` 4.0; every
+    other reward, termination and event equals the Slope task's (training
+    and play); steer, Long, Slope and Back configs do not have the term; the
+    task id is registered; the notebook offers it and its weight table gives
+    the Grip task -2.0 for the term and leaves the other tasks' tables as
+    they were.
+- [ ] **Step 2:** run the new tests; they fail on the missing names.
+- [ ] **Step 3:** implement; register; notebook; regenerate.
+- [ ] **Step 4: calibrate on v10** (one 16-env, 30 s play rollout on the steer
+  task at 0.3 m/s, x3 drag, seed 0, with a scratch script in the workspace,
+  not committed): report for each deck foot the 5th, 25th and 50th percentile
+  of its normal force while riding, the share of steps under 4 N, and the
+  mean of `deck_foot_unloaded` per step. Also report, per env, that mean
+  beside the env's fore-aft creep rate (cm/s, from `board_slide` at the start
+  and end) and their correlation across the 16 envs. If the mean penalty at
+  weight -2.0 is outside 0.05 to 0.5 per step, change `DECK_FOOT_MIN_LOAD`
+  (not the weight) to the round value that brings it inside, update the
+  tests, and say so.
+- [ ] **Step 5:** run `FORCE_CPU=1 uv run pytest tests/test_pupper_skate_split.py tests/test_skate_notebook.py`; all pass.
+- [ ] **Step 6:** commit: `feat: add the steer Grip task that charges an unloaded deck foot`
+
+**Training (controller):** resume from the Slope run (`eltxeogh`), 2000
+iterations, in the slot that run frees. Check a checkpoint at about 500 and
+1000 iterations against v10 and the Slope run on: the 60 s flat ride (worst
+slide, resets), 20 s at +3 and -3 degrees. Stop and change it if the 60 s
+slide is not below the Slope run's by 500 iterations.
+
 ## Accounting
 
 - **Skipped:** tight turns (board limit); ramp transitions in sim (gravity
