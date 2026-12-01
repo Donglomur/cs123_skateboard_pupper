@@ -1162,6 +1162,25 @@ def pupper_skate_split_caster_env_cfg(
   at CASTER_BOARD_HEADING_HOLD_WEIGHT (see the constants).
   """
   cfg = pupper_skate_split_steer_env_cfg(play=play)
+  _on_casters(cfg, layout)
+  return cfg
+
+
+def _on_casters(
+  cfg: ManagerBasedRlEnvCfg, layout: Literal["four", "front"] = "front"
+) -> None:
+  """Put a split steer-family ``cfg`` on a caster board, in place.
+
+  Everything ``pupper_skate_split_caster_env_cfg`` does on top of steer (see
+  its docstring): the layout's board entity where ``cfg`` places its board,
+  ``truck_stiffness`` dropped, ``swivel_drag`` and ``reset_caster_swivel``
+  added, CASTER_CARVE_GAIN in every term that takes a carve gain,
+  ``track_board_yaw_rate`` at CASTER_BOARD_YAW_STD and ``board_heading_hold``
+  at CASTER_BOARD_HEADING_HOLD_WEIGHT. Commands, terminations, observations and
+  every other term and event are left as ``cfg`` has them, so a parent's own
+  settings (a backward speed range, board_progress, a slope) carry over. Call
+  it on the fully built parent.
+  """
   params = CASTER_LAYOUTS[layout]
   stock = cfg.scene.entities["board"]
   board = get_skateboard_cfg(params)
@@ -1200,4 +1219,33 @@ def pupper_skate_split_caster_env_cfg(
   yaw = r["track_board_yaw_rate"]
   yaw.params = {**yaw.params, "std": CASTER_BOARD_YAW_STD}
   r["board_heading_hold"].weight = CASTER_BOARD_HEADING_HOLD_WEIGHT
+
+
+def pupper_skate_split_caster_back_carve_env_cfg(
+  play: bool = False,
+) -> ManagerBasedRlEnvCfg:
+  """The Back-Carve task on the front-caster board.
+
+  ``pupper_skate_split_back_carve_env_cfg`` through ``_on_casters``: the
+  backward speeds, the steer carves and board_progress are Back-Carve's, and
+  the board and the caster changes are the CasterFront task's.
+  """
+  cfg = pupper_skate_split_back_carve_env_cfg(play=play)
+  _on_casters(cfg)
+  return cfg
+
+
+def pupper_skate_split_caster_ramp_env_cfg(
+  play: bool = False,
+) -> ManagerBasedRlEnvCfg:
+  """The steer task on a slope with the unloaded-deck-foot charge, on casters.
+
+  Steer plus the Ramp task's slope (RAMP_SLOPE_PITCH_RANGE_DEG, flat in play)
+  and the Hold task's ``deck_foot_unloaded``, none of the Long changes, then
+  ``_on_casters`` onto the front-caster board.
+  """
+  cfg = pupper_skate_split_steer_env_cfg(play=play)
+  _add_slope(cfg, play, RAMP_SLOPE_PITCH_RANGE_DEG)
+  _add_deck_foot_unloaded(cfg)
+  _on_casters(cfg)
   return cfg

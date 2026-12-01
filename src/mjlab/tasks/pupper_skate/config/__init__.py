@@ -8,7 +8,9 @@ from mjlab.tasks.pupper_skate.pupper_skate_split_env_cfg import (
   pupper_skate_split_back_carve_env_cfg,
   pupper_skate_split_back_env_cfg,
   pupper_skate_split_balance_env_cfg,
+  pupper_skate_split_caster_back_carve_env_cfg,
   pupper_skate_split_caster_env_cfg,
+  pupper_skate_split_caster_ramp_env_cfg,
   pupper_skate_split_course_env_cfg,
   pupper_skate_split_grip_env_cfg,
   pupper_skate_split_hold_env_cfg,
@@ -134,6 +136,22 @@ register_mjlab_task(
   task_id="Mjlab-SkateSplit-Steer-CasterFront-Pupper-v3",
   env_cfg=pupper_skate_split_caster_env_cfg(layout="front"),
   play_env_cfg=pupper_skate_split_caster_env_cfg(play=True, layout="front"),
+  rl_cfg=_skate_runner_cfg(),
+  runner_cls=PupperOnPolicyRunner,
+)
+
+register_mjlab_task(
+  task_id="Mjlab-SkateSplit-Steer-Back-Carve-CasterFront-Pupper-v3",
+  env_cfg=pupper_skate_split_caster_back_carve_env_cfg(),
+  play_env_cfg=pupper_skate_split_caster_back_carve_env_cfg(play=True),
+  rl_cfg=_skate_runner_cfg(),
+  runner_cls=PupperOnPolicyRunner,
+)
+
+register_mjlab_task(
+  task_id="Mjlab-SkateSplit-Steer-Hold-Ramp-CasterFront-Pupper-v3",
+  env_cfg=pupper_skate_split_caster_ramp_env_cfg(),
+  play_env_cfg=pupper_skate_split_caster_ramp_env_cfg(play=True),
   rl_cfg=_skate_runner_cfg(),
   runner_cls=PupperOnPolicyRunner,
 )

@@ -36,6 +36,7 @@ from mjlab.asset_zoo.robots.pupper_v3.pupper_constants import (
 from mjlab.envs import ManagerBasedRlEnv
 from mjlab.envs.mdp import dr
 from mjlab.managers.command_manager import CommandTerm
+from mjlab.managers.event_manager import EventTermCfg
 from mjlab.managers.scene_entity_config import SceneEntityCfg
 from mjlab.sim import MujocoCfg
 from mjlab.tasks.pupper.export import command_clip_from_env
@@ -98,7 +99,9 @@ from mjlab.tasks.pupper_skate.pupper_skate_split_env_cfg import (
   pupper_skate_split_back_carve_env_cfg,
   pupper_skate_split_back_env_cfg,
   pupper_skate_split_balance_env_cfg,
+  pupper_skate_split_caster_back_carve_env_cfg,
   pupper_skate_split_caster_env_cfg,
+  pupper_skate_split_caster_ramp_env_cfg,
   pupper_skate_split_course_env_cfg,
   pupper_skate_split_grip_env_cfg,
   pupper_skate_split_hold_env_cfg,
@@ -125,6 +128,7 @@ CENTRED_TASKS = ("Mjlab-Skate-Balance-Pupper-v3", "Mjlab-Skate-Ride-Pupper-v3")
 STEER_TASK = "Mjlab-SkateSplit-Steer-Pupper-v3"
 BACK_TASK = "Mjlab-SkateSplit-Steer-Back-Pupper-v3"
 BACK_CARVE_TASK = "Mjlab-SkateSplit-Steer-Back-Carve-Pupper-v3"
+CASTER_BACK_CARVE_TASK = "Mjlab-SkateSplit-Steer-Back-Carve-CasterFront-Pupper-v3"
 
 ##
 # Keyframe.
@@ -3024,7 +3028,11 @@ def test_only_the_back_task_trains_board_progress():
 
 @pytest.mark.parametrize(
   "task",
-  [t for t in list_tasks() if "Pupper" in t and t not in (BACK_TASK, BACK_CARVE_TASK)],
+  [
+    t
+    for t in list_tasks()
+    if "Pupper" in t and t not in (BACK_TASK, BACK_CARVE_TASK, CASTER_BACK_CARVE_TASK)
+  ],
 )
 def test_no_other_export_clip_changes_with_the_back_clip(task):
   # The old rule: the trained vx range, with a 0.0 floor for a strictly
@@ -3862,3 +3870,219 @@ def test_other_tasks_keep_the_board_yaw_std_and_no_line_pay(play):
     if "board_heading_hold" in rewards:
       assert rewards["board_heading_hold"].weight == BOARD_HEADING_HOLD_WEIGHT
   assert BOARD_HEADING_HOLD_WEIGHT == 0.0
+
+
+##
+# Caster Back-Carve and caster Ramp: two more steer-family tasks on the
+# front-caster board.
+##
+
+CASTER_RAMP_TASK = "Mjlab-SkateSplit-Steer-Hold-Ramp-CasterFront-Pupper-v3"
+
+
+def _fingerprint(cfg) -> dict[str, str]:
+  """Everything a task config trains with, as text, so two builds compare."""
+  return {
+    "board": _board_xml(cfg),
+    "board_init": repr(cfg.scene.entities["board"].init_state),
+    "entities": repr(list(cfg.scene.entities)),
+    "robot": repr(cfg.scene.entities["robot"]),
+    "sensors": repr(cfg.scene.sensors),
+    "commands": repr(cfg.commands),
+    "rewards": repr(cfg.rewards),
+    "events": repr(cfg.events),
+    "terminations": repr(cfg.terminations),
+    "observations": repr(cfg.observations),
+    "actions": repr(cfg.actions),
+    "episode_length_s": repr(cfg.episode_length_s),
+    "sim": repr(cfg.sim),
+  }
+
+
+def _expected_on_casters(cfg, layout: str = "front") -> dict[str, str]:
+  """``cfg``'s fingerprint after the caster changes, written out by hand.
+
+  The changes the caster config made on top of steer before the helper existed
+  (d148a78, a8efea4), applied to ``cfg`` in place. The board entity itself is
+  not rebuilt: its XML and start state are put in the fingerprint directly.
+  """
+  preset = _CASTER_PRESETS[layout]
+  stock = cfg.scene.entities["board"]
+  x, y, _ = stock.init_state.pos
+  init = dataclasses.replace(stock.init_state, pos=(x, y, preset.wheel_radius))
+  cfg.events.pop("truck_stiffness")
+  swivels = SceneEntityCfg("board", joint_names=(r"caster_.*_swivel",))
+  cfg.events["swivel_drag"] = EventTermCfg(
+    mode="startup",
+    func=mdp.scale_joint_drag,
+    params={
+      "scale_range": CASTER_SWIVEL_DRAG_SCALE_RANGE,
+      "asset_cfg": swivels,
+      "log_uniform": True,
+    },
+  )
+  cfg.events["reset_caster_swivel"] = EventTermCfg(
+    mode="reset",
+    func=mdp.reset_joints_by_offset,
+    params={
+      "position_range": CASTER_SWIVEL_START_RANGE,
+      "velocity_range": (0.0, 0.0),
+      "asset_cfg": swivels,
+    },
+  )
+  r = cfg.rewards
+  for term in r.values():
+    if "carve_gain" in term.params:
+      term.params = {**term.params, "carve_gain": CASTER_CARVE_GAIN}
+  yaw = r["track_board_yaw_rate"]
+  yaw.params = {**yaw.params, "std": CASTER_BOARD_YAW_STD}
+  r["board_heading_hold"].weight = CASTER_BOARD_HEADING_HOLD_WEIGHT
+  out = _fingerprint(cfg)
+  board = get_skateboard_spec(preset).to_xml()
+  out["board"] = board.replace(' content_type="model/stl"', "")
+  out["board_init"] = repr(init)
+  return out
+
+
+def _trucks_ramp(play: bool):
+  """The caster Ramp task's trucks-board parent: steer, slope, unloaded foot."""
+  cfg = pupper_skate_split_steer_env_cfg(play=play)
+  # The Ramp task's slope pieces and the Hold task's charge, as those tasks
+  # add them.
+  ramp = pupper_skate_split_ramp_env_cfg(play=play)
+  cfg.events["slope_gravity"] = ramp.events["slope_gravity"]
+  cfg.rewards["tilt"] = ramp.rewards["tilt"]
+  hold = pupper_skate_split_hold_env_cfg(play=play)
+  cfg.rewards["deck_foot_unloaded"] = hold.rewards["deck_foot_unloaded"]
+  return cfg
+
+
+def _assert_fingerprint(expected: dict[str, str], cfg) -> None:
+  got = _fingerprint(cfg)
+  assert got.keys() == expected.keys()
+  for key in got:
+    assert got[key] == expected[key], key
+
+
+@pytest.mark.parametrize("play", (False, True))
+@pytest.mark.parametrize("layout", ("four", "front"))
+def test_caster_task_is_steer_through_the_caster_changes(layout, play):
+  # The pin: the existing caster config is steer plus exactly its changes.
+  cfg = pupper_skate_split_caster_env_cfg(play=play, layout=layout)
+  steer = pupper_skate_split_steer_env_cfg(play=play)
+  _assert_fingerprint(_expected_on_casters(steer, layout), cfg)
+
+
+@pytest.mark.parametrize("play", (False, True))
+def test_caster_back_carve_is_back_carve_through_the_caster_changes(play):
+  cfg = pupper_skate_split_caster_back_carve_env_cfg(play=play)
+  parent = pupper_skate_split_back_carve_env_cfg(play=play)
+  _assert_fingerprint(_expected_on_casters(parent), cfg)
+  # The parent's own settings survive: the backward speeds, the carves and
+  # board_progress.
+  twist = cfg.commands["twist"]
+  assert isinstance(twist, mdp.SteerVelocityCommandCfg)
+  assert twist.ranges.lin_vel_x == BACK_SPEED_RANGE
+  assert twist.ranges.ang_vel_z == (-0.6, 0.6)
+  assert twist.rel_straight_envs == STEER_STRAIGHT_SHARE
+  assert twist.carve_range == STEER_CARVE_COMMAND_RANGE
+  assert cfg.rewards["board_progress"].weight == BACK_BOARD_PROGRESS_WEIGHT
+  assert cfg.rewards["board_heading_hold"].weight == 1.0
+  assert cfg.rewards["track_board_yaw_rate"].params["std"] == CASTER_BOARD_YAW_STD
+  for name in ("track_yaw_rate", "track_board_yaw_rate", "board_turn_progress"):
+    assert cfg.rewards[name].params["carve_gain"] == CASTER_CARVE_GAIN, name
+  assert "truck_stiffness" not in cfg.events
+  assert {"swivel_drag", "reset_caster_swivel"} <= set(cfg.events)
+  assert _board_xml(cfg) == _board_xml(pupper_skate_split_caster_env_cfg(play=play))
+
+
+@pytest.mark.parametrize("play", (False, True))
+def test_caster_ramp_is_steer_slope_and_hold_through_the_caster_changes(play):
+  cfg = pupper_skate_split_caster_ramp_env_cfg(play=play)
+  _assert_fingerprint(_expected_on_casters(_trucks_ramp(play)), cfg)
+  # The Ramp task's slope, pinned flat in play.
+  term = cfg.events["slope_gravity"]
+  assert term.mode == "startup"
+  assert term.func is mdp.slope_gravity
+  assert term.params == {
+    "pitch_range_deg": (0.0, 0.0) if play else RAMP_SLOPE_PITCH_RANGE_DEG,
+    "cross_range_deg": (0.0, 0.0) if play else (-1.0, 1.0),
+    "flat_share": 0.3,
+  }
+  assert cfg.rewards["tilt"].params["against_floor"] is True
+  # The Hold task's charge.
+  unloaded = cfg.rewards["deck_foot_unloaded"]
+  assert unloaded.func is mdp.deck_foot_unloaded
+  assert unloaded.weight == DECK_FOOT_UNLOADED_WEIGHT == -2.0
+  assert unloaded.params == {
+    "sensor_name": "deck_feet_contact",
+    "min_load": DECK_FOOT_MIN_LOAD,
+  }
+  # None of the Long changes: steer's episodes, creep cap and deck grip.
+  steer = pupper_skate_split_steer_env_cfg(play=play)
+  assert cfg.episode_length_s == steer.episode_length_s
+  assert cfg.rewards["board_creep"].params["rate_cap"] == BOARD_CREEP_CAP
+  grip = cfg.events["deck_foot_friction"].params["ranges"]
+  assert grip == DECK_FOOT_FRICTION_RANGE
+  # Steer's commands, and the caster rewards.
+  assert cfg.commands == steer.commands
+  assert "board_progress" not in cfg.rewards
+  assert cfg.rewards["board_heading_hold"].weight == 1.0
+  assert _board_xml(cfg) == _board_xml(pupper_skate_split_caster_env_cfg(play=play))
+
+
+@pytest.mark.parametrize("play", (False, True))
+def test_new_caster_tasks_leave_every_other_task_as_it_was(play):
+  makers = {
+    "steer": pupper_skate_split_steer_env_cfg,
+    "ramp": pupper_skate_split_ramp_env_cfg,
+    "back": pupper_skate_split_back_env_cfg,
+    "back_carve": pupper_skate_split_back_carve_env_cfg,
+    "hold": pupper_skate_split_hold_env_cfg,
+    "grip": pupper_skate_split_grip_env_cfg,
+    "course": pupper_skate_split_course_env_cfg,
+    "ride": pupper_skate_split_ride_env_cfg,
+    "balance": pupper_skate_split_balance_env_cfg,
+    "caster_front": pupper_skate_split_caster_env_cfg,
+    "caster_four": lambda play: pupper_skate_split_caster_env_cfg(
+      play=play, layout="four"
+    ),
+  }
+  before = {name: _fingerprint(make(play=play)) for name, make in makers.items()}
+  # Built in between, so a shared dict or range object would show.
+  pupper_skate_split_caster_back_carve_env_cfg(play=play)
+  pupper_skate_split_caster_ramp_env_cfg(play=play)
+  for name, make in makers.items():
+    assert _fingerprint(make(play=play)) == before[name], name
+
+
+def test_new_caster_tasks_are_registered():
+  tasks = list_tasks()
+  for task, make in (
+    (CASTER_BACK_CARVE_TASK, pupper_skate_split_caster_back_carve_env_cfg),
+    (CASTER_RAMP_TASK, pupper_skate_split_caster_ramp_env_cfg),
+  ):
+    assert task in tasks
+    for play in (False, True):
+      assert _fingerprint(load_env_cfg(task, play=play)) == _fingerprint(
+        make(play=play)
+      ), (task, play)
+
+
+def test_caster_back_carve_command_clip():
+  cfg = load_env_cfg(CASTER_BACK_CARVE_TASK, play=True)
+  clip = command_clip_from_env(SimpleNamespace(cfg=cfg))
+  assert clip is not None
+  assert clip["vx"] == (-0.3, 0.0)
+  assert clip["wz"] == (-0.6, 0.6)
+
+
+@pytest.mark.slow
+def test_caster_back_carve_policy_exports_a_backward_carve_clip():
+  cfg = load_env_cfg(CASTER_BACK_CARVE_TASK, play=True)
+  cfg.scene.num_envs = 1
+  env = ManagerBasedRlEnv(cfg=cfg, device=get_test_device())
+  policy = export_pupper_gait_policy_from_env(_Actor(48 * 20).eval(), env)
+  env.close()
+  assert policy["command_clip"]["vx"] == [-0.3, 0.0]
+  assert policy["command_clip"]["wz"] == [-0.6, 0.6]

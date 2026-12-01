@@ -16,7 +16,9 @@ from mjlab.tasks.pupper_skate.pupper_skate_split_env_cfg import (
   pupper_skate_split_back_carve_env_cfg,
   pupper_skate_split_back_env_cfg,
   pupper_skate_split_balance_env_cfg,
+  pupper_skate_split_caster_back_carve_env_cfg,
   pupper_skate_split_caster_env_cfg,
+  pupper_skate_split_caster_ramp_env_cfg,
   pupper_skate_split_course_env_cfg,
   pupper_skate_split_grip_env_cfg,
   pupper_skate_split_hold_env_cfg,
@@ -456,3 +458,53 @@ def test_caster_front_trains_the_heading_hold_at_1():
     if name != "board_heading_hold":
       assert rewards[name].weight == pytest.approx(weight), name
   assert rewards["track_board_yaw_rate"].params["std"] == 0.05
+
+
+@pytest.mark.parametrize(
+  "task, make_cfg, extra",
+  [
+    (
+      "Mjlab-SkateSplit-Steer-Back-Carve-CasterFront-Pupper-v3",
+      pupper_skate_split_caster_back_carve_env_cfg,
+      {"board_progress": 4.0},
+    ),
+    (
+      "Mjlab-SkateSplit-Steer-Hold-Ramp-CasterFront-Pupper-v3",
+      pupper_skate_split_caster_ramp_env_cfg,
+      {"deck_foot_unloaded": -2.0},
+    ),
+  ],
+)
+def test_notebook_offers_the_new_caster_tasks(task, make_cfg, extra):
+  settings = [c for c in _code_cells() if "NUM_ENVS = " in c]
+  assert len(settings) == 1
+  assert f"#   {task}" in settings[0]
+  assert f"| `{task}` |" in NOTEBOOK.read_text()
+  # The table covers every term at the env's weight.
+  scope: dict = {"TASK": task}
+  exec(_reward_weights_cell(), scope)
+  weights = scope["REWARD_WEIGHTS"]
+  rewards = make_cfg().rewards
+  assert set(weights) == set(rewards)
+  for name, weight in weights.items():
+    assert weight == pytest.approx(rewards[name].weight), name
+  # Steer's table, the board paid for the line, and the parent's extra term.
+  steer: dict = {"TASK": "Mjlab-SkateSplit-Steer-Pupper-v3"}
+  exec(_reward_weights_cell(), steer)
+  assert weights == {**steer["REWARD_WEIGHTS"], "board_heading_hold": 1.0, **extra}
+  # The train cell's own loop, on the registered cfg.
+  train = [c for c in _code_cells() if "launch_training(" in c]
+  assert len(train) == 1
+  lines = train[0].splitlines()
+  start = lines.index("for name, weight in REWARD_WEIGHTS.items():")
+  apply = "\n".join(lines[start : start + 3])
+  scope["env_cfg"] = load_env_cfg(task)
+  exec(apply, scope)
+  trained = scope["env_cfg"].rewards
+  assert trained["board_heading_hold"].weight == 1.0
+  for name, weight in extra.items():
+    assert trained[name].weight == weight, name
+  for name, weight in steer["REWARD_WEIGHTS"].items():
+    if name != "board_heading_hold":
+      assert trained[name].weight == pytest.approx(weight), name
+  assert trained["track_board_yaw_rate"].params["std"] == 0.05

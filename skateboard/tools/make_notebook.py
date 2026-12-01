@@ -215,9 +215,9 @@ if SPLIT:
   if "-Steer-Back-" in TASK:
     # Back only: the share of the backward speed reached, so a first push pays.
     REWARD_WEIGHTS["board_progress"] = 4.0
-  if "-Steer-Caster" in TASK:
-    # Caster boards only: they can be steered, so the board is paid for
-    # holding the heading hold's line.
+  if "Caster" in TASK:
+    # Caster boards only (every caster task): they can be steered, so the board
+    # is paid for holding the heading hold's line.
     REWARD_WEIGHTS["board_heading_hold"] = 1.0
 else:
   REWARD_WEIGHTS = {
@@ -345,7 +345,15 @@ out = [
     " turn; the swivels' drag is drawn per env. Steer's reward weights. |\n"
     "| `Mjlab-SkateSplit-Steer-CasterFront-Pupper-v3` | The same with two swivel"
     " casters at the front and the stock rear truck as a fixed axle. Steer's"
-    " reward weights. |\n\n"
+    " reward weights. |\n"
+    "| `Mjlab-SkateSplit-Steer-Back-Carve-CasterFront-Pupper-v3` | Steer"
+    " Back-Carve on the CasterFront board: the backward ride with carves, a"
+    " carve asking for half the stick. Back's reward weights plus the board"
+    " paid for holding the line. |\n"
+    "| `Mjlab-SkateSplit-Steer-Hold-Ramp-CasterFront-Pupper-v3` | Steer on the"
+    " CasterFront board on Ramp's slope (4 degrees up to 4 down) with Hold's"
+    " unloaded deck-foot charge, none of the Long changes. Hold's reward"
+    " weights plus the board paid for holding the line. |\n\n"
     "Train a stance's balance task before its ride task.\n"
   ),
   code(
@@ -369,6 +377,10 @@ out = [
     " casters\n"
     "#   Mjlab-SkateSplit-Steer-CasterFront-Pupper-v3  split: steer on front"
     " casters, rear truck\n"
+    "#   Mjlab-SkateSplit-Steer-Back-Carve-CasterFront-Pupper-v3  split: steer"
+    " backward with carves, front casters\n"
+    "#   Mjlab-SkateSplit-Steer-Hold-Ramp-CasterFront-Pupper-v3  split: steer on"
+    " slopes, loaded deck feet, front casters\n"
     'TASK = "Mjlab-Skate-Balance-Pupper-v3"\n'
     "NUM_ENVS = 4096  # halve it if you hit GPU OOM\n"
     "ITERATIONS = 1500\n"
