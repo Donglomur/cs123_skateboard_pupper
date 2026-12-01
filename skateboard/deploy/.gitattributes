@@ -1,0 +1,2 @@
+# Unified-diff context preserves whitespace from the pinned companion source.
+pupper_mount.patch -whitespace

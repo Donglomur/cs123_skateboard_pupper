@@ -4,6 +4,11 @@ CS 123 final project, Team 9. Goal: train a policy in simulation so Pupper
 rides the Walmart 23" mini cruiser, then run it on the real robot by Demo Day
 (Dec 3).
 
+**Experimental mounting:** [MOUNT.md](MOUNT.md) covers training a separate
+floor-to-board skill and the launch-once, Square-to-mount controller workflow.
+The prototype has a successful nominal simulation, but randomized starts and
+the mount-to-rider handoff are not qualified. It is disabled by default.
+
 **Two stances.** Each has a balance task and a ride task. Every tool and the
 notebook pick the stance from the task id: `SkateSplit` in the id means split.
 
@@ -27,6 +32,7 @@ notebook pick the stance from the task id: `SkateSplit` in the id means split.
 | Sim2real: stance margins, what sim cannot show, steps before the first real run | [`SIM2REAL.md`](SIM2REAL.md) |
 | First hardware session test sheet | [`HARDWARE_TEST.md`](HARDWARE_TEST.md) |
 | Voice control through Gemini Pupper: timed commands, no distance sensing | [`PLAN_GEMINI_VOICE.md`](PLAN_GEMINI_VOICE.md) |
+| Mount training, audits, and button-triggered controller setup | [`MOUNT.md`](MOUNT.md) |
 | Trained policies, sim videos, which run each name is | [`policies/`](policies/), [`media/`](media/), [`policies/README.md`](policies/README.md) |
 
 ## Status
@@ -61,7 +67,8 @@ and the cable dragged and truck tightness was not recorded. The run on
 - Heading hold is on in split steer v6, v7, v10 and v13 (kp 1.0, clip 0.1 rad/s) and v5 (kp 1.0, clip 0.3 rad/s). Every other skate export has it off: kp 0, or no `heading_hold` block in the two older files `split_balance_v2_policy.json` and `split_ride_v3_policy.json`.
 - Not done: a centred ride policy that passes the gait check, measuring truck stiffness and wheel drag, a measured speed, distance or drift on the robot. The steps before the first real run are in [`SIM2REAL.md`](SIM2REAL.md); the test sheet is [`HARDWARE_TEST.md`](HARDWARE_TEST.md).
 
-Five tasks are registered:
+The five riding tasks are registered below. Three additional mounting curriculum
+tasks (`MountSettle`, `MountOneFoot`, and `Mount`) are documented in [MOUNT.md](MOUNT.md).
 
 - `Mjlab-Skate-Balance-Pupper-v3`: hold the centred stance on a board that is free to roll.
   - Both balance tasks penalize any motor above half its torque limit (`torque_saturation`). The first centred balance run, `k4kci0oj`, passed the curve check while it held its legs on the joint stops at full torque, which a real motor cannot keep up.

@@ -1,0 +1,368 @@
+{
+  "schema_version": 1,
+  "status": "simulation_imitation_prototype",
+  "description": "Floor-start mounting demonstration pairs; pure behavioral cloning diagnostic with no PPO updates.",
+  "source_archive": {
+    "artifact_id": "floor_dagger_round1.npz",
+    "sha256": "8226482c814c7add44b965cd745e38591cbfca3a588643b1bfeee816122548a3",
+    "size_bytes": 263796
+  },
+  "bundled_archive": {
+    "path": "demo.npz",
+    "sha256": "9c491b590b89af088920f0ed940c77d4193179e592ebca66aacca82dad4984a5",
+    "size_bytes": 263702
+  },
+  "transformation": {
+    "numeric_arrays": "Preserved bit-for-bit, including dtype, shape and C-order element bytes.",
+    "string_metadata": "Only dataset_notes source locations changed: absolute workspace paths became portable source artifact identifiers. Other string values are unchanged.",
+    "changed_arrays": [
+      "dataset_notes"
+    ],
+    "array_hash_definition": "SHA256 of numpy_array.tobytes(order=\"C\"); dtype and shape are recorded separately."
+  },
+  "arrays": {
+    "observations": {
+      "source": {
+        "dtype": "float32",
+        "numpy_dtype": "<f4",
+        "shape": [
+          1322,
+          1,
+          960
+        ],
+        "sha256_c_order_bytes": "79eb7f5676b4df246f813ab18758325d009264a5997e16bb7c92a6ce4e197ea9"
+      },
+      "bundled": {
+        "dtype": "float32",
+        "numpy_dtype": "<f4",
+        "shape": [
+          1322,
+          1,
+          960
+        ],
+        "sha256_c_order_bytes": "79eb7f5676b4df246f813ab18758325d009264a5997e16bb7c92a6ce4e197ea9"
+      },
+      "numeric_array": true,
+      "bitwise_preserved": true
+    },
+    "actions": {
+      "source": {
+        "dtype": "float32",
+        "numpy_dtype": "<f4",
+        "shape": [
+          1322,
+          1,
+          12
+        ],
+        "sha256_c_order_bytes": "412fae1e7cb3847ee3b7ea0a63b17d3899bb46aca876db6d0acf5f2d23efb127"
+      },
+      "bundled": {
+        "dtype": "float32",
+        "numpy_dtype": "<f4",
+        "shape": [
+          1322,
+          1,
+          12
+        ],
+        "sha256_c_order_bytes": "412fae1e7cb3847ee3b7ea0a63b17d3899bb46aca876db6d0acf5f2d23efb127"
+      },
+      "numeric_array": true,
+      "bitwise_preserved": true
+    },
+    "active_mask": {
+      "source": {
+        "dtype": "bool",
+        "numpy_dtype": "|b1",
+        "shape": [
+          1322,
+          1
+        ],
+        "sha256_c_order_bytes": "083c53e4f28e32571873f29dad776cc6333fd509b84ebb842703b43327a6b73f"
+      },
+      "bundled": {
+        "dtype": "bool",
+        "numpy_dtype": "|b1",
+        "shape": [
+          1322,
+          1
+        ],
+        "sha256_c_order_bytes": "083c53e4f28e32571873f29dad776cc6333fd509b84ebb842703b43327a6b73f"
+      },
+      "numeric_array": true,
+      "bitwise_preserved": true
+    },
+    "times": {
+      "source": {
+        "dtype": "float64",
+        "numpy_dtype": "<f8",
+        "shape": [
+          1322
+        ],
+        "sha256_c_order_bytes": "185a156ef196968d0b96b75d29ece39af4bbe59a99fdd9ff2dfd372cde000997"
+      },
+      "bundled": {
+        "dtype": "float64",
+        "numpy_dtype": "<f8",
+        "shape": [
+          1322
+        ],
+        "sha256_c_order_bytes": "185a156ef196968d0b96b75d29ece39af4bbe59a99fdd9ff2dfd372cde000997"
+      },
+      "numeric_array": true,
+      "bitwise_preserved": true
+    },
+    "expert_actions": {
+      "source": {
+        "dtype": "float32",
+        "numpy_dtype": "<f4",
+        "shape": [
+          750,
+          12
+        ],
+        "sha256_c_order_bytes": "5883ae2edd79ff58377dcd4ea9183bb7f0aa4aeb549be1d4366dfd195f92d522"
+      },
+      "bundled": {
+        "dtype": "float32",
+        "numpy_dtype": "<f4",
+        "shape": [
+          750,
+          12
+        ],
+        "sha256_c_order_bytes": "5883ae2edd79ff58377dcd4ea9183bb7f0aa4aeb549be1d4366dfd195f92d522"
+      },
+      "numeric_array": true,
+      "bitwise_preserved": true
+    },
+    "trajectory_id": {
+      "source": {
+        "dtype": "int64",
+        "numpy_dtype": "<i8",
+        "shape": [
+          1322
+        ],
+        "sha256_c_order_bytes": "d9d6ea494e2896b1fc5ee0b1598aaceec9566c113e01077419af84aba84bf432"
+      },
+      "bundled": {
+        "dtype": "int64",
+        "numpy_dtype": "<i8",
+        "shape": [
+          1322
+        ],
+        "sha256_c_order_bytes": "d9d6ea494e2896b1fc5ee0b1598aaceec9566c113e01077419af84aba84bf432"
+      },
+      "numeric_array": true,
+      "bitwise_preserved": true
+    },
+    "dataset_notes": {
+      "source": {
+        "dtype": "<U642",
+        "numpy_dtype": "<U642",
+        "shape": [],
+        "sha256_c_order_bytes": "78f2c43aabfc2eb4f355b4185e7aa54e574b199956d3101d875bf8748394fd0e"
+      },
+      "bundled": {
+        "dtype": "<U494",
+        "numpy_dtype": "<U494",
+        "shape": [],
+        "sha256_c_order_bytes": "b0c81c0db1314d746317825d8a15cd4d588890980c5dbb1a8b812f4b536ef4bd"
+      },
+      "numeric_array": false,
+      "bitwise_preserved": false
+    },
+    "imitation_variant": {
+      "source": {
+        "dtype": "<U31",
+        "numpy_dtype": "<U31",
+        "shape": [],
+        "sha256_c_order_bytes": "2e7b967edc7d7cfc86ad03a73f3029b40b50694f4b73c1b9fa873da1b6eec4d5"
+      },
+      "bundled": {
+        "dtype": "<U31",
+        "numpy_dtype": "<U31",
+        "shape": [],
+        "sha256_c_order_bytes": "2e7b967edc7d7cfc86ad03a73f3029b40b50694f4b73c1b9fa873da1b6eec4d5"
+      },
+      "numeric_array": false,
+      "bitwise_preserved": true
+    },
+    "seed": {
+      "source": {
+        "dtype": "int64",
+        "numpy_dtype": "<i8",
+        "shape": [],
+        "sha256_c_order_bytes": "a111f275cc2e7588000001d300a31e76336d15b9d314cd1a1d8f3d3556975eed"
+      },
+      "bundled": {
+        "dtype": "int64",
+        "numpy_dtype": "<i8",
+        "shape": [],
+        "sha256_c_order_bytes": "a111f275cc2e7588000001d300a31e76336d15b9d314cd1a1d8f3d3556975eed"
+      },
+      "numeric_array": true,
+      "bitwise_preserved": true
+    }
+  },
+  "interface": {
+    "task_id": "Mjlab-SkateSplit-Mount-Pupper-v3",
+    "stage": "mount",
+    "entry": "manually_aligned_floor_stand",
+    "seed": 10,
+    "observation_shape": [
+      1322,
+      1,
+      960
+    ],
+    "action_shape": [
+      1322,
+      1,
+      12
+    ],
+    "observation_frame_size": 48,
+    "observation_history_frames": 20,
+    "observation_history_order": "oldest_first",
+    "control_step_s": 0.02,
+    "observations_are_pre_action": true,
+    "reference_slot": "12 zeros per frame",
+    "command": [
+      0.0,
+      0.0,
+      0.0
+    ],
+    "joint_default": "HOME",
+    "home_joint_positions_rad": [
+      0.26,
+      0.0,
+      -0.52,
+      -0.26,
+      0.0,
+      0.52,
+      0.26,
+      0.0,
+      -0.52,
+      -0.26,
+      0.0,
+      0.52
+    ],
+    "joint_names": [
+      "leg_front_r_1",
+      "leg_front_r_2",
+      "leg_front_r_3",
+      "leg_front_l_1",
+      "leg_front_l_2",
+      "leg_front_l_3",
+      "leg_back_r_1",
+      "leg_back_r_2",
+      "leg_back_r_3",
+      "leg_back_l_1",
+      "leg_back_l_2",
+      "leg_back_l_3"
+    ],
+    "action_semantics": "Raw undelayed joint-position command; nominal target = HOME + 0.75 * action, before simulator encoder bias.",
+    "action_scale": 0.75,
+    "wrapper_action_clip": null,
+    "actor_observation_noise_retained": true,
+    "imu_latency_distribution": [
+      0.5,
+      0.5
+    ],
+    "board_center_offset_m": [
+      -0.01,
+      0.23
+    ],
+    "deck_top_m": 0.103
+  },
+  "trajectories": [
+    {
+      "trajectory_id": 0,
+      "source_artifact_id": "composed_scale06_bridge08_nominal.rollout.npz",
+      "samples": 750,
+      "source_sha256": "731f3e24f4969a1bbefbe514c04d18d1e09cb676e7e93cb5af321ba3e139a9bd",
+      "configuration": "Nominal startup and placement parameters; actor noise and IMU latency retained.",
+      "observation_source": "Successful scripted nominal teacher rollout from the floor.",
+      "action_labels": "The raw scripted teacher action submitted at the corresponding control time.",
+      "outcome": {
+        "physical_verdict": "PASS",
+        "retained_successes": 1,
+        "num_trials": 1,
+        "completion_time_s": 14.01999999999979,
+        "retained_until_s": 15.0
+      }
+    },
+    {
+      "trajectory_id": 1,
+      "source_artifact_id": "bc_floor_all_v1/visited.rollout.npz",
+      "samples": 572,
+      "source_sha256": "876e035bca26847f878648e466405cc1edd993eae2c391e493b1a413fa72eca0",
+      "configuration": "Nominal startup and placement parameters; actor noise and IMU latency retained.",
+      "observation_source": "States visited by the earlier failed learned clone.",
+      "action_labels": "Original nominal scripted teacher action at the same control time; not the failed clone output.",
+      "outcome": {
+        "physical_verdict": "FAIL",
+        "termination": "mount_body_on_deck",
+        "terminated_at_s": 11.44,
+        "joint_limit_violation": true
+      },
+      "recovery_demonstrated": false
+    }
+  ],
+  "sample_selection": {
+    "total_samples": 1322,
+    "scripted_teacher_samples": 750,
+    "actor_visited_samples": 572,
+    "active_mask_all_true": true,
+    "posttermination_or_reset_samples": 0,
+    "times": "Time is local to each trajectory; it restarts when trajectory_id changes.",
+    "expert_actions": "Original 750-step nominal scripted action sequence retained for time-indexed labeling.",
+    "warning": "Clock-driven teacher labels do not guarantee corrective recovery from the actor-visited states. The failed trajectory is not a successful demonstration."
+  },
+  "historical_learned_prototype": {
+    "artifact_id": "bc_floor_dagger_v1/model_bc.pt",
+    "checkpoint_sha256": "79d280b7583d4fe3d9fa16ea239357da758119236166703ea9f4cec7f9aa1476",
+    "policy_sha256": "b32746e4c40a5d10c5f88d586d843783eef2d48fcad6d5d28139b2d3374b7483",
+    "method": "pure_behavioral_cloning",
+    "optimizer_steps": 2500,
+    "ppo_updates": 0,
+    "critic_trained": false,
+    "training_split": "All 1322 examples fitted; no offline held-out split.",
+    "nominal_evaluation": {
+      "seed": 10,
+      "num_trials": 1,
+      "physical_verdict": "PASS",
+      "retained_successes": 1,
+      "completion_time_s": 14.139999999999787,
+      "retained_until_s": 15.0,
+      "joint_limit_trials": 0,
+      "guard_verdict": "FAIL",
+      "configuration": "Nominal startup and placement parameters; actor noise and IMU latency retained."
+    },
+    "randomized_development_evaluation": {
+      "seed": 10,
+      "num_trials": 4,
+      "physical_verdict": "FAIL",
+      "retained_successes": 0,
+      "completed_trials": 0,
+      "failed_trials": 3,
+      "joint_limit_trials": 3,
+      "terminations": {
+        "mount_body_on_ground": 3,
+        "time_out": 1
+      },
+      "configuration": "Registered task startup and reset randomization retained."
+    },
+    "checkpoint_and_video_included": false,
+    "reproduction_scope": "Historical outcomes identify the original diagnostic artifact. Refitting this dataset is not guaranteed to reproduce its weights or rollout bit-for-bit across devices or software versions."
+  },
+  "qualification": {
+    "hardware_qualified": false,
+    "deployment_qualified": false,
+    "rider_handoff_evaluated": false,
+    "automatic_guard_qualified": false,
+    "reserved_final_evaluation_seeds": [
+      1001,
+      1002,
+      1003
+    ],
+    "reserved_final_seeds_used_in_dataset_or_reported_evaluations": false,
+    "reserved_final_seeds_status_at_packaging": "Unused; no final qualification claimed."
+  }
+}

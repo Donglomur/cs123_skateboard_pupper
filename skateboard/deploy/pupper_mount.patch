@@ -1,0 +1,2741 @@
+diff --git a/README.md b/README.md
+index c355e0f..c8a2565 100644
+--- a/README.md
++++ b/README.md
+@@ -63,6 +63,16 @@ re-activates the last controller.
+ The square controller only spawns once a `test_policy.json` has been
+ installed, so a fresh robot boots clean before your first deploy.
+ 
++An optional, disabled-by-default [mount-to-ride handoff](docs/MOUNT_HANDOFF.md)
++can run a separately trained mounting policy in the square controller before
++the selected rider. No trained mounting policy ships here; operator confirmation
++is the default because the robot does not measure deck contact.
++`python3 launch_mount.py --mount <mount.json> --rider <capped-rider.json> --check`
++validates the pair without starting ROS; removing `--check` starts one gamepad
++stack using a temporary configuration after the patched controller is installed.
++The current mounting prototype is not hardware-qualified; see the handoff guide
++for its failed randomized and settled-entry evaluations.
++
+ ## How the controller reads a policy
+ 
+ The policy JSON is self-describing: the controller reads the network weights,
+@@ -118,6 +128,8 @@ keep loading unchanged — that is what the triangle and circle slots run.
+ - `config.yaml` / `launch.py` — controller instances, button map, teleop.
+ - `install.py` — copies everything into the monorepo and rebuilds.
+ - `download_policy.py` — fetch + validate a policy from a W&B run.
++- `launch_mount.py` — validate a mount/rider pair and start one gamepad stack
++  without changing the installed configuration or policies.
+ - `policies/` — the shipped policies: `default_policy.json` (X),
+   `legacy_walk_policy.json` (triangle), `three_legged_policy.json` (circle);
+   your deploy lands here as `test_policy.json`.
+diff --git a/config.yaml b/config.yaml
+index 38dfa1e..26adccf 100644
+--- a/config.yaml
++++ b/config.yaml
+@@ -190,6 +190,13 @@ neural_controller_student:
+   ros__parameters:
+     repeat_action: 10
+ 
++    # Disabled until a trained mount policy and its rider pass the handoff audit.
++    # model_path below remains the selected v6/v13 rider; see docs/MOUNT_HANDOFF.md.
++    # Opt-in path: "$(find-pkg-share neural_controller)/launch/mount_policy.json"
++    mount_model_path: ""
++    mount_auto_handoff: false
++    mount_confirm_button: 4  # fresh L1 press after estimated readiness
++
+ 
+     gain_multiplier: 1.0
+     estop_kd: 0.1
+diff --git a/docs/MOUNT_HANDOFF.md b/docs/MOUNT_HANDOFF.md
+new file mode 100644
+index 0000000..964038b
+--- /dev/null
++++ b/docs/MOUNT_HANDOFF.md
+@@ -0,0 +1,211 @@
++# Optional mount-to-ride handoff
++
++This feature connects a separately trained mounting policy to the rider in the
++same `neural_controller_student` instance. It does not include a trained mounting
++policy. Mounting stays disabled while `mount_model_path` is empty, and copying a
++policy into `policies/mount_policy.json` does not enable it.
++
++The intended sequence is: teleoperate beside the board, stop with the sticks
++centred, then press square. With mounting enabled, square activates the mounting
++policy rather than immediately using the rider. The controller starts from the
++measured joint positions and suppresses velocity commands during mounting. The
++initial switch from the walking controller still uses the existing ROS controller
++deactivation and activation sequence. Continuous motor control is provided at the
++later **mount-to-rider** boundary; walking-to-mount is not claimed to be gapless.
++
++The current robot has no deck-contact sensors. Joint position, IMU tilt and low
++velocity can establish **estimated readiness**, but cannot prove that either foot
++is on the deck. The default mode therefore requires the operator to inspect
++placement and make a fresh L1 press after the readiness dwell. Holding L1 through
++activation, or pressing before readiness, does not confirm a later handoff.
++
++`mount_auto_handoff: true` permits the same estimated readiness guard to begin
++handoff without that second press. It defaults to `false`; enabling it does not
++add contact sensing. Qualify the exact mounting-policy/rider pair in simulation
++and controlled hardware tests before using automatic handoff.
++
++## Launch once, then use the gamepad
++
++The runnable entry point is `launch_mount.py`. After this controller patch has
++been installed and rebuilt once with `python3 install.py`, use these commands
++from the deploy checkout. Substitute the real completed mount-stage export and
++the capped rider file:
++
++```bash
++# Read-only: validates the files, with no ROS calls or filesystem changes.
++python3 launch_mount.py --mount /path/to/mount_policy.json \
++  --rider /path/to/split_steer_v6_max0.3_policy.json --check
++
++# Starts one gamepad stack. Policy controllers start inactive.
++python3 launch_mount.py --mount /path/to/mount_policy.json \
++  --rider /path/to/split_steer_v6_max0.3_policy.json
++```
++
++Use the capped v13 file in `--rider` to select v13. The command retains the
++installed robot configuration, including motor trims, and overrides only the
++student slot in a private temporary copy. Validated policy snapshots are also
++private to that launch. Neither `config.yaml`, `test_policy.json`, nor the supplied
++policy files are rewritten. The temporary files remain until the launch exits.
++`--base-config /path/to/config.yaml` selects a particular configuration; without
++it, `--check` uses this checkout's configuration and a real launch uses the
++installed robot configuration. Check mode validates contracts, not the ROS build.
++
++The launch checks that the installed launch file and controller library contain
++mount support. It refuses an already-running gamepad or Gemini controller stack;
++it never stops or replaces one. A local advisory lock also prevents two copies
++of this wrapper from launching concurrently. Keep its terminal open; Ctrl+C
++shuts down the stack it started and removes its temporary files.
++
++1. Press **X** for the walking policy, approach the marked starting position
++   beside the board, and centre the sticks. The mount skill requires manual
++   alignment; it does not find or approach the board.
++2. Press **Square** once to select the mounting controller. Velocity input is
++   suppressed during mounting.
++3. When `/neural_controller_student/mount_status` reports readiness, inspect
++   placement and make a fresh **L1** press to confirm the rider. Holding L1
++   early does not confirm later. Centre the sticks for the post-blend dwell,
++   then use the forward and turning sticks to ride.
++4. **Right-stick press is the e-stop.** Other face buttons select other
++   controllers; do not use them while the robot is on the board.
++
++Adding `--auto-handoff` changes step 3 to automatic handoff after estimated
++readiness. This is an explicit experimental option, not contact verification or
++hardware qualification. The default command retains L1 confirmation.
++
++The learned prototypes are **not qualified for this walk-up/mount workflow**.
++Evaluations so far include nominal success, zero successes in four randomized
++trials, and a failed start from a warmed, settled standing state. The wrapper
++makes the workflow executable for future qualified
++candidates; it does not turn those failed evaluations into a usable behavior.
++
++## Configuration
++
++The student controller has three additional parameters:
++
++| Parameter | Default | Meaning |
++| --- | --- | --- |
++| `mount_model_path` | empty | Mounting disabled; nonempty selects the trained mounting JSON. |
++| `mount_auto_handoff` | `false` | Require operator confirmation after estimated readiness. |
++| `mount_confirm_button` | `4` | L1 on the course gamepad. |
++
++`model_path` continues to select the rider, such as the capped v6 or v13 export
++installed as `test_policy.json`. The optional mounting file is installed into the
++same launch directory when the deploy checkout contains
++`policies/mount_policy.json`. On the standard robot checkout, that input file is
++`/home/pi/pupper_gait_deploy/policies/mount_policy.json`; installation copies it to
++`/home/pi/pupperv3-monorepo/ros2_ws/src/neural_controller/launch/mount_policy.json`
++and makes it available in the installed package share. Its opt-in parameter path is
++`$(find-pkg-share neural_controller)/launch/mount_policy.json`. The controller
++validates the two policy contracts before activation; an incompatible pair is
++rejected. Do not substitute a rider or an untrained network for the mounting
++policy.
++
++The mount export must also carry `mount_skill.schema_version: 1` and
++`mount_skill.stage: "mount"`. Unstamped checkpoint exports and preliminary
++`settle` or one-foot stage artifacts are rejected: they are not the full mounting
++skill. The training export stamps this metadata when producing the completed
++mount-stage artifact:
++
++```json
++{
++  "mount_skill": {
++    "schema_version": 1,
++    "stage": "mount",
++    "entry": "manually_aligned_floor_stand",
++    "hardware_qualified": false,
++    "board_center_offset_m": [-0.01, 0.23],
++    "deck_top_m": 0.103
++  }
++}
++```
++
++This entry requires the robot to be manually aligned beside the board on the
++floor; it is not an autonomous board-detection or approach behavior. The metadata
++records the training setup and does not certify behavior or authorize hardware
++use. Do not add or change the stage stamp to bypass rejection of a preliminary
++policy.
++
++## Readiness and transition
++
++The guard uses these initial thresholds, shared with the simulator handoff
++audit. They are engineering thresholds, not evidence that the board was found.
++
++| Check | Threshold |
++| --- | --- |
++| Minimum mounting time | 1.0 s |
++| Continuous stable dwell | 1.0 s |
++| Body tilt from upright | at most 0.35 rad |
++| IMU angular-velocity norm | at most 0.5 rad/s |
++| Maximum absolute joint velocity | at most 1.0 rad/s |
++| Maximum joint-position error from rider default | at most 0.25 rad |
++| IMU measurement age | at most 0.10 s |
++| Joystick input age | at most 0.25 s |
++| Mount timeout | 15.0 s |
++| Physical-target blend duration | 0.5 s |
++| Neutral-stick dwell after the blend | 0.3 s |
++| Command-message age while riding | at most 0.10 s; older commands become zero |
++
++Startup holds the measured joint positions for `init_duration` (2 s by default),
++then fades from those positions to the mounting policy's target over
++`fade_in_duration` (2 s by default). The mounting guard's clock starts after the
++initial hold; stability only counts after the fade completes.
++The initial hold checks live IMU and joint values on every update. Only the new
++joystick subscription gets an initial 0.25 s grace to receive its first sample.
++
++Missing IMU-age or joint-velocity hardware interfaces reject activation. Missing,
++stale or nonfinite required inputs prevent transition and latch a fault.
++Nonfinite, negative or backwards runtime clock readings fault before startup
++motion. An e-stop takes precedence over startup, mounting and handoff. Timeout
++also latches a fault; the controller does not retry mounting automatically. A new
++attempt requires explicit deactivation and activation after the cause is
++resolved. The gamepad e-stop remains available. A stale command message alone
++suppresses the rider command to zero rather than continuing an old command.
++The exposed joint interfaces have no measurement-age field: finite but frozen
++motor feedback cannot be detected by this guard. The hardware motor-feedback
++watchdog must be verified separately; the IMU and joystick age checks do not
++establish freshness of joint measurements.
++
++The phases are mounting, estimated ready, blending and riding. Before riding is
++armed, teleoperation commands remain zero. During the blend, the motor target
++changes continuously from the last mounting target to the rider target. Motors
++are not released and ROS controllers are not switched at this boundary.
++The `~/mount_status` topic reports the phase, whether commands are enabled, and
++fault details; for the student controller this resolves to
++`/neural_controller_student/mount_status`. Readiness remains an estimate, not a
++deck-contact measurement.
++
++Both networks use the compatible 48-component frame and 20-frame newest-first
++history. Joint positions in every history frame are re-expressed relative to the
++rider's default pose; previous actions are re-expressed from the effective
++applied joint targets using the rider's action scales. The blend feeds its
++effective target back into the rider's next previous-action observation. The
++heading hold resets at handoff. Rider input stays suppressed until the blend
++finishes and fresh centred sticks have been observed for the neutral dwell.
++Only command messages no older than 0.10 s can then drive the rider.
++
++## Validation scope
++
++The host tests exercise contract rejection, guard timing, confirmation edges,
++stale inputs, timeout, e-stop precedence, history conversion and target
++continuity. Run them with the existing `test/run_host_test.sh` command and its
++documented JSON-header dependency. They do not validate a learned mounting
++behavior, board placement, the hardware plant or a ROS build.
++
++The launch and Python contract tests run without ROS or a robot:
++
++```bash
++python3 -m unittest discover -s test -p 'test_*mount*.py'
++```
++
++These tests use fake launch processes to check read-only help/check behavior,
++contract rejection, configuration preservation, policy snapshots, concurrent
++launch refusal, and cleanup. They require the robot's existing PyYAML package.
++
++The current host run passes all 43 synthetic mount-contract checks and seven mount-guard
++test groups, alongside the existing host tests. A ROS build was not available in
++the development environment and has not been verified.
++
++No trained mounting policy, successful autonomous mounting result, or hardware
++deployment is implied by this integration. Keep the feature disabled until a
++trained candidate and the selected rider have passed their handoff audit and the
++required first-run hardware checks.
+diff --git a/install.py b/install.py
+index 841fb09..3915bce 100755
+--- a/install.py
++++ b/install.py
+@@ -57,6 +57,16 @@ def file_mappings(monorepo: Path) -> list[tuple[Path, Path, str]]:
+       pkg / "include" / "neural_controller" / "trick_motion.hpp",
+       "Trick reference motion + relative-orientation math (new header)",
+     ),
++    (
++      REPO / "src" / "mount_handoff.hpp",
++      pkg / "include" / "neural_controller" / "mount_handoff.hpp",
++      "Mount handoff guard and target/history mapping",
++    ),
++    (
++      REPO / "src" / "mount_policy_contract.hpp",
++      pkg / "include" / "neural_controller" / "mount_policy_contract.hpp",
++      "Mount/rider policy compatibility checks",
++    ),
+     (
+       REPO / "src" / "neural_controller.hpp",
+       pkg / "include" / "neural_controller" / "neural_controller.hpp",
+@@ -87,6 +97,16 @@ def file_mappings(monorepo: Path) -> list[tuple[Path, Path, str]]:
+       pkg / "test" / "test_command_filter.cpp",
+       "Command filter / heading hold / obs_spec test",
+     ),
++    (
++      REPO / "test" / "test_mount_handoff.cpp",
++      pkg / "test" / "test_mount_handoff.cpp",
++      "Mount handoff state and continuity tests",
++    ),
++    (
++      REPO / "test" / "test_mount_policy_contract.cpp",
++      pkg / "test" / "test_mount_policy_contract.cpp",
++      "Mount/rider policy contract tests",
++    ),
+     (
+       REPO / "test" / "gait_golden.json",
+       pkg / "test" / "gait_golden.json",
+@@ -127,6 +147,11 @@ def file_mappings(monorepo: Path) -> list[tuple[Path, Path, str]]:
+       launch / "test_policy.json",
+       "The deployed student policy loaded by neural_controller_student (square)",
+     ),
++    (
++      REPO / "policies" / "mount_policy.json",
++      launch / "mount_policy.json",
++      "Optional trained mount policy (copying this file does not enable mounting)",
++    ),
+   ]
+ 
+ 
+@@ -147,9 +172,10 @@ def install(monorepo: Path, dry_run: bool) -> bool:
+       if source.name in (
+         "default_policy.json",
+         "test_policy.json",
++        "mount_policy.json",
+         "mixed_jump_golden.json",
+       ):
+-        print("  SKIPPED: no policy here yet -- run download_policy.py first")
++        print("  SKIPPED: optional file is not present")
+         continue
+       print("  ERROR: source file does not exist")
+       errors += 1
+diff --git a/launch.py b/launch.py
+index 3d4a574..d326f4c 100644
+--- a/launch.py
++++ b/launch.py
+@@ -43,6 +43,14 @@ def generate_launch_description():
+         ),
+     )
+ 
++    declare_config_arg = DeclareLaunchArgument(
++        "controller_config",
++        default_value=PathJoinSubstitution(
++            [FindPackageShare("neural_controller"), "launch", "config.yaml"]
++        ),
++        description="Controller YAML for this launch only; launch_mount.py supplies a validated temporary copy.",
++    )
++
+ 
+     #
+     # 2. Construct the path to the URDF file using IfElseSubstitution
+@@ -84,12 +92,7 @@ def generate_launch_description():
+     #
+     # 5. Common controller parameters
+     #
+-    robot_controllers = ParameterFile(
+-        PathJoinSubstitution(
+-            [FindPackageShare("neural_controller"), "launch", "config.yaml"]
+-        ),
+-        allow_substs=True,
+-    )
++    robot_controllers = ParameterFile(LaunchConfiguration("controller_config"), allow_substs=True)
+ 
+ 
+     #
+@@ -162,6 +165,11 @@ def generate_launch_description():
+             "test_policy.json",
+         )
+     )
++    declare_student_arg = DeclareLaunchArgument(
++        "spawn_student",
++        default_value="True" if student_policy_installed else "False",
++        description="Spawn the square-button controller inactive (an explicit rider path may replace test_policy.json).",
++    )
+     student_robot_controller_spawner = Node(
+         package="controller_manager",
+         executable="spawner",
+@@ -175,6 +183,7 @@ def generate_launch_description():
+             "120",
+             "--inactive",
+         ],
++        condition=IfCondition(LaunchConfiguration("spawn_student")),
+     )
+ 
+ 
+@@ -275,7 +284,7 @@ def generate_launch_description():
+         three_legged_robot_controller_spawner,
+         default_robot_controller_spawner,
+         default_alt_robot_controller_spawner,
+-        *([student_robot_controller_spawner] if student_policy_installed else []),
++        student_robot_controller_spawner,
+         joint_state_broadcaster_spawner,
+         # Comment/uncomment as needed:
+         imu_sensor_broadcaster_spawner,
+@@ -290,5 +299,7 @@ def generate_launch_description():
+     #
+     # 8. Return the LaunchDescription with the declared arg + all nodes
+     #
+-    return LaunchDescription([declare_sim_arg, declare_teleop_arg, *nodes])
++    return LaunchDescription([
++        declare_sim_arg, declare_teleop_arg, declare_config_arg, declare_student_arg, *nodes
++    ])
+ 
+diff --git a/launch_mount.py b/launch_mount.py
+new file mode 100644
+index 0000000..36427e0
+--- /dev/null
++++ b/launch_mount.py
+@@ -0,0 +1,195 @@
++#!/usr/bin/env python3
++"""Validate a mount/rider pair and launch the gamepad stack once.
++
++--check and --help do not launch ROS, install anything, or change files.
++Normal mode starts the standard stack with every policy controller inactive.
++Square starts mounting; a fresh L1 press after readiness confirms the rider.
++"""
++
++from __future__ import annotations
++
++import argparse
++import copy
++import contextlib
++import fcntl
++import json
++import os
++import signal
++import subprocess
++import sys
++import tempfile
++from pathlib import Path
++
++from mount_policy_validation import read_policy, validate_mount_pair
++
++REPO = Path(__file__).resolve().parent
++STUDENT = "neural_controller_student"
++
++
++def load_config(path: Path) -> dict:
++  # Keep --help usable even on a machine without the robot's PyYAML dependency.
++  try:
++    import yaml
++  except ImportError as exc:
++    raise ValueError("PyYAML is required to read the controller configuration") from exc
++  try:
++    config = yaml.safe_load(path.read_text())
++    params = config[STUDENT]["ros__parameters"]
++    declared = config["controller_manager"]["ros__parameters"][STUDENT]
++  except (OSError, TypeError, KeyError, yaml.YAMLError) as exc:
++    raise ValueError(f"invalid controller configuration: {path}") from exc
++  if not isinstance(params, dict) or declared != {"type": "neural_controller/NeuralController"}:
++    raise ValueError("configuration must declare the student NeuralController")
++  if params.get("action_types") != ["position"] * 12:
++    raise ValueError("mount handoff requires twelve position actions")
++  names = params.get("joint_names")
++  if not isinstance(names, list) or len(names) != 12 or not all(isinstance(n, str) for n in names):
++    raise ValueError("student controller needs twelve ordered joint names")
++  return config
++
++
++def launch_config(base: dict, mount_path: Path, rider_path: Path, auto: bool) -> dict:
++  """Copy the selected robot's settings; never rewrite its installed config."""
++  config = copy.deepcopy(base)
++  config[STUDENT]["ros__parameters"].update(
++    model_path=str(rider_path),
++    mount_model_path=str(mount_path),
++    mount_auto_handoff=auto,
++    mount_confirm_button=4,
++    chord_partner="",
++    game_buttons=False,
++    reference_tricks=False,
++  )
++  return config
++
++
++def installed_prefix() -> Path:
++  try:
++    result = subprocess.run(
++      ["ros2", "pkg", "prefix", "neural_controller"],
++      check=True, capture_output=True, text=True, timeout=10,
++    )
++  except (OSError, subprocess.SubprocessError) as exc:
++    raise ValueError("source the robot's ROS workspace; neural_controller is not available") from exc
++  prefix = Path(result.stdout.strip())
++  if not prefix.is_absolute() or not prefix.is_dir():
++    raise ValueError("ros2 returned an invalid neural_controller install prefix")
++  launch_file = prefix / "share/neural_controller/launch/launch.py"
++  library = prefix / "lib/libneural_controller.so"
++  try:
++    launch_text = launch_file.read_text()
++    compiled = library.read_bytes()
++  except OSError as exc:
++    raise ValueError("the installed controller/launch files are incomplete; install and rebuild this patch first") from exc
++  if "controller_config" not in launch_text or "spawn_student" not in launch_text:
++    raise ValueError("the installed launch.py lacks mount launch arguments; install and rebuild this patch first")
++  if b"Mount handoff enabled" not in compiled:
++    raise ValueError("the installed controller library lacks mounting support; rebuild this patch first")
++  return prefix
++
++
++def require_stack_stopped() -> None:
++  """Read-only checks; never stop an existing gamepad or Gemini stack."""
++  try:
++    process = subprocess.run(
++      ["pgrep", "-f", "[r]os2_control_node"], capture_output=True, text=True, timeout=5,
++    )
++    if process.returncode == 0:
++      raise ValueError("a robot controller stack is already running; stop it before starting this launch")
++    if process.returncode != 1:
++      raise ValueError("could not determine whether a local robot controller stack is running")
++    nodes = subprocess.run(
++      ["ros2", "node", "list"], check=True, capture_output=True, text=True, timeout=10,
++    )
++  except (OSError, subprocess.SubprocessError) as exc:
++    raise ValueError("could not verify that the robot controller stack is stopped") from exc
++  if any(line.strip().endswith("/controller_manager") for line in nodes.stdout.splitlines()):
++    raise ValueError("a controller_manager is already visible in this ROS domain; this command will not start a second stack")
++
++
++@contextlib.contextmanager
++def launch_lock(path: Path | None = None):
++  """Serialize this wrapper's check-and-launch sequence on the robot."""
++  path = path or Path(tempfile.gettempdir()) / "pupper-mount-launch.lock"
++  fd = os.open(path, os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW, 0o600)
++  try:
++    try:
++      fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
++    except BlockingIOError as exc:
++      raise ValueError("another mount launcher holds this robot's launch lock") from exc
++    yield
++  finally:
++    os.close(fd)
++
++
++def run_launch(command: list[str]) -> int:
++  """Keep temporary policies alive until this launch and its children stop."""
++  process = subprocess.Popen(command, start_new_session=True)
++  try:
++    return process.wait()
++  except KeyboardInterrupt:
++    # Signal only the process group created above, never another robot stack.
++    for signum, timeout in ((signal.SIGINT, 20), (signal.SIGTERM, 5), (signal.SIGKILL, 5)):
++      try:
++        os.killpg(process.pid, signum)
++      except ProcessLookupError:
++        break
++      try:
++        process.wait(timeout=timeout)
++        break
++      except subprocess.TimeoutExpired:
++        continue
++    return 130
++
++
++def main(argv: list[str] | None = None) -> int:
++  parser = argparse.ArgumentParser(description=__doc__)
++  parser.add_argument("--mount", type=Path, required=True, help="completed mount-stage policy JSON")
++  parser.add_argument("--rider", type=Path, required=True, help="capped v6/v13 rider policy JSON")
++  parser.add_argument("--check", action="store_true", help="validate only; no ROS calls or file changes")
++  parser.add_argument("--base-config", type=Path, help="explicit robot controller YAML; otherwise installed config (repo config with --check)")
++  parser.add_argument("--auto-handoff", action="store_true", help="experimental: use estimated readiness without L1; does not verify deck contact")
++  args = parser.parse_args(argv)
++  try:
++    mount_path, rider_path = args.mount.resolve(strict=True), args.rider.resolve(strict=True)
++    mount, rider = read_policy(mount_path), read_policy(rider_path)
++    # Check mode deliberately needs neither ROS nor the robot filesystem.
++    prefix = None if args.check else installed_prefix()
++    base_path = args.base_config or (
++      REPO / "config.yaml" if args.check else prefix / "share/neural_controller/launch/config.yaml"
++    )
++    base = load_config(base_path)
++    validate_mount_pair(mount, rider, base[STUDENT]["ros__parameters"]["joint_names"])
++    print(f"Validated mount: {mount_path}\nValidated rider: {rider_path}\nBase config: {base_path}")
++    print("Contract validation does not qualify mounting behavior or confirm deck contact.")
++    if not mount["mount_skill"]["hardware_qualified"]:
++      print("Mount metadata: hardware_qualified=false (provisional).")
++    print("Handoff: " + ("automatic estimated readiness (experimental)" if args.auto_handoff else "fresh L1 after estimated readiness"))
++    if args.check:
++      print("Check complete. No ROS processes started and no files changed.")
++      return 0
++    import yaml
++    with launch_lock(), tempfile.TemporaryDirectory(prefix="pupper-mount-") as directory:
++      require_stack_stopped()
++      scratch = Path(directory)
++      # Snapshot exactly the validated policies; later edits of the supplied
++      # files cannot silently change the models used by this launch.
++      mount_snapshot, rider_snapshot = scratch / "mount.json", scratch / "rider.json"
++      mount_snapshot.write_text(json.dumps(mount, allow_nan=False))
++      rider_snapshot.write_text(json.dumps(rider, allow_nan=False))
++      config_path = scratch / "controllers.yaml"
++      config_path.write_text(yaml.safe_dump(launch_config(base, mount_snapshot, rider_snapshot, args.auto_handoff)))
++      command = ["ros2", "launch", "neural_controller", "launch.py",
++                 f"controller_config:={config_path}", "spawn_student:=True", "teleop:=True"]
++      print("Starting one gamepad stack. Controllers start inactive.")
++      print("X: walk into position; stop/centre sticks; Square: mount.")
++      print("Rider handoff: " + ("automatic after estimated readiness." if args.auto_handoff else "fresh L1 after estimated readiness."))
++      print("Right-stick press: e-stop. Ctrl+C stops this launch. Keep this terminal open.", flush=True)
++      return run_launch(command)
++  except (OSError, ValueError, subprocess.SubprocessError) as exc:
++    print(f"Mount launch refused: {exc}", file=sys.stderr)
++    return 1
++
++
++if __name__ == "__main__":
++  raise SystemExit(main())
+diff --git a/mount_policy_validation.py b/mount_policy_validation.py
+new file mode 100644
+index 0000000..a6e4a58
+--- /dev/null
++++ b/mount_policy_validation.py
+@@ -0,0 +1,260 @@
++"""Read-only prelaunch mirror of src/mount_policy_contract.hpp.
++
++Passing this contract makes the two policies' observations and actuator targets
++compatible. It does not certify mounting, deck contact, or hardware readiness.
++The controller repeats these checks before enabling the mounting path.
++"""
++
++from __future__ import annotations
++
++import json
++import math
++from pathlib import Path
++from typing import Any
++
++
++def _require(condition: bool, message: str) -> None:
++    if not condition:
++        raise ValueError(message)
++
++
++def _number(value: Any, where: str) -> float:
++    _require(type(value) in (int, float), f"{where} must be numeric")
++    try:
++        result = float(value)
++    except (OverflowError, ValueError) as error:
++        raise ValueError(f"{where} must be finite") from error
++    _require(math.isfinite(result), f"{where} must be finite")
++    return result
++
++
++def _integer(value: Any, expected: int, where: str) -> None:
++    _require(type(value) is int and value == expected, f"{where} must be {expected}")
++
++
++def _vector12(value: Any, where: str, allow_scalar: bool = False) -> list[float]:
++    if allow_scalar and type(value) in (int, float):
++        return [_number(value, where)] * 12
++    _require(isinstance(value, list) and len(value) == 12, f"{where} must contain twelve values")
++    return [_number(item, f"{where}[{index}]") for index, item in enumerate(value)]
++
++
++def _same(first: float, second: float) -> bool:
++    return abs(first - second) <= 1e-6
++
++
++def _json_equal(first: Any, second: Any) -> bool:
++    # nlohmann JSON compares numeric int/float values but never equates true
++    # with 1, unlike Python's ordinary dict/list equality.
++    if isinstance(first, bool) or isinstance(second, bool):
++        return type(first) is type(second) and first == second
++    if isinstance(first, dict) and isinstance(second, dict):
++        return first.keys() == second.keys() and all(_json_equal(first[key], second[key]) for key in first)
++    if isinstance(first, list) and isinstance(second, list):
++        return len(first) == len(second) and all(_json_equal(a, b) for a, b in zip(first, second))
++    return first == second
++
++
++def _reject_constant(value: str) -> None:
++    raise ValueError(f"non-finite JSON number: {value}")
++
++
++def _finite_json(value: Any) -> None:
++    # JSON's 1e999 parses as infinity without invoking parse_constant.
++    if type(value) in (int, float):
++        _number(value, "JSON number")
++    elif isinstance(value, list):
++        for item in value:
++            _finite_json(item)
++    elif isinstance(value, dict):
++        for item in value.values():
++            _finite_json(item)
++
++
++def read_policy(path: Path) -> dict:
++    """Read one policy, rejecting malformed/non-finite JSON without side effects."""
++    try:
++        policy = json.loads(Path(path).read_text(), parse_constant=_reject_constant)
++        _require(isinstance(policy, dict), "policy must be a JSON object")
++        _finite_json(policy)
++        return policy
++    except (OSError, UnicodeError, ValueError, RecursionError) as error:
++        raise ValueError(f"{path}: {error}") from error
++
++
++def _dense_network(policy: dict, role: str) -> None:
++    shape = policy["in_shape"]
++    _require(isinstance(shape, list) and len(shape) == 2 and shape[0] is None,
++             f"{role}.in_shape must be [null, 960]")
++    _integer(shape[1], 960, f"{role}.in_shape[1]")
++    layers = policy["layers"]
++    _require(isinstance(layers, list) and bool(layers), f"{role}.layers must not be empty")
++    previous = 960
++    for index, layer in enumerate(layers):
++        where = f"{role}.layers[{index}]"
++        _require(isinstance(layer, dict), f"{where} must be an object")
++        _require(layer["type"] == "dense", f"{where} must be feedforward dense")
++        _require(layer["activation"] in ("elu", "relu", "tanh", "sigmoid", ""),
++                 f"{where} has an unsupported activation")
++        shape = layer["shape"]
++        _require(isinstance(shape, list) and len(shape) == 2 and shape[0] is None
++                 and type(shape[1]) is int and shape[1] > 0,
++                 f"{where}.shape must be [null, positive integer]")
++        width = shape[1]
++        weights = layer["weights"]
++        _require(isinstance(weights, list) and len(weights) == 2,
++                 f"{where}.weights must contain a matrix and bias vector")
++        matrix, bias = weights
++        _require(isinstance(matrix, list) and len(matrix) == previous,
++                 f"{where} input weight count does not match the preceding layer")
++        _require(isinstance(bias, list) and len(bias) == width,
++                 f"{where} bias count does not match its output shape")
++        for row in matrix:
++            _require(isinstance(row, list) and len(row) == width,
++                     f"{where} weight row does not match its output shape")
++            for value in row:
++                _number(value, f"{where} weight")
++        for value in bias:
++            _number(value, f"{where} bias")
++        previous = width
++    _require(previous == 12, f"{role} network must produce twelve actions")
++    _require(layers[-1]["activation"] == "", f"{role} final layer must have a linear output")
++
++
++_COMPONENTS = [
++    ("base_ang_vel", 3), ("projected_gravity", 3), ("command", 3),
++    ("desired_world_z", 3), ("joint_pos_rel", 12), ("last_action", 12),
++    ("gait_reference", 12),
++]
++
++
++def _policy_contract(policy: dict, joint_names: list[str], role: str, mounting: bool) -> dict:
++    _require(isinstance(policy, dict), f"{role} policy must be an object")
++    if mounting:
++        skill = policy["mount_skill"]
++        _require(isinstance(skill, dict), "mount policy must declare mount_skill metadata")
++        _integer(skill["schema_version"], 1, "mount_skill.schema_version")
++        _require(skill["stage"] == "mount",
++                 "mount_skill.stage must be mount; settle and one-foot checkpoints cannot deploy here")
++        _require(skill["entry"] == "manually_aligned_floor_stand",
++                 "mount_skill.entry must be manually_aligned_floor_stand")
++        _require(type(skill["hardware_qualified"]) is bool,
++                 "mount_skill.hardware_qualified must be a boolean (metadata, not permission)")
++        offset = skill["board_center_offset_m"]
++        _require(isinstance(offset, list) and len(offset) == 2,
++                 "mount_skill.board_center_offset_m must contain two coordinates")
++        for value in offset:
++            _number(value, "mount_skill.board_center_offset_m")
++        _require(_same(_number(skill["deck_top_m"], "mount_skill.deck_top_m"), 0.103),
++                 "mount_skill.deck_top_m must match the measured 0.103 m board")
++    _integer(policy["contract_version"], 2, f"{role}.contract_version")
++    _require(policy["use_imu"] is True, f"{role} must use the IMU")
++    _integer(policy["observation_history"], 20, f"{role}.observation_history")
++    _integer(policy["single_observation_size"], 48, f"{role}.single_observation_size")
++    spec = policy["obs_spec"]
++    _require(isinstance(spec, dict), f"{role}.obs_spec must be an object")
++    _integer(spec["history"], 20, f"{role}.obs_spec.history")
++    _require(spec["frame_order"] == "newest_first", f"{role} frame order must be newest_first")
++    components = spec["components"]
++    _require(isinstance(components, list) and len(components) == len(_COMPONENTS),
++             f"{role} needs the canonical zero-reference 48-dimensional observation layout")
++    for component, (name, size) in zip(components, _COMPONENTS):
++        _require(isinstance(component, dict) and component["name"] == name
++                 and type(component["size"]) in (int, float) and component["size"] == size,
++                 f"{role} needs the canonical zero-reference 48-dimensional observation layout")
++    _require(not any(key in policy for key in ("motion", "trick", "jump_slot")),
++             f"{role} cannot contain motion, trick or jump-slot state")
++
++    defaults = _vector12(policy["default_joint_pos"], f"{role}.default_joint_pos")
++    scales = _vector12(policy["action_scale"], f"{role}.action_scale", allow_scalar=True)
++    lower = _vector12(policy["joint_lower_limits"], f"{role}.joint_lower_limits")
++    upper = _vector12(policy["joint_upper_limits"], f"{role}.joint_upper_limits")
++    kp, kd = _number(policy["kp"], f"{role}.kp"), _number(policy["kd"], f"{role}.kd")
++    _require(kp > 0 and kd >= 0, f"{role} gains must be kp > 0 and kd >= 0")
++    for default, scale, low, high in zip(defaults, scales, lower, upper):
++        _require(scale > 0, f"{role} action scales must be positive")
++        _require(low < high, f"{role} joint limits must be ordered")
++        _require(low <= default <= high, f"{role} default pose must be inside joint limits")
++
++    gait = policy["gait_reference"]
++    _require(isinstance(gait, dict), f"{role}.gait_reference must be an object")
++    _require(isinstance(joint_names, list) and len(joint_names) == 12
++             and all(isinstance(name, str) for name in joint_names),
++             "controller must declare twelve joint names")
++    _require(isinstance(gait["joint_names"], list) and len(gait["joint_names"]) == 12
++             and gait["joint_names"] == joint_names,
++             f"{role} joint order differs from controller joint order")
++    _integer(gait["reference_index"], 36, f"{role}.gait_reference.reference_index")
++    samples = gait["n_samples"]
++    _require(type(samples) is int and samples > 0, f"{role}.gait_reference.n_samples must be positive")
++    clamp_lower = _vector12(gait["clamp_lower"], f"{role}.gait_reference.clamp_lower")
++    clamp_upper = _vector12(gait["clamp_upper"], f"{role}.gait_reference.clamp_upper")
++    _require(all(_same(a, b) for a, b in zip(clamp_lower, lower))
++             and all(_same(a, b) for a, b in zip(clamp_upper, upper)),
++             f"{role} gait clamps must match joint limits")
++    for key in ("frequency", "blend_speed", "gallop_speed", "gallop_freq_mult", "dir_threshold"):
++        _require(_number(gait[key], f"{role}.gait_reference.{key}") > 0,
++                 f"{role} gait timing and thresholds must be positive")
++    for key in ("trot_table", "gallop_table", "lift_table", "gallop_back_table"):
++        if key not in gait:
++            _require(key not in ("trot_table", "gallop_table"),
++                     f"{role} needs both trot and gallop zero-reference tables")
++            continue
++        table = gait[key]
++        _require(isinstance(table, list) and len(table) == samples,
++                 f"{role}.gait_reference.{key} row count must equal n_samples")
++        for row in table:
++            angles = _vector12(row, f"{role}.gait_reference.{key}")
++            _require(all(_same(a, b) for a, b in zip(angles, defaults)),
++                     f"{role} gait tables must encode zero offsets from their own default pose")
++
++    clip = policy["command_clip"]
++    _require(isinstance(clip, dict), f"{role}.command_clip must be an object")
++    for axis in ("vx", "vy", "wz"):
++        bounds = clip[axis]
++        _require(isinstance(bounds, list) and len(bounds) == 2,
++                 f"{role}.command_clip needs two bounds per axis")
++        low, high = (_number(value, f"{role}.command_clip.{axis}") for value in bounds)
++        _require(low <= 0 <= high, f"{role} command bounds must be ordered and include zero")
++        if mounting or axis == "vy":
++            _require(low == high == 0, f"{role} mounting/lateral command bounds must be zero")
++        elif axis == "vx":
++            _require(low == 0 and high <= 0.3, "rider forward clip must be within [0, 0.3] m/s")
++        else:
++            _require(low >= -0.6 and high <= 0.6, "rider yaw clip must be within [-0.6, 0.6] rad/s")
++
++    _require("heading_hold" in policy, f"{role} must explicitly declare heading_hold")
++    hold = policy["heading_hold"]
++    _require(isinstance(hold, dict), f"{role}.heading_hold must be an object")
++    if mounting:
++        _require(_number(hold["kp"], "mount.heading_hold.kp") == 0,
++                 "mount policy must explicitly disable heading hold with kp=0")
++        for key in ("clip", "yaw_threshold", "walk_threshold"):
++            if key in hold:
++                _require(_number(hold[key], f"mount.heading_hold.{key}") >= 0,
++                         "mount heading-hold values must be non-negative")
++    else:
++        for key in ("kp", "clip", "yaw_threshold", "walk_threshold"):
++            _require(key in hold, "rider heading_hold must declare all four filter parameters")
++            _require(_number(hold[key], f"rider.heading_hold.{key}") >= 0,
++                     "rider heading-hold values must be non-negative")
++        _require(hold["clip"] <= 0.6, "rider heading-hold clip must not exceed 0.6 rad/s")
++        _require(hold["kp"] == 0 or (hold["clip"] <= -clip["wz"][0] and hold["clip"] <= clip["wz"][1]),
++                 "rider heading hold must stay inside its yaw command bounds")
++    _dense_network(policy, role)
++    return {"kp": kp, "kd": kd, "lower": lower, "upper": upper}
++
++
++def validate_mount_pair(mount: dict, rider: dict, joint_names: list[str]) -> None:
++    """Reject incompatible metadata or networks; never execute or modify policies."""
++    try:
++        source = _policy_contract(mount, joint_names, "mount", mounting=True)
++        target = _policy_contract(rider, joint_names, "rider", mounting=False)
++        _require(_json_equal(mount["obs_spec"], rider["obs_spec"]), "observation specifications must match exactly")
++        _require(_same(source["kp"], target["kp"]) and _same(source["kd"], target["kd"]),
++                 "mount and rider gains must match")
++        _require(all(_same(a, b) for a, b in zip(source["lower"], target["lower"]))
++                 and all(_same(a, b) for a, b in zip(source["upper"], target["upper"])),
++                 "mount and rider joint limits must match")
++    except (KeyError, IndexError, TypeError, ValueError, OverflowError, RecursionError) as error:
++        raise ValueError(f"invalid mount/rider policy pair: {error}") from error
+diff --git a/src/CMakeLists.txt b/src/CMakeLists.txt
+index bb7794a..6ebaea6 100644
+--- a/src/CMakeLists.txt
++++ b/src/CMakeLists.txt
+@@ -6,6 +6,10 @@ if(CMAKE_COMPILER_IS_GNUCXX OR CMAKE_CXX_COMPILER_ID MATCHES "Clang")
+ endif()
+ 
+ add_library(neural_controller SHARED src/neural_controller.cpp)
++# Keep the controller and its pure handoff helpers on the same language version.
++# RTNeural may otherwise supply a C++14 default from its subdirectory.
++set_target_properties(neural_controller PROPERTIES
++  CXX_STANDARD 17 CXX_STANDARD_REQUIRED ON)
+ 
+ # find dependencies
+ find_package(ament_cmake REQUIRED)
+@@ -111,6 +115,19 @@ if(BUILD_TESTING)
+       modules/RTNeural/modules/json)
+     add_test(NAME command_filter COMMAND test_command_filter)
+   endif()
++
++  # Pure host tests: no robot, ROS executor, or controller activation.
++  foreach(mount_test mount_handoff mount_policy_contract)
++    if(EXISTS ${CMAKE_CURRENT_SOURCE_DIR}/test/test_${mount_test}.cpp)
++      add_executable(test_${mount_test} test/test_${mount_test}.cpp)
++      set_target_properties(test_${mount_test} PROPERTIES
++        CXX_STANDARD 17 CXX_STANDARD_REQUIRED ON)
++      target_include_directories(test_${mount_test} PRIVATE
++        include
++        modules/RTNeural/modules/json)
++      add_test(NAME ${mount_test} COMMAND test_${mount_test})
++    endif()
++  endforeach()
+ endif()
+ 
+ ament_package()
+diff --git a/src/mount_handoff.hpp b/src/mount_handoff.hpp
+new file mode 100644
+index 0000000..a1ea45c
+--- /dev/null
++++ b/src/mount_handoff.hpp
+@@ -0,0 +1,252 @@
++#pragma once
++
++#include <algorithm>
++#include <array>
++#include <cmath>
++#include <cstddef>
++#include <limits>
++#include <stdexcept>
++#include <vector>
++
++namespace neural_controller {
++
++// READY means stable proprioception, not verified contact with the deck. Without
++// contact sensors the operator must verify placement before confirming.
++enum class MountStage { MOUNTING, READY, BLENDING, RIDING, FAULT };
++
++inline const char *mount_stage_name(MountStage stage) {
++  switch (stage) {
++    case MountStage::MOUNTING: return "mounting";
++    case MountStage::READY: return "ready_for_operator_confirmation";
++    case MountStage::BLENDING: return "blending_to_rider";
++    case MountStage::RIDING: return "rider";
++    case MountStage::FAULT: return "fault";
++  }
++  return "fault";
++}
++
++struct MountHandoffConfig {
++  double min_mount_s = 1.0;
++  double stable_dwell_s = 1.0;
++  double timeout_s = 15.0;
++  double blend_s = 0.5;
++  double neutral_dwell_s = 0.3;
++  // Experimental, simulation-only until an external placement detector exists.
++  // A timer and stable joint/IMU readings cannot establish deck contact.
++  bool auto_handoff = false;
++
++  void validate() const {
++    for (double value : {min_mount_s, stable_dwell_s, timeout_s, blend_s,
++                         neutral_dwell_s}) {
++      if (!std::isfinite(value) || value <= 0.0) {
++        throw std::invalid_argument("mount handoff durations must be finite and positive");
++      }
++    }
++    if (timeout_s <= std::max(min_mount_s, stable_dwell_s) + blend_s) {
++      throw std::invalid_argument("mount timeout must allow minimum dwell and blend");
++    }
++  }
++};
++
++struct MountProprioception {
++  double tilt_rad = 0.0;
++  double angular_speed_rad_s = 0.0;
++  double max_joint_speed_rad_s = 0.0;
++  double max_pose_error_rad = 0.0;
++  double imu_age_s = std::numeric_limits<double>::infinity();
++  double joy_age_s = std::numeric_limits<double>::infinity();
++
++  bool fresh() const {
++    for (double value : {tilt_rad, angular_speed_rad_s, max_joint_speed_rad_s,
++                         max_pose_error_rad, imu_age_s, joy_age_s}) {
++      if (!std::isfinite(value) || value < 0.0) return false;
++    }
++    return imu_age_s <= 0.1 && joy_age_s <= 0.25;
++  }
++
++  bool stable() const {
++    return fresh() && tilt_rad <= 0.35 && angular_speed_rad_s <= 0.5 &&
++           max_joint_speed_rad_s <= 1.0 && max_pose_error_rad <= 0.25;
++  }
++};
++
++inline bool mount_proprio_stable(double tilt, double angular_norm,
++                                double max_joint_speed, double max_pose_error,
++                                double imu_age, double joy_age) {
++  return MountProprioception{tilt, angular_norm, max_joint_speed, max_pose_error,
++                            imu_age, joy_age}.stable();
++}
++
++class MountHandoff {
++ public:
++  explicit MountHandoff(MountHandoffConfig config = {}) : config_(config) {
++    config_.validate();
++  }
++
++  void activate(double now) {
++    activated_ = true;
++    stage_ = MountStage::MOUNTING;
++    activation_time_ = last_tick_ = now;
++    stable_since_ = blend_since_ = neutral_since_ = unset();
++    // A button held through activation must be released before it can confirm.
++    confirm_prev_ = true;
++    armed_ = false;
++    reason_ = "";
++    if (!std::isfinite(now)) fault("invalid activation clock");
++  }
++
++  // fresh_inputs must include valid finite sensor values and fresh IMU/joy data.
++  // sticks_neutral uses the raw controls, before policy clipping. Commands stay
++  // zero until a NEW neutral dwell after the target blend has finished.
++  MountStage tick(double now, bool stable, bool fresh_inputs,
++                  bool confirm_button, bool sticks_neutral, bool emergency_stop) {
++    if (emergency_stop) {
++      fault("emergency stop");
++      return stage_;
++    }
++    if (stage_ == MountStage::FAULT) return stage_;
++    if (!activated_ || !std::isfinite(now) || now < last_tick_) {
++      fault("invalid or reversed clock");
++      return stage_;
++    }
++    last_tick_ = now;
++    if (!fresh_inputs) {
++      fault("invalid or stale sensor/joystick input");
++      return stage_;
++    }
++    const bool confirm_edge = confirm_button && !confirm_prev_;
++    confirm_prev_ = confirm_button;
++    if (stage_ != MountStage::RIDING && now - activation_time_ >= config_.timeout_s) {
++      fault("mount handoff timeout");
++      return stage_;
++    }
++    if (stage_ == MountStage::MOUNTING || stage_ == MountStage::READY) {
++      const bool was_ready = stage_ == MountStage::READY;
++      if (!stable) {
++        stable_since_ = unset();
++        stage_ = MountStage::MOUNTING;
++        return stage_;
++      }
++      if (!std::isfinite(stable_since_)) stable_since_ = now;
++      const bool ready = now - activation_time_ >= config_.min_mount_s &&
++                         now - stable_since_ >= config_.stable_dwell_s;
++      stage_ = ready ? MountStage::READY : MountStage::MOUNTING;
++      // An early confirmation is dropped, never remembered for later. Require
++      // READY on the preceding tick so the operator can see the ready status.
++      if (ready && (config_.auto_handoff || (was_ready && confirm_edge))) {
++        stage_ = MountStage::BLENDING;
++        blend_since_ = now;
++      }
++      return stage_;
++    }
++    if (stage_ == MountStage::BLENDING) {
++      if (!stable) {
++        fault("stability lost during rider blend");
++      } else if (now - blend_since_ >= config_.blend_s) {
++        stage_ = MountStage::RIDING;
++        neutral_since_ = unset();
++      }
++      return stage_;
++    }
++    if (!armed_) {
++      if (!sticks_neutral) {
++        neutral_since_ = unset();
++      } else {
++        if (!std::isfinite(neutral_since_)) neutral_since_ = now;
++        if (now - neutral_since_ >= config_.neutral_dwell_s) armed_ = true;
++      }
++    }
++    return stage_;
++  }
++
++  MountStage stage() const { return stage_; }
++  bool commands_armed() const { return stage_ == MountStage::RIDING && armed_; }
++  const char *fault_reason() const { return reason_; }
++
++  double blend_fraction(double now) const {
++    if (stage_ == MountStage::RIDING) return 1.0;
++    if (stage_ != MountStage::BLENDING || !std::isfinite(now)) return 0.0;
++    return std::clamp((now - blend_since_) / config_.blend_s, 0.0, 1.0);
++  }
++
++ private:
++  static double unset() { return std::numeric_limits<double>::quiet_NaN(); }
++  void fault(const char *reason) {
++    stage_ = MountStage::FAULT;
++    armed_ = false;
++    reason_ = reason;
++  }
++
++  MountHandoffConfig config_;
++  MountStage stage_ = MountStage::FAULT;
++  bool activated_ = false;
++  bool confirm_prev_ = true;
++  bool armed_ = false;
++  double activation_time_ = 0.0;
++  double last_tick_ = 0.0;
++  double stable_since_ = unset();
++  double blend_since_ = unset();
++  double neutral_since_ = unset();
++  const char *reason_ = "not activated";
++};
++
++// Re-express every retained frame in the recipient policy's coordinates. Both
++// policies must use this same joint order/layout and position actions. The
++// previous-action remap reconstructs the *clipped applied target*, including
++// any activation/transition blend, rather than relabelling a raw network output.
++// The caller records applied targets in last_action during mount/blend.
++template <std::size_t N>
++inline void remap_mount_history(
++    std::vector<float> &history, std::size_t frame_size,
++    std::size_t joint_pos_offset, std::size_t last_action_offset,
++    const std::array<double, N> &source_default,
++    const std::array<double, N> &source_scale,
++    const std::array<double, N> &target_default,
++    const std::array<double, N> &target_scale,
++    const std::array<double, N> &lower,
++    const std::array<double, N> &upper) {
++  if (frame_size == 0 || history.empty() || history.size() % frame_size != 0 ||
++      joint_pos_offset > frame_size || last_action_offset > frame_size ||
++      N > frame_size - joint_pos_offset || N > frame_size - last_action_offset) {
++    throw std::invalid_argument("invalid mount history layout");
++  }
++  for (std::size_t j = 0; j < N; ++j) {
++    if (!std::isfinite(source_default[j]) || !std::isfinite(target_default[j]) ||
++        !std::isfinite(source_scale[j]) || source_scale[j] <= 0.0 ||
++        !std::isfinite(target_scale[j]) || target_scale[j] <= 0.0 ||
++        !std::isfinite(lower[j]) || !std::isfinite(upper[j]) || lower[j] > upper[j]) {
++      throw std::invalid_argument("invalid mount action mapping");
++    }
++  }
++  for (float value : history) {
++    if (!std::isfinite(value)) throw std::invalid_argument("non-finite mount history");
++  }
++  for (std::size_t frame = 0; frame < history.size(); frame += frame_size) {
++    for (std::size_t j = 0; j < N; ++j) {
++      history[frame + joint_pos_offset + j] += source_default[j] - target_default[j];
++      const double target = std::clamp(
++          source_default[j] + source_scale[j] * history[frame + last_action_offset + j],
++          lower[j], upper[j]);
++      history[frame + last_action_offset + j] =
++          static_cast<float>((target - target_default[j]) / target_scale[j]);
++    }
++  }
++}
++
++template <std::size_t N>
++inline std::array<double, N> blend_mount_targets(
++    const std::array<double, N> &latched_mount_target,
++    const std::array<double, N> &rider_target, double fraction) {
++  if (!std::isfinite(fraction)) throw std::invalid_argument("non-finite mount blend");
++  fraction = std::clamp(fraction, 0.0, 1.0);
++  std::array<double, N> result{};
++  for (std::size_t j = 0; j < N; ++j) {
++    if (!std::isfinite(latched_mount_target[j]) || !std::isfinite(rider_target[j])) {
++      throw std::invalid_argument("non-finite mount target");
++    }
++    result[j] = (1.0 - fraction) * latched_mount_target[j] + fraction * rider_target[j];
++  }
++  return result;
++}
++
++}  // namespace neural_controller
+diff --git a/src/mount_policy_contract.hpp b/src/mount_policy_contract.hpp
+new file mode 100644
+index 0000000..643355c
+--- /dev/null
++++ b/src/mount_policy_contract.hpp
+@@ -0,0 +1,276 @@
++#pragma once
++
++#include <array>
++#include <cmath>
++#include <stdexcept>
++#include <string>
++#include <vector>
++
++#include "neural_controller/obs_spec.hpp"
++
++namespace neural_controller {
++
++// This narrow contract intentionally excludes recurrent, tracking and moving
++// reference policies. Both networks consume the same measured 48 x 20 frame;
++// only the joint zero points and action scales may differ across the handoff.
++struct MountPolicyContract {
++  std::array<double, 12> mount_default{}, mount_scale{}, rider_default{}, rider_scale{};
++  std::array<double, 12> lower{}, upper{};
++};
++
++namespace mount_contract_detail {
++
++inline void require(bool ok, const std::string &message) {
++  if (!ok) throw std::runtime_error("mount handoff: " + message);
++}
++
++template <typename Json>
++inline double number(const Json &value, const std::string &where) {
++  require(value.is_number(), where + " must be numeric");
++  const double result = value.template get<double>();
++  require(std::isfinite(result), where + " must be finite");
++  return result;
++}
++
++template <typename Json>
++inline std::array<double, 12> vector12(const Json &value, const std::string &where,
++                                       bool allow_scalar = false) {
++  std::array<double, 12> result{};
++  if (allow_scalar && value.is_number()) {
++    result.fill(number(value, where));
++  } else {
++    require(value.is_array() && value.size() == result.size(),
++            where + " must contain twelve values");
++    for (std::size_t i = 0; i < result.size(); ++i)
++      result[i] = number(value.at(i), where + "[" + std::to_string(i) + "]");
++  }
++  return result;
++}
++
++inline bool same(double a, double b) { return std::abs(a - b) <= 1e-6; }
++
++template <typename Json>
++inline void dense_network(const Json &policy, const std::string &role) {
++  const auto &input = policy.at("in_shape");
++  require(input.is_array() && input.size() == 2 && input.at(0).is_null() &&
++              input.at(1).is_number_integer() && input.at(1).template get<int>() == 960,
++          role + ".in_shape must be [null, 960]");
++  const auto &layers = policy.at("layers");
++  require(layers.is_array() && !layers.empty(), role + ".layers must not be empty");
++  std::size_t previous = 960;
++  for (std::size_t k = 0; k < layers.size(); ++k) {
++    const auto &layer = layers.at(k);
++    const std::string where = role + ".layers[" + std::to_string(k) + "]";
++    require(layer.at("type") == "dense", where + " must be feedforward dense");
++    const auto &activation = layer.at("activation");
++    require(activation == "elu" || activation == "relu" || activation == "tanh" ||
++                activation == "sigmoid" || activation == "",
++            where + " has an unsupported activation");
++    const auto &shape = layer.at("shape");
++    require(shape.is_array() && shape.size() == 2 && shape.at(0).is_null() &&
++                shape.at(1).is_number_integer() && shape.at(1).template get<int>() > 0,
++            where + ".shape must be [null, positive integer]");
++    const auto width = shape.at(1).template get<std::size_t>();
++    const auto &weights = layer.at("weights");
++    require(weights.is_array() && weights.size() == 2,
++            where + ".weights must contain a matrix and bias vector");
++    const auto &matrix = weights.at(0);
++    const auto &bias = weights.at(1);
++    require(matrix.is_array() && matrix.size() == previous,
++            where + " input weight count does not match the preceding layer");
++    require(bias.is_array() && bias.size() == width,
++            where + " bias count does not match its output shape");
++    for (const auto &row : matrix) {
++      require(row.is_array() && row.size() == width,
++              where + " weight row does not match its output shape");
++      for (const auto &value : row) (void)number(value, where + " weight");
++    }
++    for (const auto &value : bias) (void)number(value, where + " bias");
++    previous = width;
++  }
++  require(previous == 12, role + " network must produce twelve actions");
++  require(layers.back().at("activation") == "",
++          role + " final layer must have a linear output");
++}
++
++struct Policy {
++  std::array<double, 12> defaults{}, scale{}, lower{}, upper{};
++  double kp = 0.0, kd = 0.0;
++};
++
++template <typename Json>
++inline Policy read_policy(const Json &policy, const std::vector<std::string> &joint_names,
++                          const std::string &role, bool mounting) {
++  require(policy.is_object(), role + " policy must be an object");
++  if (mounting) {
++    require(policy.contains("mount_skill") && policy.at("mount_skill").is_object(),
++            "mount policy must declare mount_skill metadata");
++    const auto &skill = policy.at("mount_skill");
++    require(skill.at("schema_version").is_number_integer() &&
++                skill.at("schema_version").template get<int>() == 1,
++            "mount_skill.schema_version must be 1");
++    require(skill.at("stage") == "mount",
++            "mount_skill.stage must be mount; settle and one-foot checkpoints cannot deploy here");
++    require(skill.at("entry") == "manually_aligned_floor_stand",
++            "mount_skill.entry must be manually_aligned_floor_stand");
++    require(skill.at("hardware_qualified").is_boolean(),
++            "mount_skill.hardware_qualified must be a boolean (metadata, not permission)");
++    const auto &offset = skill.at("board_center_offset_m");
++    require(offset.is_array() && offset.size() == 2,
++            "mount_skill.board_center_offset_m must contain two coordinates");
++    for (const auto &value : offset) (void)number(value, "mount_skill.board_center_offset_m");
++    require(same(number(skill.at("deck_top_m"), "mount_skill.deck_top_m"), 0.103),
++            "mount_skill.deck_top_m must match the measured 0.103 m board");
++  }
++  require(policy.at("contract_version").is_number_integer() &&
++              policy.at("contract_version").template get<int>() == 2,
++          role + " must use deploy contract version 2");
++  require(policy.at("use_imu").is_boolean() && policy.at("use_imu").template get<bool>(),
++          role + " must use the IMU");
++  require(policy.at("observation_history").is_number_integer() &&
++              policy.at("observation_history").template get<int>() == 20,
++          role + " observation_history must be 20");
++  require(policy.at("single_observation_size").is_number_integer() &&
++              policy.at("single_observation_size").template get<int>() == 48,
++          role + " single_observation_size must be 48");
++  const auto &spec = policy.at("obs_spec");
++  require(spec.at("history").is_number_integer() && spec.at("history").template get<int>() == 20,
++          role + " obs_spec.history must be 20");
++  const auto layout = parse_obs_spec(spec, 12);
++  require(layout.frame_size == 48 && layout.ang_vel == 0 && layout.projected_gravity == 3 &&
++              layout.command == 6 && layout.desired_world_z == 9 && layout.joint_pos_rel == 12 &&
++              layout.last_action == 24 && layout.gait_reference == 36 &&
++              layout.joint_vel_rel == -1 && layout.motion_command == -1 &&
++              layout.motion_anchor_ori_b == -1,
++          role + " needs the canonical zero-reference 48-dimensional observation layout");
++  require(!policy.contains("motion") && !policy.contains("trick") && !policy.contains("jump_slot"),
++          role + " cannot contain motion, trick or jump-slot state");
++
++  Policy result;
++  result.defaults = vector12(policy.at("default_joint_pos"), role + ".default_joint_pos");
++  result.scale = vector12(policy.at("action_scale"), role + ".action_scale", true);
++  result.lower = vector12(policy.at("joint_lower_limits"), role + ".joint_lower_limits");
++  result.upper = vector12(policy.at("joint_upper_limits"), role + ".joint_upper_limits");
++  result.kp = number(policy.at("kp"), role + ".kp");
++  result.kd = number(policy.at("kd"), role + ".kd");
++  require(result.kp > 0.0 && result.kd >= 0.0, role + " gains must be kp > 0 and kd >= 0");
++  for (std::size_t i = 0; i < 12; ++i) {
++    require(result.scale[i] > 0.0, role + " action scales must be positive");
++    require(result.lower[i] < result.upper[i], role + " joint limits must be ordered");
++    require(result.defaults[i] >= result.lower[i] && result.defaults[i] <= result.upper[i],
++            role + " default pose must be inside joint limits");
++  }
++
++  const auto &gait = policy.at("gait_reference");
++  require(gait.at("joint_names").is_array() && gait.at("joint_names").size() == 12,
++          role + " must declare twelve joint names in gait_reference");
++  require(joint_names.size() == 12, "controller must declare twelve joint names");
++  for (std::size_t i = 0; i < 12; ++i)
++    require(gait.at("joint_names").at(i) == joint_names[i],
++            role + " joint order differs from controller joint order");
++  require(gait.at("reference_index").is_number_integer() &&
++              gait.at("reference_index").template get<int>() == 36,
++          role + " gait_reference.reference_index must be 36");
++  require(gait.at("n_samples").is_number_integer() && gait.at("n_samples").template get<int>() > 0,
++          role + " gait_reference.n_samples must be positive");
++  const auto n_samples = gait.at("n_samples").template get<std::size_t>();
++  const auto clamp_lower = vector12(gait.at("clamp_lower"), role + ".gait_reference.clamp_lower");
++  const auto clamp_upper = vector12(gait.at("clamp_upper"), role + ".gait_reference.clamp_upper");
++  for (std::size_t i = 0; i < 12; ++i)
++    require(same(clamp_lower[i], result.lower[i]) && same(clamp_upper[i], result.upper[i]),
++            role + " gait clamps must match joint limits");
++  for (const auto *key : {"frequency", "blend_speed", "gallop_speed", "gallop_freq_mult", "dir_threshold"})
++    require(number(gait.at(key), role + ".gait_reference." + key) > 0.0,
++            role + " gait timing and thresholds must be positive");
++  for (const auto *key : {"trot_table", "gallop_table", "lift_table", "gallop_back_table"}) {
++    if (!gait.contains(key)) {
++      require(std::string(key) != "trot_table" && std::string(key) != "gallop_table",
++              role + " needs both trot and gallop zero-reference tables");
++      continue;
++    }
++    const auto &table = gait.at(key);
++    require(table.is_array() && table.size() == n_samples,
++            role + ".gait_reference." + key + " row count must equal n_samples");
++    for (const auto &row : table) {
++      const auto angles = vector12(row, role + ".gait_reference." + key);
++      for (std::size_t i = 0; i < 12; ++i)
++        require(same(angles[i], result.defaults[i]),
++                role + " gait tables must encode zero offsets from their own default pose");
++    }
++  }
++
++  const auto &clip = policy.at("command_clip");
++  for (const auto *axis : {"vx", "vy", "wz"}) {
++    const auto &bounds = clip.at(axis);
++    require(bounds.is_array() && bounds.size() == 2, role + ".command_clip needs two bounds per axis");
++    const double lo = number(bounds.at(0), role + ".command_clip lower bound");
++    const double hi = number(bounds.at(1), role + ".command_clip upper bound");
++    require(lo <= 0.0 && hi >= 0.0, role + " command bounds must be ordered and include zero");
++    if (mounting || std::string(axis) == "vy") {
++      require(lo == 0.0 && hi == 0.0, role + " mounting/lateral command bounds must be zero");
++    } else if (std::string(axis) == "vx") {
++      require(lo == 0.0 && hi <= 0.3, "rider forward clip must be within [0, 0.3] m/s");
++    } else {
++      require(lo >= -0.6 && hi <= 0.6, "rider yaw clip must be within [-0.6, 0.6] rad/s");
++    }
++  }
++  if (mounting) {
++    require(policy.contains("heading_hold") && policy.at("heading_hold").is_object() &&
++                policy.at("heading_hold").contains("kp") &&
++                number(policy.at("heading_hold").at("kp"), role + ".heading_hold.kp") == 0.0,
++            "mount policy must explicitly disable heading hold with kp=0");
++    // Mounting never uses this hold, but reject non-finite fields rather than
++    // letting malformed metadata silently through to another consumer.
++    for (const auto *key : {"clip", "yaw_threshold", "walk_threshold"}) {
++      if (policy.at("heading_hold").contains(key))
++        require(number(policy.at("heading_hold").at(key), role + ".heading_hold." + key) >= 0.0,
++                "mount heading-hold values must be non-negative");
++    }
++  } else {
++    require(policy.contains("heading_hold"),
++            "rider must explicitly declare heading_hold; implicit gait defaults are not permitted");
++    const auto &hold = policy.at("heading_hold");
++    require(hold.is_object(), "rider heading_hold must be an object");
++    for (const auto *key : {"kp", "clip", "yaw_threshold", "walk_threshold"}) {
++      require(hold.contains(key), "rider heading_hold must declare all four filter parameters");
++      require(number(hold.at(key), "rider.heading_hold." + std::string(key)) >= 0.0,
++              "rider heading-hold values must be non-negative");
++    }
++    if (hold.contains("clip"))
++      require(number(hold.at("clip"), "rider.heading_hold.clip") <= 0.6,
++              "rider heading-hold clip must not exceed 0.6 rad/s");
++    const double yaw_lo = number(clip.at("wz").at(0), "rider.command_clip.wz lower bound");
++    const double yaw_hi = number(clip.at("wz").at(1), "rider.command_clip.wz upper bound");
++    require(number(hold.at("kp"), "rider.heading_hold.kp") == 0.0 ||
++                (number(hold.at("clip"), "rider.heading_hold.clip") <= -yaw_lo &&
++                 number(hold.at("clip"), "rider.heading_hold.clip") <= yaw_hi),
++            "rider heading hold must stay inside its yaw command bounds");
++  }
++  dense_network(policy, role);
++  return result;
++}
++
++}  // namespace mount_contract_detail
++
++// Validate both policies before parsing their networks or enabling a mount.
++// A valid contract does not certify mounting or contact: it only makes the
++// observation/action coordinate transformation well defined.
++template <typename Json>
++inline MountPolicyContract validate_mount_policy_pair(
++    const Json &mount, const Json &rider, const std::vector<std::string> &joint_names) {
++  using namespace mount_contract_detail;
++  try {
++    const auto m = read_policy(mount, joint_names, "mount", true);
++    const auto r = read_policy(rider, joint_names, "rider", false);
++    require(mount.at("obs_spec") == rider.at("obs_spec"), "observation specifications must match exactly");
++    require(same(m.kp, r.kp) && same(m.kd, r.kd), "mount and rider gains must match");
++    for (std::size_t i = 0; i < 12; ++i)
++      require(same(m.lower[i], r.lower[i]) && same(m.upper[i], r.upper[i]),
++              "mount and rider joint limits must match");
++    return {m.defaults, m.scale, r.defaults, r.scale, r.lower, r.upper};
++  } catch (const std::exception &error) {
++    throw std::runtime_error(std::string("invalid mount/rider policy pair: ") + error.what());
++  }
++}
++
++}  // namespace neural_controller
+diff --git a/src/neural_controller.cpp b/src/neural_controller.cpp
+index 1975d30..34fd7a5 100644
+--- a/src/neural_controller.cpp
++++ b/src/neural_controller.cpp
+@@ -295,6 +295,53 @@ controller_interface::CallbackReturn NeuralController::on_init() {
+       return controller_interface::CallbackReturn::ERROR;
+     }
+ 
++    mount_enabled_ = !params_.mount_model_path.empty();
++    if (mount_enabled_) {
++      if (params_.mount_confirm_button != 4 || !params_.chord_partner.empty() ||
++          params_.reference_tricks || use_jump_slot_ || use_trick_) {
++        throw std::runtime_error(
++            "mount handoff requires L1 (button 4), no chord partner, and no tricks");
++      }
++      for (const auto &type : params_.action_types) {
++        if (type != "position") {
++          throw std::runtime_error("mount handoff requires position actions");
++        }
++      }
++      if (!std::isfinite(params_.init_duration) || !std::isfinite(params_.fade_in_duration) ||
++          params_.init_duration < 0.25 || params_.fade_in_duration <= 0.0) {
++        throw std::runtime_error("mount handoff needs init_duration >= 0.25 and fade_in_duration > 0");
++      }
++      if (!std::isfinite(params_.gain_multiplier) || params_.gain_multiplier <= 0.0 ||
++          params_.repeat_action <= 0 || !std::isfinite(params_.max_body_angle) ||
++          params_.max_body_angle <= 0.0 || !std::isfinite(params_.observation_limit) ||
++          params_.observation_limit <= 0.0 || !std::isfinite(params_.estop_kd) || params_.estop_kd < 0.0) {
++        throw std::runtime_error("mount handoff needs finite positive control settings");
++      }
++      for (double value : params_.kp_scale) {
++        if (!std::isfinite(value) || value <= 0.0) throw std::runtime_error("mount kp_scale must be finite and positive");
++      }
++      for (double value : params_.init_kps) {
++        if (!std::isfinite(value) || value <= 0.0) throw std::runtime_error("mount init_kps must be finite and positive");
++      }
++      for (double value : params_.init_kds) {
++        if (!std::isfinite(value) || value < 0.0) throw std::runtime_error("mount init_kds must be finite and nonnegative");
++      }
++      nlohmann::json mount_json;
++      std::ifstream mount_file(params_.mount_model_path);
++      mount_file >> mount_json;
++      mount_contract_ = validate_mount_policy_pair(mount_json, j, params_.joint_names);
++      std::ifstream mount_stream(params_.mount_model_path, std::ifstream::binary);
++      mount_model_ = RTNeural::json_parser::parseJson<float>(mount_stream, true);
++      rider_model_ = model_;
++      MountHandoffConfig cfg;
++      cfg.auto_handoff = params_.mount_auto_handoff;
++      mount_handoff_ = MountHandoff(cfg);
++      RCLCPP_WARN(get_node()->get_logger(),
++                  "Mount handoff enabled (%s). Readiness uses proprioception only; "
++                  "deck contact is NOT measured.",
++                  params_.mount_auto_handoff ? "automatic estimated readiness" : "fresh L1 confirmation");
++    }
++
+   } catch (const std::exception &e) {
+     fprintf(stderr, "Exception thrown during init stage with message: %s \n", e.what());
+     return controller_interface::CallbackReturn::ERROR;
+@@ -341,6 +388,22 @@ controller_interface::InterfaceConfiguration NeuralController::state_interface_c
+ 
+ controller_interface::CallbackReturn NeuralController::on_activate(
+     const rclcpp_lifecycle::State & /*previous_state*/) {
++  if (mount_enabled_) {
++    model_ = mount_model_;
++    std::copy(mount_contract_.mount_default.begin(), mount_contract_.mount_default.end(),
++              params_.default_joint_pos.begin());
++    std::copy(mount_contract_.mount_scale.begin(), mount_contract_.mount_scale.end(),
++              params_.action_scales.begin());
++    mount_started_ = false;
++    mount_history_seeded_ = false;
++    mount_rider_active_ = false;
++    rt_joy_stamp_ = realtime_tools::RealtimeBuffer<double>(-1.0);
++    rt_cmd_stamp_ = realtime_tools::RealtimeBuffer<double>(-1.0);
++    mount_status_publisher_ = get_node()->create_publisher<std_msgs::msg::String>(
++        "~/mount_status", rclcpp::SystemDefaultsQoS());
++    rt_mount_status_publisher_ =
++        std::make_shared<realtime_tools::RealtimePublisher<std_msgs::msg::String>>(mount_status_publisher_);
++  }
+   // Clear command buffers to ignore pre-activation commands
+   rt_cmd_vel_ptr_ =
+       realtime_tools::RealtimeBuffer<std::shared_ptr<geometry_msgs::msg::Twist>>(nullptr);
+@@ -402,12 +465,28 @@ controller_interface::CallbackReturn NeuralController::on_activate(
+   for (int i = 0; i < kActionSize; i++) {
+     init_joint_pos_.at(i) =
+         state_interfaces_map_.at(params_.joint_names.at(i)).at("position").get().get_value();
++    if (mount_enabled_) {
++      if (!std::isfinite(init_joint_pos_.at(i)) ||
++          init_joint_pos_.at(i) < mount_contract_.lower[i] ||
++          init_joint_pos_.at(i) > mount_contract_.upper[i] ||
++          state_interfaces_map_.at(params_.joint_names.at(i)).count("velocity") == 0) {
++        RCLCPP_ERROR(get_node()->get_logger(), "Mount needs finite joint positions and measured velocities");
++        return controller_interface::CallbackReturn::ERROR;
++      }
++      action_.at(i) = init_joint_pos_.at(i);
++    }
++  }
++  if (mount_enabled_ &&
++      state_interfaces_map_.at(params_.imu_sensor_name).count("time_since_measurement_seconds") == 0) {
++    RCLCPP_ERROR(get_node()->get_logger(), "Mount needs the IMU measurement-age interface");
++    return controller_interface::CallbackReturn::ERROR;
+   }
+ 
+   // Reset estop caused by falling over
+   estop_active_ = false;
+ 
+   init_time_ = get_node()->now();
++  mount_last_update_time_ = init_time_.seconds();
+   repeat_action_counter_ = -1;
+ 
+   cmd_x_vel_ = 0.0;
+@@ -447,6 +526,7 @@ controller_interface::CallbackReturn NeuralController::on_activate(
+       "/cmd_vel", rclcpp::SystemDefaultsQoS(),
+       [this](const geometry_msgs::msg::Twist::SharedPtr msg) {
+         rt_cmd_vel_ptr_.writeFromNonRT(msg);
++        rt_cmd_stamp_.writeFromNonRT(get_node()->now().seconds());
+       });
+ 
+   cmd_pose_subscriber_ = get_node()->create_subscription<geometry_msgs::msg::Pose>(
+@@ -489,11 +569,12 @@ controller_interface::CallbackReturn NeuralController::on_activate(
+             });
+     RCLCPP_INFO(get_node()->get_logger(), "Accepting reference tricks on ~/reference_trick");
+   }
+-  if (use_jump_slot_ || chord_client_) {
++  if (use_jump_slot_ || chord_client_ || mount_enabled_) {
+     joy_subscriber_ = get_node()->create_subscription<sensor_msgs::msg::Joy>(
+         "/joy", rclcpp::SystemDefaultsQoS(),
+         [this](const sensor_msgs::msg::Joy::SharedPtr msg) {
+           rt_joy_ptr_.writeFromNonRT(msg);
++          rt_joy_stamp_.writeFromNonRT(get_node()->now().seconds());
+           // Local copy: on_deactivate resets chord_client_ from another thread.
+           auto client = chord_client_;
+           if (client == nullptr) {
+@@ -612,17 +693,102 @@ controller_interface::CallbackReturn NeuralController::on_deactivate(
+   return controller_interface::CallbackReturn::SUCCESS;
+ }
+ 
++void NeuralController::apply_estop_damping() {
++  for (auto &command_interface : command_interfaces_) {
++    command_interface.set_value(0.0);
++  }
++  for (int i = 0; i < kActionSize; i++) {
++    command_interfaces_map_.at(params_.joint_names.at(i))
++        .at("kd").get().set_value(params_.estop_kd);
++  }
++}
++
+ controller_interface::return_type NeuralController::update(const rclcpp::Time &time,
+                                                            const rclcpp::Duration &period) {
++  // E-stop outranks startup interpolation and action decimation, too.
++  if (estop_active_) {
++    if (mount_enabled_) {
++      if (!mount_started_ || mount_handoff_.stage() != MountStage::FAULT) {
++        mount_handoff_.tick(time.seconds(), false, false, false, false, true);
++      }
++      if (rt_mount_status_publisher_ && rt_mount_status_publisher_->trylock()) {
++        rt_mount_status_publisher_->msg_.data =
++            std::string("fault; ") + mount_handoff_.fault_reason() +
++            "; commands zero; no automatic retry";
++        rt_mount_status_publisher_->unlockAndPublish();
++      }
++    }
++    apply_estop_damping();
++    return controller_interface::return_type::OK;
++  }
+   // When started, return to the default joint positions
+   double time_since_init = (time - init_time_).seconds();
++  if (mount_enabled_ && (!std::isfinite(time_since_init) || time_since_init < 0.0 ||
++                         !std::isfinite(time.seconds()) || time.seconds() < mount_last_update_time_)) {
++    estop_active_ = true;
++    apply_estop_damping();
++    return controller_interface::return_type::OK;
++  }
++  mount_last_update_time_ = time.seconds();
+   if (time_since_init < params_.init_duration) {
++    if (mount_enabled_) {
++      bool valid = true;
++      try {
++        const auto &imu = state_interfaces_map_.at(params_.imu_sensor_name);
++        const double age = imu.at("time_since_measurement_seconds").get().get_value();
++        valid = std::isfinite(age) && age >= 0.0 && age <= 0.10;
++        const double qw = imu.at("orientation.w").get().get_value();
++        const double qx = imu.at("orientation.x").get().get_value();
++        const double qy = imu.at("orientation.y").get().get_value();
++        const double qz = imu.at("orientation.z").get().get_value();
++        const double norm2 = qw * qw + qx * qx + qy * qy + qz * qz;
++        valid = valid && std::isfinite(norm2) && norm2 >= 0.5 && norm2 <= 1.5;
++        if (valid) {
++          const double up_z = 1.0 - 2.0 * (qx * qx + qy * qy) / norm2;
++          valid = up_z >= std::cos(params_.max_body_angle);
++        }
++        for (const char *axis : {"angular_velocity.x", "angular_velocity.y", "angular_velocity.z"}) {
++          valid = valid && std::isfinite(imu.at(axis).get().get_value());
++        }
++        for (const auto &name : params_.joint_names) {
++          const auto &joint = state_interfaces_map_.at(name);
++          valid = valid && std::isfinite(joint.at("position").get().get_value()) &&
++                  std::isfinite(joint.at("velocity").get().get_value());
++        }
++        const double joy_stamp = *rt_joy_stamp_.readFromRT();
++        const double joy_age = get_node()->now().seconds() - joy_stamp;
++        // A new subscription needs one message; only this initial 250 ms
++        // grace can lack a joystick sample. IMU/joints never get that grace.
++        if (joy_stamp >= 0.0 || time_since_init > 0.25) {
++          const auto joy = rt_joy_ptr_.readFromRT();
++          valid = valid && std::isfinite(joy_age) && joy_age >= 0.0 && joy_age <= 0.25 &&
++                  joy && joy->get() && joy->get()->axes.size() > 3 &&
++                  joy->get()->buttons.size() > static_cast<size_t>(params_.mount_confirm_button);
++          if (valid) {
++            for (int axis : {0, 1, 3}) valid = valid && std::isfinite(joy->get()->axes[axis]);
++          }
++        }
++      } catch (const std::out_of_range &) {
++        valid = false;
++      }
++      if (!valid) {
++        estop_active_ = true;
++        apply_estop_damping();
++        RCLCPP_ERROR(get_node()->get_logger(), "Mount startup fault: invalid/stale input or excessive tilt");
++        return controller_interface::return_type::OK;
++      }
++    }
+     for (int i = 0; i < kActionSize; i++) {
+       // Interpolate between the initial joint positions and the default joint
+       // positions
+       double interpolated_joint_pos =
+           init_joint_pos_.at(i) * (1 - time_since_init / params_.init_duration) +
+           params_.default_joint_pos.at(i) * (time_since_init / params_.init_duration);
++      if (mount_enabled_) {
++        // A mount starts beside the deck. Moving to the rider's split stance
++        // before the mount policy acts would move a foot through the deck.
++        interpolated_joint_pos = init_joint_pos_.at(i);
++      }
+       command_interfaces_map_.at(params_.joint_names.at(i))
+           .at("position")
+           .get()
+@@ -642,6 +808,10 @@ controller_interface::return_type NeuralController::update(const rclcpp::Time &t
+   // After the init_duration has passed, fade in the policy actions
+   double time_since_fade_in = (time - init_time_).seconds() - params_.init_duration;
+   float fade_in_multiplier = std::min(time_since_fade_in / params_.fade_in_duration, 1.0);
++  if (mount_enabled_ && !mount_started_) {
++    mount_handoff_.activate(time.seconds());
++    mount_started_ = true;
++  }
+ 
+   // Only get a new action from the policy when repeat_action_counter_ is 0
+   repeat_action_counter_ += 1;
+@@ -657,6 +827,13 @@ controller_interface::return_type NeuralController::update(const rclcpp::Time &t
+     cmd_y_vel_ = cmd_vel->get()->linear.y;
+     cmd_yaw_vel_ = cmd_vel->get()->angular.z;
+   }
++  if (mount_enabled_ && (!std::isfinite(cmd_x_vel_) || !std::isfinite(cmd_y_vel_) ||
++                         !std::isfinite(cmd_yaw_vel_))) {
++    estop_active_ = true;
++    apply_estop_damping();
++    RCLCPP_ERROR(get_node()->get_logger(), "Mount fault: non-finite raw velocity command");
++    return controller_interface::return_type::OK;
++  }
+ 
+   // Clamp the teleop command to the policy's declared bounds. The filtered
+   // command -- not the raw joystick -- is what the observation and the gait
+@@ -673,16 +850,28 @@ controller_interface::return_type NeuralController::update(const rclcpp::Time &t
+     cmd_vx = std::max(cmd_vx, -params_.max_vx_backward);
+   }
+   double cmd_yaw = cmd_yaw_raw;
++  if (mount_enabled_) {
++    const double cmd_stamp = *rt_cmd_stamp_.readFromRT();
++    const double cmd_age = get_node()->now().seconds() - cmd_stamp;
++    if (!mount_handoff_.commands_armed() || !std::isfinite(cmd_age) ||
++        cmd_age < 0.0 || cmd_age > 0.10 || !std::isfinite(cmd_vx) ||
++        !std::isfinite(cmd_vy) || !std::isfinite(cmd_yaw_raw)) {
++      cmd_vx = cmd_vy = cmd_yaw_raw = cmd_yaw = 0.0;
++    }
++  }
+ 
+   // Get the latest commanded pose
+   auto cmd_pose = rt_cmd_pose_ptr_.readFromRT();
+-  if (cmd_pose && cmd_pose->get()) {
++  if (!mount_enabled_ && cmd_pose && cmd_pose->get()) {
+     const auto &pose_msg = *cmd_pose->get();
+     tf2::Quaternion q(pose_msg.orientation.x, pose_msg.orientation.y, pose_msg.orientation.z,
+                       pose_msg.orientation.w);
+     desired_world_z_in_body_frame_ = tf2::Vector3(0, 0, 1);
+     desired_world_z_in_body_frame_ = tf2::quatRotate(q.inverse(), desired_world_z_in_body_frame_);
+   }
++  if (mount_enabled_) {
++    desired_world_z_in_body_frame_ = tf2::Vector3(0, 0, 1);
++  }
+ 
+   // Game mode (jump-slot policies): walk-speed cap unless the run button
+   // (circle) is held, and a rising edge on the trigger button (X) schedules a
+@@ -797,15 +986,7 @@ controller_interface::return_type NeuralController::update(const rclcpp::Time &t
+   // If an emergency stop has been triggered, set all commands to 0, set damping, and return
+   // TODO: use deactivate instead?
+   if (estop_active_) {
+-    for (auto &command_interface : command_interfaces_) {
+-      command_interface.set_value(0.0);
+-    }
+-    for (int i = 0; i < kActionSize; i++) {
+-      command_interfaces_map_.at(params_.joint_names.at(i))
+-          .at("kd")
+-          .get()
+-          .set_value(params_.estop_kd);
+-    }
++    apply_estop_damping();
+     return controller_interface::return_type::OK;
+   }
+ 
+@@ -870,6 +1051,16 @@ controller_interface::return_type NeuralController::update(const rclcpp::Time &t
+       }
+     }
+ 
++    if (mount_enabled_) {
++      const double norm2 = orientation_w * orientation_w + orientation_x * orientation_x +
++                           orientation_y * orientation_y + orientation_z * orientation_z;
++      if (!std::isfinite(norm2) || norm2 < 0.5 || norm2 > 1.5) {
++        estop_active_ = true;
++        apply_estop_damping();
++        RCLCPP_ERROR(get_node()->get_logger(), "Mount fault: invalid IMU quaternion");
++        return controller_interface::return_type::OK;
++      }
++    }
+     // Calculate the projected gravity vector
+     tf2::Quaternion q(orientation_x, orientation_y, orientation_z, orientation_w);
+     tf2::Matrix3x3 m(q);
+@@ -879,6 +1070,7 @@ controller_interface::return_type NeuralController::update(const rclcpp::Time &t
+     // If the maximum body angle is exceeded, trigger an emergency stop
+     if (-projected_gravity_vector[2] < cos(params_.max_body_angle)) {
+       estop_active_ = true;
++      apply_estop_damping();
+       RCLCPP_INFO(get_node()->get_logger(), "Emergency stop triggered");
+       return controller_interface::return_type::OK;
+     }
+@@ -982,7 +1174,7 @@ controller_interface::return_type NeuralController::update(const rclcpp::Time &t
+     // Reference motion the gait policy tracks. This has to be written into the
+     // newest frame *before* inference (unlike the previous action, which the
+     // policy-output loop below writes into the next frame after the rotate).
+-    if (use_gait_reference_) {
++    if (use_gait_reference_ && (!mount_enabled_ || mount_rider_active_)) {
+       // The phase clock is time_since_fade_in: seconds since the policy took over,
+       // in double. Wall clock rather than a step count, because the controller runs
+       // at 52 Hz against a policy trained at 50 Hz and it is the physical cadence of
+@@ -1023,6 +1215,87 @@ controller_interface::return_type NeuralController::update(const rclcpp::Time &t
+                                       observation_.data() + obs_layout_.gait_reference);
+       }
+     }
++    if (mount_enabled_) {
++      // Both validated policies have zero reference offsets. In particular,
++      // never subtract HOME from the rider's absolute reference tables.
++      std::fill_n(observation_.begin() + obs_layout_.gait_reference, kActionSize, 0.0f);
++      double max_joint_speed = 0.0, max_pose_error = 0.0;
++      bool finite_joints = true;
++      for (int i = 0; i < kActionSize; i++) {
++        const double qj = state_interfaces_map_.at(params_.joint_names.at(i))
++                              .at("position").get().get_value();
++        const double qdj = state_interfaces_map_.at(params_.joint_names.at(i))
++                               .at("velocity").get().get_value();
++        finite_joints = finite_joints && std::isfinite(qj) && std::isfinite(qdj);
++        max_joint_speed = std::max(max_joint_speed, std::abs(qdj));
++        max_pose_error = std::max(max_pose_error, std::abs(qj - mount_contract_.rider_default[i]));
++      }
++      const auto joy = rt_joy_ptr_.readFromRT();
++      bool valid_joy = joy && joy->get() && joy->get()->axes.size() > 3 &&
++                       joy->get()->buttons.size() > static_cast<size_t>(params_.mount_confirm_button);
++      bool neutral = valid_joy, confirm = false;
++      if (valid_joy) {
++        for (int axis : {0, 1, 3}) {
++          const double value = joy->get()->axes[axis];
++          valid_joy = valid_joy && std::isfinite(value);
++          neutral = neutral && std::isfinite(value) && std::abs(value) <= 0.05;
++        }
++        confirm = joy->get()->buttons[params_.mount_confirm_button] != 0;
++      }
++      const double tilt = std::acos(std::clamp(-static_cast<double>(projected_gravity_vector[2]), -1.0, 1.0));
++      const double joy_stamp = *rt_joy_stamp_.readFromRT();
++      const MountProprioception proprio{
++          tilt, std::sqrt(ang_vel_x * ang_vel_x + ang_vel_y * ang_vel_y + ang_vel_z * ang_vel_z),
++          max_joint_speed, max_pose_error, time_since_measurement_seconds,
++          get_node()->now().seconds() - joy_stamp};
++      const bool fresh = finite_joints && valid_joy && proprio.fresh();
++      const MountStage stage = mount_handoff_.tick(
++          time.seconds(), fade_in_multiplier >= 1.0f && proprio.stable(), fresh,
++          confirm, neutral, estop_active_);
++      if (rt_mount_status_publisher_ && rt_mount_status_publisher_->trylock()) {
++        rt_mount_status_publisher_->msg_.data =
++            std::string(mount_stage_name(stage)) +
++            (mount_handoff_.commands_armed() ? "; commands enabled" : "; commands zero") +
++            "; deck contact unmeasured" +
++            (stage == MountStage::FAULT ? std::string("; ") + mount_handoff_.fault_reason() : "");
++        rt_mount_status_publisher_->unlockAndPublish();
++      }
++      if (stage == MountStage::FAULT) {
++        estop_active_ = true;
++        apply_estop_damping();
++        RCLCPP_ERROR(get_node()->get_logger(), "Mount fault: %s", mount_handoff_.fault_reason());
++        return controller_interface::return_type::OK;
++      }
++      if (!mount_history_seeded_) {
++        // Start history with measured proprioception and the target actually
++        // held during startup, rather than twenty fictitious default poses.
++        for (int i = 0; i < kActionSize; i++) {
++          observation_[obs_layout_.last_action + i] =
++              (action_[i] - params_.default_joint_pos[i]) / params_.action_scales[i];
++        }
++        for (int frame = 1; frame < params_.observation_history; frame++) {
++          std::copy_n(observation_.begin(), single_observation_size_,
++                      observation_.begin() + frame * single_observation_size_);
++        }
++        mount_history_seeded_ = true;
++      }
++      if (stage == MountStage::BLENDING && !mount_rider_active_) {
++        for (int i = 0; i < kActionSize; i++) mount_blend_start_[i] = action_[i];
++        remap_mount_history(observation_, single_observation_size_,
++                            obs_layout_.joint_pos_rel, obs_layout_.last_action,
++                            mount_contract_.mount_default, mount_contract_.mount_scale,
++                            mount_contract_.rider_default, mount_contract_.rider_scale,
++                            mount_contract_.lower, mount_contract_.upper);
++        std::copy(mount_contract_.rider_default.begin(), mount_contract_.rider_default.end(),
++                  params_.default_joint_pos.begin());
++        std::copy(mount_contract_.rider_scale.begin(), mount_contract_.rider_scale.end(),
++                  params_.action_scales.begin());
++        model_ = rider_model_;
++        heading_hold_.reset();
++        mount_rider_active_ = true;
++        RCLCPP_INFO(get_node()->get_logger(), "Mount: blending physical targets to rider without releasing motors");
++      }
++    }
+   } catch (const std::out_of_range &e) {
+     RCLCPP_ERROR(get_node()->get_logger(), "Failed to read states from hardware interface - std::out_of_range exception: %s", e.what());
+     
+@@ -1069,6 +1342,16 @@ controller_interface::return_type NeuralController::update(const rclcpp::Time &t
+     }
+     RCLCPP_ERROR(get_node()->get_logger(), "========================");
+     
++    if (mount_enabled_) {
++      estop_active_ = true;
++      apply_estop_damping();
++    }
++    return controller_interface::return_type::ERROR;
++  } catch (const std::invalid_argument &e) {
++    // Invalid numerical history/mapping must never reach inference.
++    estop_active_ = true;
++    apply_estop_damping();
++    RCLCPP_ERROR(get_node()->get_logger(), "Mount history fault: %s", e.what());
+     return controller_interface::return_type::ERROR;
+   }
+ 
+@@ -1113,6 +1396,16 @@ controller_interface::return_type NeuralController::update(const rclcpp::Time &t
+ 
+   // Process the actions
+   const float *policy_output = model_->getOutputs();
++  if (mount_enabled_) {
++    for (int i = 0; i < kActionSize; i++) {
++      if (!std::isfinite(policy_output[i])) {
++        estop_active_ = true;
++        apply_estop_damping();
++        RCLCPP_ERROR(get_node()->get_logger(), "Mount/rider inference produced a non-finite action");
++        return controller_interface::return_type::OK;
++      }
++    }
++  }
+ 
+   // Publish the policy output
+   if (rt_policy_output_publisher_->trylock()) {
+@@ -1132,7 +1425,7 @@ controller_interface::return_type NeuralController::update(const rclcpp::Time &t
+     float upper_limit = params_.joint_upper_limits.at(i);
+ 
+     // Copy policy_output to the observation vector
+-    if (obs_layout_.last_action != -1) {
++    if (!mount_enabled_ && obs_layout_.last_action != -1) {
+       observation_.at(obs_layout_.last_action + i) = fade_in_multiplier * action;
+     }
+     // Scale and de-normalize to get the action vector
+@@ -1142,6 +1435,18 @@ controller_interface::return_type NeuralController::update(const rclcpp::Time &t
+     } else {
+       action_.at(i) = fade_in_multiplier * action * action_scale;
+     }
++    if (mount_enabled_) {
++      // Blend actuator targets, not normalized actions: HOME and split stance
++      // use different defaults, and may use different action scales.
++      const double target = std::clamp(static_cast<double>(action) * action_scale + default_joint_pos,
++                                       static_cast<double>(lower_limit), static_cast<double>(upper_limit));
++      const double alpha = mount_rider_active_ ? mount_handoff_.blend_fraction(time.seconds())
++                                               : fade_in_multiplier;
++      const double from = mount_rider_active_ ? mount_blend_start_[i] : init_joint_pos_[i];
++      action_[i] = (1.0 - alpha) * from + alpha * target;
++      observation_[obs_layout_.last_action + i] =
++          (action_[i] - params_.default_joint_pos[i]) / params_.action_scales[i];
++    }
+ 
+     if (std::isnan(action_.at(i))) {
+       RCLCPP_ERROR(get_node()->get_logger(), "action_[%d] is NaN", i);
+@@ -1198,4 +1503,4 @@ controller_interface::return_type NeuralController::update(const rclcpp::Time &t
+ 
+ #include "pluginlib/class_list_macros.hpp"
+ PLUGINLIB_EXPORT_CLASS(neural_controller::NeuralController,
+-                       controller_interface::ControllerInterface)
+\ No newline at end of file
++                       controller_interface::ControllerInterface)
+diff --git a/src/neural_controller.hpp b/src/neural_controller.hpp
+index 3d0d141..74a96dc 100644
+--- a/src/neural_controller.hpp
++++ b/src/neural_controller.hpp
+@@ -29,6 +29,8 @@
+ #include "neural_controller/gait_reference_json.hpp"
+ #include "neural_controller/obs_spec.hpp"
+ #include "neural_controller/trick_motion.hpp"
++#include "neural_controller/mount_handoff.hpp"
++#include "neural_controller/mount_policy_contract.hpp"
+ // auto-generated by generate_parameter_library
+ // Prefer the namespaced header. Newer generate_parameter_library releases also
+ // emit a deprecated top-level "neural_controller_parameters.hpp" by concatenating
+@@ -141,6 +143,25 @@ class NeuralController : public controller_interface::ControllerInterface {
+ 
+   std::shared_ptr<RTNeural::Model<float>> model_;
+ 
++  // Optional mount and ride models share this controller's claimed interfaces.
++  // No lifecycle switch, motor release, or default-pose reset at handoff.
++  bool mount_enabled_ = false;
++  bool mount_started_ = false;
++  bool mount_history_seeded_ = false;
++  bool mount_rider_active_ = false;
++  double mount_last_update_time_ = 0.0;
++  MountHandoff mount_handoff_;
++  MountPolicyContract mount_contract_;
++  std::shared_ptr<RTNeural::Model<float>> mount_model_;
++  std::shared_ptr<RTNeural::Model<float>> rider_model_;
++  std::array<double, kActionSize> mount_blend_start_{};
++  realtime_tools::RealtimeBuffer<double> rt_joy_stamp_{-1.0};
++  realtime_tools::RealtimeBuffer<double> rt_cmd_stamp_{-1.0};
++  rclcpp::Publisher<std_msgs::msg::String>::SharedPtr mount_status_publisher_;
++  std::shared_ptr<realtime_tools::RealtimePublisher<std_msgs::msg::String>>
++      rt_mount_status_publisher_;
++  void apply_estop_damping();
++
+   std::shared_ptr<ParamListener> param_listener_;
+   Params params_;
+ 
+diff --git a/src/neural_controller_parameters.yaml b/src/neural_controller_parameters.yaml
+index ee3463f..dc81948 100644
+--- a/src/neural_controller_parameters.yaml
++++ b/src/neural_controller_parameters.yaml
+@@ -13,6 +13,27 @@ neural_controller:
+       description: "Path to the model weights",
+     }
+ 
++  mount_model_path:
++    {
++      type: string,
++      default_value: "",
++      description: "Optional trained mount policy. Empty disables mounting; model_path remains the rider. See docs/MOUNT_HANDOFF.md before enabling",
++    }
++
++  mount_auto_handoff:
++    {
++      type: bool,
++      default_value: false,
++      description: "Allow estimated proprioceptive readiness to hand off without operator confirmation. False requires a fresh mount_confirm_button press; no setting verifies deck contact",
++    }
++
++  mount_confirm_button:
++    {
++      type: int,
++      default_value: 4,
++      description: "Joy button index for operator confirmation after estimated mount readiness (4 is L1 on the course gamepad)",
++    }
++
+   chord_partner:
+     {
+       type: string,
+diff --git a/test/run_host_test.sh b/test/run_host_test.sh
+index 8d0ea3b..609eb11 100755
+--- a/test/run_host_test.sh
++++ b/test/run_host_test.sh
+@@ -22,6 +22,7 @@ trap 'rm -rf "$BUILD"' EXIT
+ mkdir -p "$BUILD/include/neural_controller"
+ cp "$REPO/src/gait_reference.hpp" "$REPO/src/gait_reference_json.hpp" \
+   "$REPO/src/command_filter.hpp" "$REPO/src/obs_spec.hpp" "$REPO/src/trick_motion.hpp" \
++  "$REPO/src/mount_handoff.hpp" "$REPO/src/mount_policy_contract.hpp" \
+   "$BUILD/include/neural_controller/"
+ 
+ g++ -std=c++17 -O2 -Wall -Wextra \
+@@ -38,6 +39,14 @@ g++ -std=c++17 -O2 -Wall -Wextra \
+   -DTRICK_GOLDEN_JSON="\"$HERE/trick_golden.json\"" \
+   -o "$BUILD/test_trick_motion" "$HERE/test_trick_motion.cpp"
+ 
++for mount_test in mount_handoff mount_policy_contract; do
++  g++ -std=c++17 -O2 -Wall -Wextra \
++    -I "$BUILD/include" -I "$JSON_INCLUDE_DIR" \
++    -o "$BUILD/test_${mount_test}" "$HERE/test_${mount_test}.cpp"
++done
++
+ "$BUILD/test_gait_reference" "$@"
+ "$BUILD/test_command_filter"
+ "$BUILD/test_trick_motion"
++"$BUILD/test_mount_handoff"
++"$BUILD/test_mount_policy_contract"
+diff --git a/test/test_launch_mount.py b/test/test_launch_mount.py
+new file mode 100644
+index 0000000..6da9f59
+--- /dev/null
++++ b/test/test_launch_mount.py
+@@ -0,0 +1,158 @@
++"""Launcher tests use fake ROS processes; no robot, ROS, or motion is involved."""
++
++import contextlib
++import io
++import json
++import subprocess
++import sys
++import tempfile
++import unittest
++from pathlib import Path
++from unittest import mock
++
++sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
++import launch_mount as launcher
++
++
++class LaunchMountTests(unittest.TestCase):
++  def setUp(self):
++    self.temp = tempfile.TemporaryDirectory(dir=Path(__file__).resolve().parents[2])
++    self.root = Path(self.temp.name)
++    self.mount = self.root / "mount input.json"
++    self.rider = self.root / "rider input.json"
++    self.mount.write_text('{"mount_skill": {"hardware_qualified": false}, "marker": "validated mount"}')
++    self.rider.write_text('{"marker": "validated rider"}')
++    self.config = self.root / "robot.yaml"
++    self.config.write_text((launcher.REPO / "config.yaml").read_text())
++    self.original_config = self.config.read_bytes()
++    real_lock = launcher.launch_lock
++    self.lock_patch = mock.patch.object(launcher, "launch_lock", side_effect=lambda path=None: real_lock(path or self.root / "launch.lock"))
++    self.lock_mock = self.lock_patch.start()
++    self.args = ["--mount", str(self.mount), "--rider", str(self.rider), "--base-config", str(self.config)]
++    self.stdout = contextlib.redirect_stdout(io.StringIO())
++    self.stderr = contextlib.redirect_stderr(io.StringIO())
++    self.stdout.__enter__()
++    self.stderr.__enter__()
++
++  def tearDown(self):
++    self.stdout.__exit__(None, None, None)
++    self.stderr.__exit__(None, None, None)
++    self.lock_patch.stop()
++    self.temp.cleanup()
++
++  def test_help_does_not_inspect_ros_or_create_files(self):
++    with mock.patch.object(launcher, "installed_prefix") as prefix, mock.patch.object(launcher.tempfile, "TemporaryDirectory") as scratch:
++      with self.assertRaises(SystemExit) as caught:
++        launcher.main(["--help"])
++      self.assertEqual(caught.exception.code, 0)
++      prefix.assert_not_called()
++      scratch.assert_not_called()
++      self.lock_mock.assert_not_called()
++
++  def test_check_calls_validator_but_no_ros_or_file_writes(self):
++    before = {p.name: p.read_bytes() for p in self.root.iterdir()}
++    with mock.patch.object(launcher, "validate_mount_pair") as validate, mock.patch.object(launcher, "installed_prefix") as prefix, mock.patch.object(launcher, "require_stack_stopped") as stopped, mock.patch.object(launcher.tempfile, "TemporaryDirectory") as scratch, mock.patch.object(launcher, "run_launch") as run:
++      self.assertEqual(launcher.main([*self.args, "--check"]), 0)
++      validate.assert_called_once()
++      self.assertEqual(len(validate.call_args.args[2]), 12)
++      prefix.assert_not_called()
++      stopped.assert_not_called()
++      scratch.assert_not_called()
++      run.assert_not_called()
++    self.assertEqual(before, {p.name: p.read_bytes() for p in self.root.iterdir()})
++
++  def test_bad_pair_never_starts_or_writes_launch_config(self):
++    with mock.patch.object(launcher, "validate_mount_pair", side_effect=ValueError("stage must be mount")), mock.patch.object(launcher, "installed_prefix", return_value=self.root), mock.patch.object(launcher, "require_stack_stopped") as stopped, mock.patch.object(launcher.tempfile, "TemporaryDirectory") as scratch, mock.patch.object(launcher, "run_launch") as run:
++      self.assertEqual(launcher.main(self.args), 1)
++      stopped.assert_not_called()
++      scratch.assert_not_called()
++      run.assert_not_called()
++
++  def test_config_copy_preserves_robot_trims_gains_and_other_slots(self):
++    base = launcher.load_config(self.config)
++    params = base[launcher.STUDENT]["ros__parameters"]
++    params["kp_scale"][0] = 0.87
++    params["gain_multiplier"] = 0.9
++    original = json.dumps(base, sort_keys=True)
++    changed = launcher.launch_config(base, self.mount, self.rider, False)
++    self.assertEqual(original, json.dumps(base, sort_keys=True))
++    for name, value in base.items():
++      if name != launcher.STUDENT:
++        self.assertEqual(changed[name], value)
++    result = changed[launcher.STUDENT]["ros__parameters"]
++    self.assertEqual(result["kp_scale"][0], 0.87)
++    self.assertEqual(result["gain_multiplier"], 0.9)
++    self.assertEqual(result["init_duration"], params["init_duration"])
++    self.assertFalse(result["mount_auto_handoff"])
++    self.assertEqual(result["mount_confirm_button"], 4)
++
++  def test_launch_uses_temporary_validated_snapshots_and_cleans_up(self):
++    observed = []
++
++    def fake_launch(command):
++      import yaml
++      self.assertEqual(command[:4], ["ros2", "launch", "neural_controller", "launch.py"])
++      self.assertIn("spawn_student:=True", command)
++      config_path = Path(next(x.split(":=", 1)[1] for x in command if x.startswith("controller_config:=")))
++      params = yaml.safe_load(config_path.read_text())[launcher.STUDENT]["ros__parameters"]
++      mount_path = Path(params["mount_model_path"])
++      rider_path = Path(params["model_path"])
++      self.assertNotEqual(mount_path, self.mount)
++      self.assertNotEqual(rider_path, self.rider)
++      self.assertEqual(json.loads(mount_path.read_text())["marker"], "validated mount")
++      self.assertEqual(json.loads(rider_path.read_text())["marker"], "validated rider")
++      self.assertFalse(params["mount_auto_handoff"])
++      self.mount.write_text("changed after validation")
++      self.assertEqual(json.loads(mount_path.read_text())["marker"], "validated mount")
++      self.assertEqual(self.config.read_bytes(), self.original_config)
++      observed.append(config_path.parent)
++      return 17
++
++    with mock.patch.object(launcher, "validate_mount_pair"), mock.patch.object(launcher, "installed_prefix", return_value=self.root), mock.patch.object(launcher, "require_stack_stopped"), mock.patch.object(launcher, "run_launch", side_effect=fake_launch) as run:
++      self.assertEqual(launcher.main(self.args), 17)
++      run.assert_called_once()
++    self.assertEqual(len(observed), 1)
++    self.assertFalse(observed[0].exists())
++
++  def test_existing_stack_is_not_stopped_or_replaced(self):
++    with mock.patch.object(launcher, "validate_mount_pair"), mock.patch.object(launcher, "installed_prefix", return_value=self.root), mock.patch.object(launcher, "require_stack_stopped", side_effect=ValueError("already running")), mock.patch.object(launcher, "run_launch") as run:
++      self.assertEqual(launcher.main(self.args), 1)
++      run.assert_not_called()
++    self.assertEqual(self.config.read_bytes(), self.original_config)
++
++  def test_local_or_discovered_controller_manager_blocks_launch(self):
++    with mock.patch.object(launcher.subprocess, "run", return_value=subprocess.CompletedProcess([], 0, "123\n", "")) as calls:
++      with self.assertRaisesRegex(ValueError, "already running"):
++        launcher.require_stack_stopped()
++      self.assertEqual(calls.call_count, 1)
++    results = [subprocess.CompletedProcess([], 1, "", ""), subprocess.CompletedProcess([], 0, "/controller_manager\n", "")]
++    with mock.patch.object(launcher.subprocess, "run", side_effect=results):
++      with self.assertRaisesRegex(ValueError, "second stack"):
++        launcher.require_stack_stopped()
++
++  def test_old_installed_library_is_rejected_before_launch(self):
++    share = self.root / "share/neural_controller/launch"
++    share.mkdir(parents=True)
++    (share / "launch.py").write_text("controller_config spawn_student")
++    (self.root / "lib").mkdir()
++    library = self.root / "lib/libneural_controller.so"
++    library.write_bytes(b"old walking-only binary")
++    result = subprocess.CompletedProcess([], 0, str(self.root) + "\n", "")
++    with mock.patch.object(launcher.subprocess, "run", return_value=result):
++      with self.assertRaisesRegex(ValueError, "lacks mounting support"):
++        launcher.installed_prefix()
++      library.write_bytes(b"compiled code: Mount handoff enabled")
++      self.assertEqual(launcher.installed_prefix(), self.root)
++
++  def test_launch_lock_blocks_concurrent_wrapper_and_releases_after_exit(self):
++    path = self.root / "launch.lock"
++    with launcher.launch_lock(path):
++      with self.assertRaisesRegex(ValueError, "launch lock"):
++        with launcher.launch_lock(path):
++          self.fail("second launcher acquired the lock")
++    with launcher.launch_lock(path):
++      pass
++
++
++if __name__ == "__main__":
++  unittest.main()
+diff --git a/test/test_mount_handoff.cpp b/test/test_mount_handoff.cpp
+new file mode 100644
+index 0000000..ec9a791
+--- /dev/null
++++ b/test/test_mount_handoff.cpp
+@@ -0,0 +1,181 @@
++#include "neural_controller/mount_handoff.hpp"
++
++#include <cassert>
++#include <cmath>
++#include <iostream>
++#include <limits>
++#include <stdexcept>
++
++using namespace neural_controller;
++
++namespace {
++bool near(double a, double b) { return std::abs(a - b) < 1e-6; }
++
++MountStage step(MountHandoff &machine, double t, bool stable = true,
++                bool fresh = true, bool confirm = false, bool neutral = true,
++                bool estop = false) {
++  return machine.tick(t, stable, fresh, confirm, neutral, estop);
++}
++
++void ready(MountHandoff &machine) {
++  machine.activate(0.0);
++  assert(step(machine, 0.0) == MountStage::MOUNTING);
++  assert(step(machine, 1.0) == MountStage::READY);
++}
++
++void blend(MountHandoff &machine) {
++  ready(machine);
++  assert(step(machine, 1.1, true, true, true) == MountStage::BLENDING);
++}
++
++void test_confirmation_and_neutral() {
++  MountHandoff machine;
++  ready(machine);
++  assert(step(machine, 5.0) == MountStage::READY);  // no timer-only handoff
++  assert(!machine.commands_armed());
++  assert(step(machine, 5.1, true, true, true) == MountStage::BLENDING);
++  assert(near(machine.blend_fraction(5.1), 0.0));
++  assert(near(machine.blend_fraction(5.35), 0.5));
++  assert(step(machine, 5.6, true, true, false, false) == MountStage::RIDING);
++  assert(!machine.commands_armed());
++  step(machine, 6.0, false, true, false, false);  // rider need not hold mount pose
++  assert(!machine.commands_armed());
++  step(machine, 6.1);
++  step(machine, 6.3, true, true, false, false);  // neutral dwell interrupted
++  step(machine, 6.4);
++  assert(!machine.commands_armed());
++  step(machine, 6.8);
++  assert(machine.commands_armed());
++  step(machine, 6.9, false, true, false, false);  // moving sticks now drives rider
++  assert(machine.commands_armed());
++}
++
++void test_held_and_early_confirmation() {
++  MountHandoff machine;
++  machine.activate(0.0);
++  step(machine, 0.0, true, true, true);
++  assert(step(machine, 1.0, true, true, true) == MountStage::READY);
++  assert(step(machine, 1.5, true, true, true) == MountStage::READY);
++  step(machine, 1.6, true, true, false);
++  assert(step(machine, 1.7, true, true, true) == MountStage::BLENDING);
++
++  machine.activate(0.0);
++  step(machine, 0.0);
++  step(machine, 0.5, true, true, true);  // early press is discarded
++  assert(step(machine, 1.1, true, true, true) == MountStage::READY);
++  step(machine, 1.2, true, true, false);
++  assert(step(machine, 1.3, true, true, true) == MountStage::BLENDING);
++}
++
++void test_stability_and_timeout() {
++  MountHandoff machine;
++  machine.activate(0.0);
++  step(machine, 0.0);
++  step(machine, 0.8, false);
++  step(machine, 1.0);
++  assert(step(machine, 1.8) == MountStage::MOUNTING);
++  assert(step(machine, 2.1) == MountStage::READY);
++  assert(step(machine, 2.2, false) == MountStage::MOUNTING);
++  assert(step(machine, 15.0, true, true, true) == MountStage::FAULT);
++  assert(step(machine, 16.0) == MountStage::FAULT);
++  assert(!machine.commands_armed());
++  machine.activate(20.0);  // only explicit re-activation clears the fault
++  assert(machine.stage() == MountStage::MOUNTING);
++
++  blend(machine);
++  assert(step(machine, 1.2, false) == MountStage::FAULT);
++}
++
++void test_fault_precedence_and_clocks() {
++  for (int which = 0; which < 3; ++which) {
++    MountHandoff machine;
++    if (which == 0) ready(machine);
++    else blend(machine);
++    if (which == 2) step(machine, 1.7);
++    assert(step(machine, 2.0, true, false, true) == MountStage::FAULT);
++    assert(!machine.commands_armed());
++  }
++  MountHandoff machine;
++  machine.activate(0.0);
++  assert(step(machine, 0.0, true, true, true, true, true) == MountStage::FAULT);
++  assert(step(machine, 1.0) == MountStage::FAULT);
++  ready(machine);
++  assert(step(machine, 0.9) == MountStage::FAULT);
++  ready(machine);
++  assert(step(machine, std::numeric_limits<double>::quiet_NaN()) == MountStage::FAULT);
++}
++
++void test_auto_is_explicit_and_not_timer_only() {
++  MountHandoffConfig cfg;
++  cfg.auto_handoff = true;
++  MountHandoff machine(cfg);
++  machine.activate(0.0);
++  assert(step(machine, 2.0, false) == MountStage::MOUNTING);
++  assert(step(machine, 3.0) == MountStage::MOUNTING);
++  assert(step(machine, 4.0) == MountStage::BLENDING);
++  assert(!machine.commands_armed());
++}
++
++void test_proprioception() {
++  MountProprioception sample{0.2, 0.1, 0.5, 0.1, 0.02, 0.02};
++  assert(sample.fresh() && sample.stable());
++  sample.max_pose_error_rad = 0.26;
++  assert(sample.fresh() && !sample.stable());
++  sample.max_pose_error_rad = 0.1;
++  sample.imu_age_s = 0.101;
++  assert(!sample.fresh() && !sample.stable());
++  sample.imu_age_s = 0.02;
++  sample.joy_age_s = 0.251;
++  assert(!sample.fresh());
++  sample.joy_age_s = 0.02;
++  sample.angular_speed_rad_s = std::numeric_limits<double>::quiet_NaN();
++  assert(!sample.fresh() && !sample.stable());
++  assert(!mount_proprio_stable(0, 0, 0, 0, -0.01, 0));
++}
++
++void test_history_mapping_and_target_continuity() {
++  const std::array<double, 2> old_default{0.3, -0.2}, old_scale{0.5, 0.25};
++  const std::array<double, 2> new_default{-0.1, 0.4}, new_scale{0.75, 0.5};
++  const std::array<double, 2> low{-1, -1}, high{1, 1};
++  // Two frames: sentinel, joint_pos_rel x2, last_action x2, sentinel.
++  std::vector<float> frames{11, .2f, -.1f, .4f, 8.0f, 12,
++                            21, -.3f, .5f, -.2f, -.8f, 22};
++  const auto before = frames;
++  remap_mount_history(frames, 6, 1, 3, old_default, old_scale,
++                      new_default, new_scale, low, high);
++  for (std::size_t f : {0U, 6U}) {
++    assert(frames[f] == before[f] && frames[f + 5] == before[f + 5]);
++    for (std::size_t j = 0; j < 2; ++j) {
++      assert(near(frames[f + 1 + j] + new_default[j],
++                  before[f + 1 + j] + old_default[j]));
++      const double physical_target = std::clamp(
++          old_default[j] + old_scale[j] * before[f + 3 + j], low[j], high[j]);
++      assert(near(new_default[j] + new_scale[j] * frames[f + 3 + j], physical_target));
++    }
++  }
++  const std::array<double, 2> mount_target{.5, -.1}, rider_target{-.4, .7};
++  assert(blend_mount_targets(mount_target, rider_target, 0) == mount_target);
++  assert(blend_mount_targets(mount_target, rider_target, 1) == rider_target);
++  const auto middle = blend_mount_targets(mount_target, rider_target, .5);
++  assert(near(middle[0], .05) && near(middle[1], .3));
++  bool threw = false;
++  try {
++    auto zero_scale = new_scale;
++    zero_scale[0] = 0;
++    remap_mount_history(frames, 6, 1, 3, old_default, old_scale,
++                        new_default, zero_scale, low, high);
++  } catch (const std::invalid_argument &) { threw = true; }
++  assert(threw);
++}
++}  // namespace
++
++int main() {
++  test_confirmation_and_neutral();
++  test_held_and_early_confirmation();
++  test_stability_and_timeout();
++  test_fault_precedence_and_clocks();
++  test_auto_is_explicit_and_not_timer_only();
++  test_proprioception();
++  test_history_mapping_and_target_continuity();
++  std::cout << "Mount handoff: 7 groups passed\n";
++}
+diff --git a/test/test_mount_policy_contract.cpp b/test/test_mount_policy_contract.cpp
+new file mode 100644
+index 0000000..0016b40
+--- /dev/null
++++ b/test/test_mount_policy_contract.cpp
+@@ -0,0 +1,142 @@
++// Contract tests use synthetic weights. An optional argv[1] validates a real
++// rider export as well; copying its weights for a synthetic mount never creates
++// or certifies a mounting policy and no fixture is written to disk.
++#include <cstdio>
++#include <fstream>
++#include <limits>
++#include <string>
++#include <vector>
++
++#include "json.hpp"
++#include "neural_controller/mount_policy_contract.hpp"
++
++using Json = nlohmann::json;
++using neural_controller::validate_mount_policy_pair;
++
++namespace {
++int failures = 0, checks = 0;
++const std::vector<std::string> names = {
++    "leg_front_r_1", "leg_front_r_2", "leg_front_r_3", "leg_front_l_1", "leg_front_l_2", "leg_front_l_3",
++    "leg_back_r_1", "leg_back_r_2", "leg_back_r_3", "leg_back_l_1", "leg_back_l_2", "leg_back_l_3"};
++
++void check(bool pass, const char *label) {
++  ++checks;
++  if (!pass) { std::fprintf(stderr, "FAIL: %s\n", label); ++failures; }
++}
++
++template <typename Fn> void rejects(const char *label, Fn change, const Json &mount, const Json &rider) {
++  auto m = mount, r = rider;
++  change(m, r);
++  try { (void)validate_mount_policy_pair(m, r, names); check(false, label); }
++  catch (const std::exception &) { check(true, label); }
++}
++
++Json fixture() {
++  const auto zero = std::vector<double>(12, 0.0);
++  const auto low = std::vector<double>(12, -2.0), high = std::vector<double>(12, 2.0);
++  Json spec = {{"frame_order", "newest_first"}, {"history", 20}, {"components", Json::array()}};
++  for (const auto &part : std::vector<std::pair<std::string, int>>{
++           {"base_ang_vel", 3}, {"projected_gravity", 3}, {"command", 3}, {"desired_world_z", 3},
++           {"joint_pos_rel", 12}, {"last_action", 12}, {"gait_reference", 12}})
++    spec["components"].push_back({{"name", part.first}, {"size", part.second}});
++  Json gait = {{"joint_names", names}, {"clamp_lower", low}, {"clamp_upper", high},
++               {"n_samples", 1}, {"reference_index", 36}, {"frequency", 1.0}, {"blend_speed", 0.1},
++               {"gallop_speed", 1000.0}, {"gallop_freq_mult", 1.0}, {"dir_threshold", 0.05},
++               {"trot_table", {zero}}, {"gallop_table", {zero}}};
++  Json layer = {{"type", "dense"}, {"activation", ""}, {"shape", {nullptr, 12}},
++                {"weights", {std::vector<std::vector<double>>(960, zero), zero}}};
++  return {{"contract_version", 2}, {"use_imu", true}, {"single_observation_size", 48},
++          {"observation_history", 20}, {"obs_spec", spec}, {"default_joint_pos", zero},
++          {"action_scale", 0.75}, {"kp", 5.5}, {"kd", 0.25}, {"joint_lower_limits", low},
++          {"joint_upper_limits", high}, {"gait_reference", gait}, {"in_shape", {nullptr, 960}},
++          {"layers", {layer}}, {"command_clip", {{"vx", {0.0, 0.3}}, {"vy", {0.0, 0.0}}, {"wz", {-0.6, 0.6}}}},
++          {"heading_hold", {{"kp", 1.0}, {"clip", 0.1}, {"yaw_threshold", 0.1}, {"walk_threshold", 0.05}}}};
++}
++
++Json mount_from(const Json &rider) {
++  Json mount = rider;
++  mount["mount_skill"] = {{"schema_version", 1}, {"stage", "mount"},
++                          {"entry", "manually_aligned_floor_stand"}, {"hardware_qualified", false},
++                          {"board_center_offset_m", {-0.01, 0.23}}, {"deck_top_m", 0.103}};
++  mount["command_clip"] = {{"vx", {0.0, 0.0}}, {"vy", {0.0, 0.0}}, {"wz", {0.0, 0.0}}};
++  mount["heading_hold"]["kp"] = 0.0;
++  // A different valid coordinate origin and scale, not a new trained network.
++  for (std::size_t i = 0; i < 12; ++i) {
++    const double low = rider["joint_lower_limits"][i], high = rider["joint_upper_limits"][i];
++    mount["default_joint_pos"][i] = (low + high) * 0.5;
++  }
++  mount["action_scale"] = std::vector<double>(12, 0.5);
++  for (const auto *key : {"trot_table", "gallop_table", "lift_table", "gallop_back_table"}) {
++    if (!mount["gait_reference"].contains(key)) continue;
++    for (auto &row : mount["gait_reference"][key]) row = mount["default_joint_pos"];
++  }
++  return mount;
++}
++}  // namespace
++
++int main(int argc, char **argv) {
++  const Json rider = fixture(), mount = mount_from(rider);
++  try {
++    const auto contract = validate_mount_policy_pair(mount, rider, names);
++    check(contract.mount_scale[0] == 0.5 && contract.rider_scale[0] == 0.75,
++          "independent scalar/vector action scales load");
++  } catch (const std::exception &e) { std::fprintf(stderr, "%s\n", e.what()); check(false, "valid pair loads"); }
++  rejects("missing mounting role", [](Json &m, Json &) { m.erase("mount_skill"); }, mount, rider);
++  rejects("settle checkpoint", [](Json &m, Json &) { m["mount_skill"]["stage"] = "settle"; }, mount, rider);
++  rejects("one-foot checkpoint", [](Json &m, Json &) { m["mount_skill"]["stage"] = "one-foot"; }, mount, rider);
++  rejects("unknown mount stage", [](Json &m, Json &) { m["mount_skill"]["stage"] = "other"; }, mount, rider);
++  rejects("unknown mount schema", [](Json &m, Json &) { m["mount_skill"]["schema_version"] = 2; }, mount, rider);
++  rejects("wrong mount entry", [](Json &m, Json &) { m["mount_skill"]["entry"] = "already_on_board"; }, mount, rider);
++  rejects("unknown board calibration", [](Json &m, Json &) { m["mount_skill"]["deck_top_m"] = 0.12; }, mount, rider);
++  rejects("non-finite board offset", [](Json &m, Json &) { m["mount_skill"]["board_center_offset_m"][0] = std::numeric_limits<double>::quiet_NaN(); }, mount, rider);
++  rejects("wrong history", [](Json &m, Json &) { m["observation_history"] = 19; }, mount, rider);
++  rejects("unknown frame order", [](Json &m, Json &) { m["obs_spec"]["frame_order"] = "oldest_first"; }, mount, rider);
++  rejects("wrong component order", [](Json &m, Json &) {
++    std::swap(m["obs_spec"]["components"][0], m["obs_spec"]["components"][1]); }, mount, rider);
++  rejects("wrong joint order", [](Json &m, Json &) {
++    std::swap(m["gait_reference"]["joint_names"][0], m["gait_reference"]["joint_names"][1]); }, mount, rider);
++  rejects("recurrent network", [](Json &m, Json &) { m["layers"][0]["type"] = "lstm"; }, mount, rider);
++  rejects("wrong weight shape", [](Json &m, Json &) { m["layers"][0]["weights"][0].erase(0); }, mount, rider);
++  rejects("wrong bias shape", [](Json &m, Json &) { m["layers"][0]["weights"][1].erase(0); }, mount, rider);
++  rejects("wrong output shape", [](Json &m, Json &) { m["layers"][0]["shape"][1] = 11; }, mount, rider);
++  rejects("nonlinear output", [](Json &m, Json &) { m["layers"][0]["activation"] = "tanh"; }, mount, rider);
++  rejects("NaN weight", [](Json &m, Json &) { m["layers"][0]["weights"][0][0][0] = std::numeric_limits<double>::quiet_NaN(); }, mount, rider);
++  rejects("infinite scale", [](Json &m, Json &) { m["action_scale"] = std::numeric_limits<double>::infinity(); }, mount, rider);
++  rejects("zero scale", [](Json &m, Json &) { m["action_scale"][0] = 0.0; }, mount, rider);
++  rejects("negative scale", [](Json &m, Json &) { m["action_scale"] = -1.0; }, mount, rider);
++  rejects("gain discontinuity", [](Json &m, Json &) { m["kp"] = 6.0; }, mount, rider);
++  rejects("gain NaN", [](Json &, Json &r) { r["kd"] = std::numeric_limits<double>::quiet_NaN(); }, mount, rider);
++  rejects("limit mismatch", [](Json &m, Json &) { m["joint_lower_limits"][0] = -3.0; m["gait_reference"]["clamp_lower"][0] = -3.0; }, mount, rider);
++  rejects("default outside limits", [](Json &m, Json &) { m["default_joint_pos"][0] = 3.0; }, mount, rider);
++  rejects("nonzero gait", [](Json &m, Json &) { m["gait_reference"]["trot_table"][0][0] = 0.1; }, mount, rider);
++  rejects("wrong reference offset", [](Json &m, Json &) { m["gait_reference"]["reference_index"] = 35; }, mount, rider);
++  rejects("NaN gait timing", [](Json &m, Json &) { m["gait_reference"]["frequency"] = std::numeric_limits<double>::quiet_NaN(); }, mount, rider);
++  rejects("mount velocity command", [](Json &m, Json &) { m["command_clip"]["vx"][1] = 0.1; }, mount, rider);
++  rejects("mount heading hold", [](Json &m, Json &) { m["heading_hold"]["kp"] = 1.0; }, mount, rider);
++  rejects("mount missing heading hold", [](Json &m, Json &) { m.erase("heading_hold"); }, mount, rider);
++  rejects("mount heading hold NaN", [](Json &m, Json &) { m["heading_hold"]["clip"] = std::numeric_limits<double>::quiet_NaN(); }, mount, rider);
++  rejects("incomplete rider heading hold", [](Json &, Json &r) { r["heading_hold"].erase("clip"); }, mount, rider);
++  rejects("missing rider heading hold", [](Json &, Json &r) { r.erase("heading_hold"); }, mount, rider);
++  rejects("heading hold outside narrower yaw bounds", [](Json &, Json &r) { r["command_clip"]["wz"] = {-0.05, 0.05}; }, mount, rider);
++  rejects("rider high forward command", [](Json &, Json &r) { r["command_clip"]["vx"][1] = 0.4; }, mount, rider);
++  rejects("rider reverse command", [](Json &, Json &r) { r["command_clip"]["vx"][0] = -0.1; }, mount, rider);
++  rejects("rider sideways command", [](Json &, Json &r) { r["command_clip"]["vy"][1] = 0.1; }, mount, rider);
++  rejects("rider high yaw command", [](Json &, Json &r) { r["command_clip"]["wz"][0] = -0.7; }, mount, rider);
++  rejects("missing IMU", [](Json &m, Json &) { m["use_imu"] = false; }, mount, rider);
++  rejects("trick policy", [](Json &m, Json &) { m["motion"] = Json::object(); }, mount, rider);
++  rejects("jump policy", [](Json &m, Json &) { m["jump_slot"] = Json::object(); }, mount, rider);
++  if (argc > 1) {
++    try {
++      std::ifstream stream(argv[1]);
++      Json real; stream >> real;
++      const auto c = validate_mount_policy_pair(mount_from(real), real, names);
++      check(c.rider_scale[0] == 0.75, "real rider export accepts a metadata-compatible synthetic mount");
++      std::printf("Validated real rider contract: %s (synthetic mount, no motion tested)\n", argv[1]);
++    } catch (const std::exception &e) {
++      std::fprintf(stderr, "Real rider contract failed: %s\n", e.what());
++      check(false, "real rider contract");
++    }
++  }
++  std::printf("Mount policy contract: %d checks, %d failures\n", checks, failures);
++  return failures ? 1 : 0;
++}
+diff --git a/test/test_mount_policy_validation.py b/test/test_mount_policy_validation.py
+new file mode 100644
+index 0000000..380cb3e
+--- /dev/null
++++ b/test/test_mount_policy_validation.py
+@@ -0,0 +1,200 @@
++"""Pure desk tests for prelaunch policy validation; no ROS or generated policies."""
++
++from __future__ import annotations
++
++import copy
++import json
++from pathlib import Path
++import sys
++import tempfile
++import unittest
++
++sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
++from download_policy import EXPECTED_JOINT_NAMES
++from mount_policy_validation import read_policy, validate_mount_pair
++
++
++def rider_fixture() -> dict:
++    zero = [0.0] * 12
++    low, high = [-2.0] * 12, [2.0] * 12
++    components = [("base_ang_vel", 3), ("projected_gravity", 3), ("command", 3),
++                  ("desired_world_z", 3), ("joint_pos_rel", 12), ("last_action", 12),
++                  ("gait_reference", 12)]
++    return {
++        "contract_version": 2, "use_imu": True, "observation_history": 20,
++        "single_observation_size": 48,
++        "obs_spec": {"frame_order": "newest_first", "history": 20,
++                     "components": [{"name": name, "size": size} for name, size in components]},
++        "default_joint_pos": zero.copy(), "action_scale": 0.75, "kp": 5.5, "kd": 0.25,
++        "joint_lower_limits": low.copy(), "joint_upper_limits": high.copy(),
++        "gait_reference": {
++            "joint_names": EXPECTED_JOINT_NAMES.copy(), "reference_index": 36, "n_samples": 1,
++            "clamp_lower": low.copy(), "clamp_upper": high.copy(), "frequency": 1.0,
++            "blend_speed": 0.1, "gallop_speed": 1000.0, "gallop_freq_mult": 1.0,
++            "dir_threshold": 0.05, "trot_table": [zero.copy()], "gallop_table": [zero.copy()],
++        },
++        "in_shape": [None, 960],
++        "layers": [{"type": "dense", "activation": "", "shape": [None, 12],
++                    "weights": [[zero.copy() for _ in range(960)], zero.copy()]}],
++        "command_clip": {"vx": [0.0, 0.3], "vy": [0.0, 0.0], "wz": [-0.6, 0.6]},
++        "heading_hold": {"kp": 1.0, "clip": 0.1, "yaw_threshold": 0.1, "walk_threshold": 0.05},
++    }
++
++
++def mount_fixture(rider: dict) -> dict:
++    mount = copy.deepcopy(rider)
++    mount["mount_skill"] = {"schema_version": 1, "stage": "mount",
++                            "entry": "manually_aligned_floor_stand", "hardware_qualified": False,
++                            "board_center_offset_m": [-0.01, 0.23], "deck_top_m": 0.103}
++    mount["command_clip"] = {key: [0.0, 0.0] for key in ("vx", "vy", "wz")}
++    mount["heading_hold"]["kp"] = 0.0
++    mount["default_joint_pos"] = [(low + high) * 0.5 for low, high in
++                                  zip(rider["joint_lower_limits"], rider["joint_upper_limits"])]
++    mount["action_scale"] = [0.5] * 12
++    for key in ("trot_table", "gallop_table", "lift_table", "gallop_back_table"):
++        if key in mount["gait_reference"]:
++            mount["gait_reference"][key] = [mount["default_joint_pos"].copy()
++                                           for _ in mount["gait_reference"][key]]
++    return mount
++
++
++class MountPolicyValidationTest(unittest.TestCase):
++    def setUp(self):
++        self.rider = rider_fixture()
++        self.mount = mount_fixture(self.rider)
++
++    def rejects(self, change):
++        mount, rider = copy.deepcopy(self.mount), copy.deepcopy(self.rider)
++        change(mount, rider)
++        with self.assertRaises(ValueError):
++            validate_mount_pair(mount, rider, EXPECTED_JOINT_NAMES)
++
++    def test_valid_pair_with_independent_coordinates_and_scales(self):
++        self.mount["default_joint_pos"][0] = 0.2
++        for table in ("trot_table", "gallop_table"):
++            self.mount["gait_reference"][table][0][0] = 0.2
++        self.assertIsNone(validate_mount_pair(self.mount, self.rider, EXPECTED_JOINT_NAMES))
++
++    def test_stage_and_calibration_gates(self):
++        mutations = [
++            lambda m, r: m.pop("mount_skill"),
++            lambda m, r: m["mount_skill"].update(stage="settle"),
++            lambda m, r: m["mount_skill"].update(stage="one-foot"),
++            lambda m, r: m["mount_skill"].update(stage="other"),
++            lambda m, r: m["mount_skill"].update(schema_version=2),
++            lambda m, r: m["mount_skill"].update(schema_version=True),
++            lambda m, r: m["mount_skill"].update(entry="already_on_board"),
++            lambda m, r: m["mount_skill"].update(hardware_qualified="yes"),
++            lambda m, r: m["mount_skill"].update(deck_top_m=0.12),
++            lambda m, r: m["mount_skill"].update(board_center_offset_m=[float("nan"), 0.2]),
++        ]
++        for change in mutations:
++            with self.subTest(change=change):
++                self.rejects(change)
++
++    def test_observation_and_joint_order(self):
++        mutations = [
++            lambda m, r: m.update(observation_history=19),
++            lambda m, r: m["obs_spec"].update(frame_order="oldest_first"),
++            lambda m, r: m["obs_spec"]["components"].reverse(),
++            lambda m, r: m["gait_reference"]["joint_names"].reverse(),
++            lambda m, r: m.update(use_imu=False),
++            lambda m, r: m.update(contract_version=True),
++            lambda m, r: m.update(motion={}),
++            lambda m, r: m.update(trick={}),
++            lambda m, r: m.update(jump_slot={}),
++            lambda m, r: m["obs_spec"].update(extra_metadata="must match"),
++        ]
++        for change in mutations:
++            with self.subTest(change=change):
++                self.rejects(change)
++        with self.assertRaises(ValueError):
++            validate_mount_pair(self.mount, self.rider, EXPECTED_JOINT_NAMES[:-1])
++
++    def test_network_dimensions_and_finiteness(self):
++        mutations = [
++            lambda m, r: m["layers"][0].update(type="lstm"),
++            lambda m, r: m["layers"][0]["weights"][0].pop(),
++            lambda m, r: m["layers"][0]["weights"][1].pop(),
++            lambda m, r: m["layers"][0].update(shape=[None, 11]),
++            lambda m, r: m["layers"][0].update(activation="tanh"),
++            lambda m, r: m["layers"][0]["weights"][0][0].__setitem__(0, float("nan")),
++            lambda m, r: m["layers"][0]["weights"][1].__setitem__(0, float("inf")),
++            lambda m, r: m.update(in_shape=[None, 48]),
++            lambda m, r: m.update(layers=[]),
++        ]
++        for change in mutations:
++            with self.subTest(change=change):
++                self.rejects(change)
++
++    def test_actuator_and_reference_continuity(self):
++        mutations = [
++            lambda m, r: m.update(action_scale=float("inf")),
++            lambda m, r: m.update(action_scale=0),
++            lambda m, r: m.update(action_scale=-1),
++            lambda m, r: m.update(action_scale=True),
++            lambda m, r: m.update(kp=6),
++            lambda m, r: r.update(kd=float("nan")),
++            lambda m, r: m["default_joint_pos"].__setitem__(0, 3),
++            lambda m, r: m["gait_reference"]["trot_table"][0].__setitem__(0, 0.1),
++            lambda m, r: m["gait_reference"].update(reference_index=35),
++            lambda m, r: m["gait_reference"].update(frequency=float("nan")),
++            lambda m, r: m["gait_reference"].pop("gallop_table"),
++            lambda m, r: m["gait_reference"]["clamp_lower"].__setitem__(0, -3),
++        ]
++        for change in mutations:
++            with self.subTest(change=change):
++                self.rejects(change)
++        self.mount["joint_lower_limits"][0] = -3
++        self.mount["gait_reference"]["clamp_lower"][0] = -3
++        with self.assertRaisesRegex(ValueError, "joint limits must match"):
++            validate_mount_pair(self.mount, self.rider, EXPECTED_JOINT_NAMES)
++
++    def test_commands_and_explicit_heading_hold(self):
++        mutations = [
++            lambda m, r: m["command_clip"].update(vx=[0, 0.1]),
++            lambda m, r: m["heading_hold"].update(kp=1),
++            lambda m, r: m.pop("heading_hold"),
++            lambda m, r: m["heading_hold"].update(clip=float("nan")),
++            lambda m, r: r.pop("heading_hold"),
++            lambda m, r: r["heading_hold"].pop("clip"),
++            lambda m, r: r["command_clip"].update(wz=[-0.05, 0.05]),
++            lambda m, r: r["command_clip"].update(vx=[0, 0.4]),
++            lambda m, r: r["command_clip"].update(vx=[-0.1, 0.3]),
++            lambda m, r: r["command_clip"].update(vy=[0, 0.1]),
++            lambda m, r: r["command_clip"].update(wz=[-0.7, 0.6]),
++        ]
++        for change in mutations:
++            with self.subTest(change=change):
++                self.rejects(change)
++
++    def test_read_policy_is_strict_and_does_not_rewrite(self):
++        with tempfile.TemporaryDirectory() as temporary:
++            path = Path(temporary) / "policy.json"
++            good = json.dumps(self.rider)
++            path.write_text(good)
++            self.assertEqual(read_policy(path), self.rider)
++            self.assertEqual(path.read_text(), good)
++            for text in ("{", "[]", '{"x": NaN}', '{"x": Infinity}', '{"x": 1e999}'):
++                with self.subTest(text=text):
++                    path.write_text(text)
++                    with self.assertRaises(ValueError):
++                        read_policy(path)
++                    self.assertEqual(path.read_text(), text)
++
++    def test_bad_structure_raises_value_error(self):
++        for mount in (None, [], {}, {"mount_skill": []}):
++            with self.subTest(mount=mount), self.assertRaises(ValueError):
++                validate_mount_pair(mount, self.rider, EXPECTED_JOINT_NAMES)
++
++    def test_extra_observation_metadata_uses_json_equality(self):
++        self.mount["obs_spec"]["extra"] = True
++        self.rider["obs_spec"]["extra"] = 1
++        with self.assertRaisesRegex(ValueError, "specifications must match exactly"):
++            validate_mount_pair(self.mount, self.rider, EXPECTED_JOINT_NAMES)
++        self.mount["obs_spec"]["extra"] = 1.0
++        validate_mount_pair(self.mount, self.rider, EXPECTED_JOINT_NAMES)
++
++
++if __name__ == "__main__":
++    unittest.main()

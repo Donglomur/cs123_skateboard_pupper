@@ -4,11 +4,15 @@ from mjlab.tasks.pupper_skate.pupper_skate_env_cfg import (
   pupper_skate_balance_env_cfg,
   pupper_skate_ride_env_cfg,
 )
+from mjlab.tasks.pupper_skate.pupper_skate_mount_env_cfg import (
+  pupper_skate_mount_env_cfg,
+)
 from mjlab.tasks.pupper_skate.pupper_skate_split_env_cfg import (
   pupper_skate_split_balance_env_cfg,
   pupper_skate_split_ride_env_cfg,
   pupper_skate_split_steer_env_cfg,
 )
+from mjlab.tasks.pupper_skate.rl import MountOnPolicyRunner, MountRunnerCfg
 from mjlab.tasks.registry import register_mjlab_task
 
 
@@ -58,3 +62,33 @@ register_mjlab_task(
   rl_cfg=_skate_runner_cfg(),
   runner_cls=PupperOnPolicyRunner,
 )
+
+
+def _mount_runner_cfg(stage: int) -> MountRunnerCfg:
+  """Separate logs and a less noisy start for the multi-step mounting skill."""
+  cfg = MountRunnerCfg(**vars(_skate_runner_cfg()))
+  cfg.experiment_name = (
+    "pupper_skate_mount_settle",
+    "pupper_skate_mount_one_foot",
+    "pupper_skate_mount",
+  )[stage]
+  cfg.algorithm.gamma = 0.99
+  assert cfg.actor.distribution_cfg is not None
+  cfg.actor.distribution_cfg["init_std"] = 0.35
+  return cfg
+
+
+for _stage, _task in enumerate(
+  (
+    "Mjlab-SkateSplit-MountSettle-Pupper-v3",
+    "Mjlab-SkateSplit-MountOneFoot-Pupper-v3",
+    "Mjlab-SkateSplit-Mount-Pupper-v3",
+  )
+):
+  register_mjlab_task(
+    task_id=_task,
+    env_cfg=pupper_skate_mount_env_cfg(stage=_stage),
+    play_env_cfg=pupper_skate_mount_env_cfg(play=True, stage=_stage),
+    rl_cfg=_mount_runner_cfg(_stage),
+    runner_cls=MountOnPolicyRunner,
+  )
