@@ -80,6 +80,21 @@ class BoardAwareHandoffActor:
       now, measured_target, control_sample(measured, **sensor_arguments)
     )
 
+  def activate_prepared(
+    self, now, actual_measured_q, previous_issued_target, measured, **sensor_arguments
+  ):
+    """Explicit command continuity; the host owns prior-write provenance."""
+    try:
+      self.control.activate_prepared(
+        now,
+        actual_measured_q,
+        previous_issued_target,
+        control_sample(measured, **sensor_arguments),
+      )
+    except Exception as error:
+      self.fail(str(error))
+      raise
+
   def prepare(
     self,
     now,

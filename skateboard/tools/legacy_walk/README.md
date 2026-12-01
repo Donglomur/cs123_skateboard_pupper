@@ -39,8 +39,15 @@ Replacing `--check` with `--buttons auto` runs the bounded preparation case.
 Full `--entry-mode walking` additionally requires the genuine floor-free
 `--mount` export; see [walking entry](../teleop_mount/README.md) for controller
 and qualification limits. Successful evaluator setup does not establish a
-successful mount, directional tracking or hardware operation. The known prepared
-state currently fails the literal mount-entry geometry gate before inference.
+successful mount, directional tracking or hardware operation. Walking entry
+retains the last acknowledged HOME target through C++ HOLD, with actual measured
+q validated separately. Preparation exit zero means terminal placement and
+physical/effort compatibility before inference, not mount success. One audited
+seed-10, 650-control case passed with only a 1.219 mm X margin; it stopped before
+the next `prepare(650)`, first mount action or rider inference. The earlier
+measured-q geometry failures, including the case with 75 extra HOME controls
+before capture, remain preserved.
+Direct adapter APIs and the nominal button flow keep measured-q startup defaults.
 
 The initial supported reference profile is **Darwin 24.6.0, arm64, little-endian,
 Apple clang 17.0.0 (clang-1700.0.13.5)** with the compiler and driver bytes pinned

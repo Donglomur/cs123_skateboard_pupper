@@ -174,7 +174,7 @@ def parse_config(argv=None):
     "--entry-mode",
     choices=ENTRY_MODES,
     default="nominal",
-    help="nominal: existing HOME entry; walking: native walker then mount; walking-preparation: HOLD-only entry diagnostic",
+    help="nominal: existing HOME entry; walking: native walker then mount; walking-preparation: alignment and C++ HOLD of acknowledged HOME, checked before inference",
   )
   parser.add_argument(
     "--walk-policy",
@@ -625,9 +625,9 @@ def preflight(config):
   if config.entry_mode != "nominal":
     manifest.update(
       protocol=(
-        "board_aware_cpp_walking_preparation_v1"
+        "board_aware_cpp_walking_preparation_v2"
         if preparation
-        else "board_aware_cpp_walking_neutral_handoff_v1"
+        else "board_aware_cpp_walking_neutral_handoff_v2"
       ),
       entry_mode=config.entry_mode,
       walking=walking,
@@ -636,8 +636,15 @@ def preflight(config):
         "history": "walking 20x36, mount 4x67 and rider 20x48 remain separate",
         "alignment_controls": 100,
         "cpp_hold_controls": 100,
+        "handoff_start_mode": "committed_home_v1",
+        "hold_target_source": "immediately preceding acknowledged float32 HOME command; actual measured q validated separately",
         "cpp_clock": "committed C++ controls times 0.02, activated at local zero",
-        "post_hold_gate": "literal source reset placement envelope; checked before mount inference",
+        "post_hold_gate": "unchanged source reset placement envelope, physical dwell and effort limits; checked before mount inference",
+        "post_hold_gate_evaluation": (
+          "read-only terminal preview; no next prepare, observation or control step"
+          if preparation
+          else "actual policy-entry boundary immediately before first mount inference"
+        ),
         "preparation_scope": "native 0.45 m reach and physical stability; not learned coverage",
         "preparation_observation_horizon_s": (
           15.0 if preparation else max(15.0, config.max_control_steps * DT + DT)
@@ -659,7 +666,7 @@ def preflight(config):
         "directional_tracking_qualified": False,
       },
       scope=(
-        "Native walking/alignment/actual C++ HOLD entry diagnostic; no mount or rider inference, learned mounting, directional tracking or hardware qualification"
+        "Prepared-HOME walking entry diagnostic: terminal geometry, physical dwell and effort compatibility before inference; no mount or rider inference, learned mounting, directional tracking or hardware qualification"
         if preparation
         else "Developmental walking-to-mount simulator flow; no randomized, directional tracking or hardware qualification"
       ),
@@ -722,10 +729,16 @@ def main(argv=None):
       json.dumps(
         {
           "result": (
-            "INTERACTIVE_CRITERIA_MET" if status == 0 else "INTERACTIVE_NOT_MET"
+            "ENTRY_PREPARATION_CRITERIA_MET"
+            if status == 0
+            else "ENTRY_PREPARATION_NOT_MET"
           )
-          if config.button_mode == "live"
-          else ("PASS" if status == 0 else "FAIL"),
+          if config.entry_mode == "walking-preparation"
+          else (
+            ("INTERACTIVE_CRITERIA_MET" if status == 0 else "INTERACTIVE_NOT_MET")
+            if config.button_mode == "live"
+            else ("PASS" if status == 0 else "FAIL")
+          ),
           "report": str(config.output_dir / "report.json"),
           "scope": data["manifest"]["scope"],
         },

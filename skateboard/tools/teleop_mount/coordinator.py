@@ -17,7 +17,7 @@ import numpy as np
 from skateboard.tools.legacy_walk.contract import HOME, LOWER, UPPER
 from skateboard.tools.legacy_walk.control import WalkMeasurement, WalkPhase
 
-from .entry import FloorResetEnvelope
+from .entry import FloorResetEnvelope, GeometryResult
 
 
 class Phase(str, Enum):
@@ -126,6 +126,20 @@ class PreparedTarget:
   measurement_sequence: int
 
 
+@dataclass(frozen=True)
+class PolicyEntryVerdict:
+  """The entry predicate only; never permission to skip the real prepare gate."""
+
+  allowed: bool
+  code: str | None
+  reason: str
+  geometry: GeometryResult
+  saturation_counts: dict[str, tuple[int, int]]
+  measurement_sequence: int
+  time_s: float
+  projected_final_sample: bool
+
+
 class CoordinatorError(RuntimeError):
   def __init__(self, message, code="CONTRACT"):
     super().__init__(message)
@@ -151,7 +165,10 @@ class MountCoordinator:
     *,
     profile=_DEFAULT_PROFILE,
     envelope=_DEFAULT_ENVELOPE,
+    handoff_start_mode="measured_q",
   ):
+    if handoff_start_mode not in ("measured_q", "committed_home_v1"):
+      raise ValueError("unknown handoff activation mode")
     self.walking = walking_actor
     self.handoff_factory = handoff_factory
     self.profile, self.envelope = profile, envelope
@@ -164,6 +181,10 @@ class MountCoordinator:
     self._start = self._last_time = self._last_sequence = None
     self._plant_epoch = None
     self._last_target = None
+    self._last_gains = self._last_commit_plant_epoch = None
+    self._prepared_plant_epoch = None
+    self._handoff_start_mode = handoff_start_mode
+    self.prepared_target_capture = None
     self._last_wall_time = None
     self._mount_armed = False
     self._mount_previous = self._confirm_previous = False
@@ -263,7 +284,7 @@ class MountCoordinator:
       self.fail(str(error), getattr(error, "code", "CONTRACT"))
       raise
 
-  def _operator(self, wall_now, operator):
+  def _operator_values(self, wall_now, operator):
     if not isinstance(operator, OperatorInput):
       raise CoordinatorError("explicit operator input required")
     if (
@@ -296,6 +317,10 @@ class MountCoordinator:
       if operator.walk_enable
       else (0.0, 0.0, 0.0)
     )
+    return commands, neutral, age
+
+  def _operator(self, wall_now, operator):
+    commands, neutral, age = self._operator_values(wall_now, operator)
     if not operator.mount:
       self._mount_armed = True
     mount_edge = self._mount_armed and operator.mount and not self._mount_previous
@@ -317,24 +342,26 @@ class MountCoordinator:
       not require_home or float(np.sqrt(np.mean((q - np.asarray(HOME)) ** 2))) < 0.3
     )
 
+  @staticmethod
+  def _count_physical_sample(saturation_counts, label, measured):
+    if label is not None:
+      row = saturation_counts.setdefault(label, [0, 0])
+      row[0] += 1
+      row[1] += int(max(map(abs, measured.actuator_force)) >= 0.95 * 3.0)
+
   def _record_physical_sample(self, measured):
     # Frame zero is before any issued control, as in the selected native
     # component. Every later measurement belongs to the preceding command.
-    if self._last_label is not None:
-      row = self.saturation_counts.setdefault(self._last_label, [0, 0])
-      row[0] += 1
-      row[1] += int(max(map(abs, measured.actuator_force)) >= 0.95 * 3.0)
+    self._count_physical_sample(self.saturation_counts, self._last_label, measured)
     eligible = (
       self._last_label in ("mount", "rider") and measured.strict_mount_qualified
     )
     self._mount_stable_samples = self._mount_stable_samples + 1 if eligible else 0
 
-  def _entry_effort_gate(self):
-    samples = sum(x[0] for x in self.saturation_counts.values())
-    saturated = sum(x[1] for x in self.saturation_counts.values())
-    phases = [
-      self.saturation_counts.get(k, [0, 0]) for k in (Phase.ALIGNING.value, "hold")
-    ]
+  def _entry_effort_gate(self, saturation_counts):
+    samples = sum(x[0] for x in saturation_counts.values())
+    saturated = sum(x[1] for x in saturation_counts.values())
+    phases = [saturation_counts.get(k, [0, 0]) for k in (Phase.ALIGNING.value, "hold")]
     if (
       any(x[0] != 100 for x in phases)
       or saturated / max(1, samples) > 0.05
@@ -344,6 +371,65 @@ class MountCoordinator:
         "entry torque saturation exceeds the overall/alignment/hold budget",
         "ENTRY_EFFORT",
       )
+
+  def _policy_entry_verdict(
+    self, measured, q, saturation_counts, *, projected_final_sample
+  ):
+    geometry = self.envelope.check(
+      measured.robot_root_world,
+      measured.board_root_world,
+      source=measured.geometry_source,
+    )
+    code, reason = None, geometry.reason
+    if not geometry.allowed:
+      code = "POLICY_ENTRY_GEOMETRY"
+    elif (
+      not self._standing(measured, q, require_home=True)
+      or self._hold_stable_samples < 74
+    ):
+      code = "ENTRY_PHYSICAL_DWELL"
+      reason = "prepared stance lacks the final 1.5 s physical dwell"
+    else:
+      try:
+        self._entry_effort_gate(saturation_counts)
+      except CoordinatorError as error:
+        code, reason = error.code, str(error)
+    return PolicyEntryVerdict(
+      code is None,
+      code,
+      reason,
+      geometry,
+      {key: (value[0], value[1]) for key, value in saturation_counts.items()},
+      measured.sequence,
+      measured.time_s,
+      projected_final_sample,
+    )
+
+  def preview_policy_entry(self, now, measured, operator, *, wall_now):
+    """Inspect the final HOLD outcome without consuming it or requesting a target.
+
+    Invalid input raises without changing this lifecycle. The caller must use
+    its normal fail/stop path on such an error. A valid negative verdict is a
+    diagnostic result; the actual next prepare always rechecks its own sample.
+    """
+    if (
+      self.phase != Phase.HANDOFF
+      or self.fault is not None
+      or self.pending is not None
+      or self.handoff is None
+      or self._handoff_controls != 100
+      or self._last_label != "hold"
+      or self.post_geometry is not None
+    ):
+      raise CoordinatorError("entry preview requires the unconsumed 100-HOLD boundary")
+    expected = self._start if self._last_time is None else self._last_time + 0.02
+    if not math.isfinite(float(now)) or abs(now - expected) > 1e-6:
+      raise CoordinatorError("continuous 50 Hz control is required")
+    q = self._measurement(now, measured)
+    self._operator_values(wall_now, operator)
+    counts = {key: list(value) for key, value in self.saturation_counts.items()}
+    self._count_physical_sample(counts, self._last_label, measured)
+    return self._policy_entry_verdict(measured, q, counts, projected_final_sample=True)
 
   def _preparation_eligibility(self, measured):
     # This is an experimental preparation boundary, not the policy-entry
@@ -362,6 +448,46 @@ class MountCoordinator:
         "board exceeds the native 0.45 m preparation reach boundary",
         "PREPARATION_REACH",
       )
+
+  @property
+  def handoff_start_mode(self):
+    return self._handoff_start_mode
+
+  def _committed_home_target(self, now, measured):
+    """Admit an acknowledged command, never a substitute measured position."""
+    if (
+      self.phase != Phase.ALIGNING
+      or self.alignment_steps != 100
+      or not self.walking_released
+      or self.mount_requests != 1
+      or self.pending is not None
+      or self.fault is not None
+      or self.handoff is not None
+      or self._handoff_controls != 0
+      or self._last_label != Phase.ALIGNING.value
+      or self._last_gains != (7.5, 0.25)
+      or self._last_time is None
+      or not math.isfinite(self._last_time)
+      or abs(float(now) - self._last_time - 0.02) > 1e-6
+      or self._last_sequence is None
+      or measured.sequence != self._last_sequence + 1
+      or not self._plant_epoch
+      or measured.plant_epoch != self._plant_epoch
+      or self._last_commit_plant_epoch != self._plant_epoch
+      or self._last_target is None
+    ):
+      raise CoordinatorError(
+        "prepared HOME requires the immediately preceding acknowledged alignment command",
+        "PREPARED_TARGET_PROVENANCE",
+      )
+    target = np.asarray(self._last_target, np.float32)
+    home = np.asarray(HOME, np.float32)
+    if target.shape != (12,) or target.tobytes() != home.tobytes():
+      raise CoordinatorError(
+        "prepared target must be the exact acknowledged float32 HOME command",
+        "PREPARED_TARGET_PROVENANCE",
+      )
+    return target.copy()
 
   def prepare(self, now, measured, operator, *, wall_now):
     try:
@@ -435,15 +561,43 @@ class MountCoordinator:
         self._fail = lambda reason: None
       else:
         if self.phase == Phase.ALIGNING:
-          self.handoff = self.handoff_factory()
-          self.handoff.activate(
-            0.0,
-            q.astype(np.float32),
-            measured.board_frame,
-            board_stamp_s=0.0,
-            contact_stamp_s=0.0,
-            guard=guard,
+          prepared_target = (
+            self._committed_home_target(now, measured)
+            if self.handoff_start_mode == "committed_home_v1"
+            else None
           )
+          self.handoff = self.handoff_factory()
+          if prepared_target is None:
+            self.handoff.activate(
+              0.0,
+              q.astype(np.float32),
+              measured.board_frame,
+              board_stamp_s=0.0,
+              contact_stamp_s=0.0,
+              guard=guard,
+            )
+          else:
+            self.handoff.activate_prepared(
+              0.0,
+              q.astype(np.float32),
+              prepared_target,
+              measured.board_frame,
+              board_stamp_s=0.0,
+              contact_stamp_s=0.0,
+              guard=guard,
+            )
+            self.prepared_target_capture = {
+              "mode": self.handoff_start_mode,
+              "activation_time_s": float(now),
+              "measurement_sequence": measured.sequence,
+              "actual_q": tuple(q),
+              "previous_issued_target": tuple(map(float, prepared_target)),
+              "previous_command_time_s": self._last_time,
+              "previous_measurement_sequence": self._last_sequence,
+              "previous_gains": self._last_gains,
+              "plant_epoch": self._last_commit_plant_epoch,
+              "source": "same_coordinator_native_write_acknowledgment",
+            }
           self._hold_started = now
           self.phase = Phase.HANDOFF
         # Existing C++ uses elapsed < 2.0 exactly. Derive its phase
@@ -456,22 +610,13 @@ class MountCoordinator:
         elif self.post_geometry is None:
           # This boundary precedes prepare(), so a rejected geometry
           # cannot invoke even the first mount network evaluation.
-          self.post_geometry = self.envelope.check(
-            measured.robot_root_world,
-            measured.board_root_world,
-            source=measured.geometry_source,
+          verdict = self._policy_entry_verdict(
+            measured, q, self.saturation_counts, projected_final_sample=False
           )
-          if not self.post_geometry.allowed:
-            raise CoordinatorError(self.post_geometry.reason, "POLICY_ENTRY_GEOMETRY")
-          if (
-            not self._standing(measured, q, require_home=True)
-            or self._hold_stable_samples < 74
-          ):
-            raise CoordinatorError(
-              "prepared stance lacks the final 1.5 s physical dwell",
-              "ENTRY_PHYSICAL_DWELL",
-            )
-          self._entry_effort_gate()
+          self.post_geometry = verdict.geometry
+          if not verdict.allowed:
+            assert verdict.code is not None
+            raise CoordinatorError(verdict.reason, verdict.code)
         latest = self.handoff.latest or {}
         confirm = bool(
           confirm_edge
@@ -509,6 +654,7 @@ class MountCoordinator:
         tuple(map(float, target)), kp, kd, label, commands, measured.sequence
       )
       self._prepared_time = float(now)
+      self._prepared_plant_epoch = measured.plant_epoch
       return self.pending
     except Exception as error:
       self.fail(str(error), getattr(error, "code", "CONTRACT"))
@@ -531,6 +677,8 @@ class MountCoordinator:
         self.pending.measurement_sequence,
       )
       self._last_target = self.pending.target
+      self._last_gains = (self.pending.kp, self.pending.kd)
+      self._last_commit_plant_epoch = self._prepared_plant_epoch
       self._last_label = self.pending.phase
       self.controls += 1
       self.pending = self._commit = self._fail = None
@@ -540,7 +688,7 @@ class MountCoordinator:
 
   def snapshot(self):
     """Copied public clocks/state for a runtime adapter and its audit log."""
-    return {
+    result = {
       "phase": self.phase.value,
       "fault_code": self.fault_code,
       "fault": self.fault,
@@ -567,6 +715,10 @@ class MountCoordinator:
       else None,
       "plant_epoch": self._plant_epoch,
     }
+    if self.handoff_start_mode != "measured_q":
+      result["handoff_start_mode"] = self.handoff_start_mode
+      result["prepared_target_capture"] = copy.deepcopy(self.prepared_target_capture)
+    return result
 
   @property
   def last_handoff_input(self):

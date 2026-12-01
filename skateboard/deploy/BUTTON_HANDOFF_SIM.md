@@ -56,12 +56,15 @@ locked and atomic. Source directories receive no build products.
 
 ## What the buttons do
 
-The event clock starts with one second of physical HOME settling. Square then
+For the default `nominal` entry mode, the event clock starts with one second of
+physical HOME settling. Square then
 captures measured joint positions. The controller holds that target for two
 seconds at kp7.5/kd.25, starts mount inference, and fades physical targets in
 over two seconds at kp5.5/kd.25. The original fifteen-second mount deadline
 starts with inference and continues during fade. Native cadence is 50 Hz over
-4 ms physics steps.
+4 ms physics steps. The optional [walking entry](../tools/teleop_mount/README.md)
+uses the last acknowledged HOME command for HOLD and fade, with actual measured
+q validated separately; it does not change this nominal startup or API defaults.
 
 Readiness requires fresh board/support data, all four qualified supports and
 the unchanged proprioceptive dwell. In `--buttons auto`, a **simulated operator**
@@ -141,16 +144,18 @@ Rendering uses a private model and never applies mouse forces or resets to the
 simulation. Slow rendering can slow wall-clock playback; it cannot skip control
 steps or shorten the mounting deadline. The wall budget includes waiting.
 
-Live reports use `interactive_criteria_met` and an explicit interactive result;
-they do not set the automated `passed` result. Input packets and consumed button
+Nominal live reports use `interactive_criteria_met` and an explicit interactive
+result; they do not set the automated `passed` result. Input packets and consumed button
 samples are preserved in `live_input.jsonl`. A recorded video omits wall time
 spent paused and labels its live-control outcome separately. The existing
 `auto` and `events` modes remain the reproducible qualification paths.
 
-This mode starts beside the board in the calibrated pose. **Walking teleoperation
-and rider steering are not implemented.** Host tests do not establish gamepad
-mapping on a physical device, live native trajectory parity, a successful learned
-mount, or robot readiness. No new mounting weights are supplied.
+This default nominal mode starts beside the board in the calibrated pose.
+Optional [walking entry modes](../tools/teleop_mount/README.md) provide the walking
+and preparation interface; rider commands remain neutral. Directional walking,
+live full-chain transfer and hardware operation are unqualified. Host tests do
+not establish physical gamepad mapping, live native trajectory parity, a successful
+learned mount or robot readiness. No new mounting weights are supplied.
 
 ## Outputs and limits
 
@@ -163,12 +168,19 @@ event acceptance, physical predicates, counters and runtime. Changed inputs
 cannot produce a PASS. Ctrl-C stops the attempt and preserves available evidence.
 
 `--max-wall-seconds` defaults to 300 seconds including setup; each trial is also
-capped at 1,400 control steps and 7,000 physics steps. No automatic retry or
-policy selection occurs. These counters include HOME settling and measured
-hold. The runtime observes through the later of the original 15-second audit
-and ten seconds after RIDING; its plant timeout is one control step later,
-so an early handoff cannot truncate the original audit. The command uses simulator-derived board pose and
-support measurements, retains the canonical configured IMU latency exactly
+capped at 1,400 control steps and 7,000 physics steps. The separate
+`walking-preparation` mode is capped at 650 controls, 3250 physics steps and 180
+seconds. Its zero exit means the unchanged terminal entry and physical/effort
+criteria passed before any mount inference; its report remains false for mounting
+qualification. One audited nominal seed-10 preparation case passed with only a
+1.219 mm X margin, without the next `prepare(650)` call, a mount action or rider
+inference. This does not qualify the full chain or an entry distribution.
+No automatic retry or policy selection occurs. Nominal counters include HOME
+settling and measured-q HOLD. For mount/rider attempts, the runtime observes
+through the later of the original 15-second audit and ten seconds after RIDING;
+its plant timeout is one control step later, so an early handoff cannot truncate
+the original audit. The command uses simulator-derived board pose and support
+measurements, retains the canonical configured IMU latency exactly
 once, and supplies neutral rider commands. It establishes neither randomized
 robustness, general steering, actual ROS timing, nor hardware readiness.
 

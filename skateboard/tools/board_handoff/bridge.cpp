@@ -173,6 +173,16 @@ int ba_activate(void *handle, double now, const float *measured_target,
   }, 0);
 }
 
+int ba_activate_prepared(void *handle, double now, const float *actual_measured_q,
+                         const float *previous_issued_target,
+                         const BoardBridgeInput *input) noexcept {
+  return protect([&]() {
+    control(handle).activate_prepared(now, array_from<float, 12>(actual_measured_q),
+        array_from<float, 12>(previous_issued_target), decode_input(input));
+    return 1;
+  }, 0);
+}
+
 int ba_prepare(void *handle, double now, const BoardBridgeInput *input,
                int confirm, int neutral, int estop) noexcept {
   return protect([&]() {

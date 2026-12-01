@@ -224,6 +224,20 @@ class BoardAwareControl:
     if not self._library.ba_activate(self._alive(), now, _fp(target), ct.byref(value)):
       _error(self._library)
 
+  def activate_prepared(self, now, actual_measured_q, previous_issued_target, sample):
+    """Keep a proven prior command while validating real measured q separately.
+
+    The caller owns committed-target provenance and latches transport exceptions.
+    No fallback, target clipping, or replacement of sensor features occurs here.
+    """
+    measured = _vector(actual_measured_q, np.float32)
+    target = _vector(previous_issued_target, np.float32)
+    value = sample._as_c()
+    if not self._library.ba_activate_prepared(
+      self._alive(), now, _fp(measured), _fp(target), ct.byref(value)
+    ):
+      _error(self._library)
+
   def prepare(
     self,
     now,
@@ -674,6 +688,7 @@ class Bridge:
         "ba_destroy": ([pointer], None),
         "ba_deactivate": ([pointer], integer),
         "ba_activate": ([pointer, double, fp, ip], integer),
+        "ba_activate_prepared": ([pointer, double, fp, fp, ip], integer),
         "ba_prepare": ([pointer, double, ip, integer, integer, integer], integer),
         "ba_complete": ([pointer, fp, fp], integer),
         "ba_commit_applied": ([pointer], integer),
@@ -683,7 +698,12 @@ class Bridge:
         "ba_snapshot": ([pointer, ct.POINTER(_Snapshot)], integer),
       }
       for name, (arguments, result) in signatures.items():
-        function = getattr(lib, name)
+        try:
+          function = getattr(lib, name)
+        except AttributeError as error:
+          raise BoardBridgeError(
+            f"board bridge is missing required ABI symbol: {name}"
+          ) from error
         function.argtypes, function.restype = arguments, result
       if lib.ba_input_size() != ct.sizeof(
         _Input

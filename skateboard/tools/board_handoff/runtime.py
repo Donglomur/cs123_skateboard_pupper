@@ -45,6 +45,36 @@ def rider_observation_horizon(riding_at):
   return max(DEADLINE_S, riding_at + RETENTION_S) + DT
 
 
+def finish_walking_preparation(walking, budget, frame, operator, *, wall_now, report):
+  """Report the final measured entry verdict without a 651st command or inference."""
+  from dataclasses import asdict
+
+  verdict = walking.preview_policy_entry(
+    budget.control_steps, frame, operator, wall_now=wall_now
+  )
+  snapshot = walking.snapshot()
+  report["entry_gate_result"] = {
+    **asdict(verdict),
+    "control_steps": budget.control_steps,
+    "physics_steps": budget.physics_steps,
+    "coordinator": snapshot,
+    "physical": walking.physical_state(),
+    "scope": "read-only preparation verdict before the real first-inference gate",
+  }
+  report["entry_preparation_criteria_met"] = bool(
+    verdict.allowed
+    and budget.control_steps == 650
+    and budget.physics_steps == 3250
+    and snapshot["mount_requests"] == 1
+    and snapshot["cpp_committed_controls"] == 100
+    and walking.native_stats()["calls_completed"] == 350
+    and walking.last_handoff_input is None
+    and report["preparation_final_75_standing"]
+    and report["preparation_saturation_pass"]
+  )
+  report["status"] = "completed"
+
+
 class Budget:
   """Count attempted native steps; reject before each physics call."""
 
@@ -757,10 +787,7 @@ def run_trial(config, loaded, budget, report, bridge, buttons):
       if replay_recorder is not None:
         stack.callback(replay_recorder.seal)
       if walking_entry:
-        from skateboard.tools.teleop_mount.coordinator import (
-          CoordinatorError,
-          OperatorInput,
-        )
+        from skateboard.tools.teleop_mount.coordinator import OperatorInput
         from skateboard.tools.teleop_mount.native_entry import NativeWalkingEntry
 
         walking = stack.enter_context(
@@ -771,6 +798,7 @@ def run_trial(config, loaded, budget, report, bridge, buttons):
             bridge=bridge,
             json_forward=json_forward,
             validator=validator.validate_mount_pair,
+            handoff_start_mode="committed_home_v1",
           )
         )
         transport = stack.enter_context(
@@ -782,6 +810,8 @@ def run_trial(config, loaded, budget, report, bridge, buttons):
         report["native_setup_measurement_calls"] = capture.calls
         report["walking_profile"] = {
           "name": "nominal_walk_mount_development_v1",
+          "handoff_start_mode": "committed_home_v1",
+          "hold_target_source": "same_coordinator_native_write_acknowledgment",
           "command_caps": [0.10, 0.05, 0.25],
           "deadzone": 0.05,
           "input_max_age_s": 0.25,
@@ -962,40 +992,18 @@ def run_trial(config, loaded, budget, report, bridge, buttons):
         )
         report["preparation_saturation_pass"] = preparation_saturation_pass
         if entry_mode == "walking-preparation":
-          # Evaluate the measured gate without spending a 651st control or calling the port.
+          # Reuse the captured final outcome; full walking owns its real next prepare.
           button_state = walking_buttons()
           measured = capture.require_latest()
-          try:
-            walking.prepare(
-              budget.control_steps,
-              measured,
-              walking_operator(button_state),
-              wall_now=time.monotonic(),
-            )
-          except CoordinatorError as error:
-            if error.code != "POLICY_ENTRY_GEOMETRY":
-              raise
-            report["entry_gate_rejection"] = {
-              "code": error.code,
-              "reason": str(error),
-              "control_steps": budget.control_steps,
-              "physics_steps": budget.physics_steps,
-              "coordinator": walking.snapshot(),
-              "physical": walking.physical_state(),
-            }
-            report["entry_preparation_criteria_met"] = bool(
-              budget.control_steps == 650
-              and budget.physics_steps == 3250
-              and walking.snapshot()["mount_requests"] == 1
-              and walking.snapshot()["cpp_committed_controls"] == 100
-              and walking.native_stats()["calls_completed"] == 350
-              and walking.last_handoff_input is None
-              and report["preparation_final_75_standing"]
-              and preparation_saturation_pass
-            )
-            report["status"] = "completed"
-            return
-          raise RuntimeError("entry diagnostic reached an unexpected policy request")
+          finish_walking_preparation(
+            walking,
+            budget,
+            measured,
+            walking_operator(button_state),
+            wall_now=time.monotonic(),
+            report=report,
+          )
+          return
         require(
           report["preparation_final_75_standing"] and preparation_saturation_pass,
           "walking preparation physical dwell or effort condition failed",

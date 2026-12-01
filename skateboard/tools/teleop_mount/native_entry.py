@@ -58,6 +58,7 @@ class CppHoldPort:
     self._pending = self._activated = self._closed = False
     self._fault = None
     self._held = None
+    self._held_source = "captured actual joints"
 
   def activate(self, now, measured_target, measured, **sensor_arguments):
     if self._activated or self._closed or float(now) != 0.0:
@@ -68,6 +69,41 @@ class CppHoldPort:
     self.control.activate(now, target, control_sample(measured, **sensor_arguments))
     self._held = target.copy()
     self._activated = True
+
+  def activate_prepared(
+    self, now, actual_measured_q, previous_issued_target, measured, **sensor_arguments
+  ):
+    """Retain an acknowledged command while keeping real measurement guards."""
+    try:
+      if (
+        self._activated
+        or self._closed
+        or self._fault
+        or self._pending
+        or self.steps != 0
+        or float(now) != 0.0
+      ):
+        raise RuntimeError(
+          "prepared HOLD requires one healthy activation at local zero"
+        )
+      q = np.asarray(actual_measured_q, np.float32)
+      target = np.asarray(previous_issued_target, np.float32)
+      if (
+        q.shape != (12,)
+        or target.shape != (12,)
+        or not np.isfinite(q).all()
+        or not np.isfinite(target).all()
+      ):
+        raise ValueError("prepared HOLD requires distinct finite q and command arrays")
+      self.control.activate_prepared(
+        now, q, target, control_sample(measured, **sensor_arguments)
+      )
+      self._held = target.copy()
+      self._held_source = "acknowledged prepared command"
+      self._activated = True
+    except Exception as error:
+      self.fail(str(error))
+      raise
 
   def prepare(
     self,
@@ -107,7 +143,7 @@ class CppHoldPort:
         raise RuntimeError("HOLD-only port attempted an actor request")
       target = self.control.complete(np.zeros(12, np.float32))
       if not np.array_equal(target, self._held):
-        raise RuntimeError("C++ HOLD target differs from captured actual joints")
+        raise RuntimeError(f"C++ HOLD target differs from {self._held_source}")
       snapshot = self.control.snapshot()
       action = (target - self.home) / np.float32(0.75)
       self.latest = {
@@ -164,7 +200,6 @@ class NativeEntryMeasurements:
   def __init__(self, raw, rider_default, *, plant_epoch):
     # Import native tensor helpers only when the runtime already owns a plant.
     import torch
-
     from mjlab.asset_zoo.robots.pupper_v3.pupper_constants import (
       PUPPER_EFFORT_LIMIT,
     )
@@ -321,6 +356,7 @@ class NativeWalkingEntry:
     json_forward,
     validator,
     plant_epoch="single-native-plant",
+    handoff_start_mode="measured_q",
   ):
     if config.entry_mode not in ("walking", "walking-preparation"):
       raise ValueError("native walking entry requires an explicit walking mode")
@@ -377,7 +413,9 @@ class NativeWalkingEntry:
         self._handoff_claimed = True
         return self._handoff_port
 
-      self.coordinator = MountCoordinator(self.walking, factory)
+      self.coordinator = MountCoordinator(
+        self.walking, factory, handoff_start_mode=handoff_start_mode
+      )
     except BaseException:
       try:
         if self._handoff_port is not None:
@@ -427,6 +465,24 @@ class NativeWalkingEntry:
       return self.coordinator.prepare(tick * DT, measured, operator, wall_now=wall_now)
     finally:
       self._active_tick = None
+
+  def preview_policy_entry(self, tick, frame, operator, *, wall_now):
+    """Inspect the already captured final HOLD outcome without issuing a command.
+
+    A valid verdict leaves the coordinator and its ports untouched. Invalid
+    operational input revokes this attempt through the usual fail-closed path.
+    The later full-mode prepare still checks its own current measurement.
+    """
+    try:
+      if self._closed:
+        raise RuntimeError("walking entry is closed")
+      measured, _ = self.physical_entry_state(frame, tick)
+      return self.coordinator.preview_policy_entry(
+        tick * DT, measured, operator, wall_now=wall_now
+      )
+    except Exception as error:
+      self.coordinator.fail(str(error), getattr(error, "code", "CONTRACT"))
+      raise
 
   def commit_applied(self):
     self.coordinator.commit_applied()

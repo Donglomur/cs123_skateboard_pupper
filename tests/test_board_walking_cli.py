@@ -5,11 +5,14 @@ from __future__ import annotations
 import builtins
 import io
 import json
+import sys
+import types
 import unittest
-from contextlib import redirect_stdout
+from contextlib import redirect_stderr, redirect_stdout
 from dataclasses import replace
 from pathlib import Path
-from unittest.mock import patch
+from typing import Any, cast
+from unittest.mock import Mock, patch
 
 import test_board_button_cli as fixtures
 from native_package_fixtures import InertNativePackage, native_package, write_json
@@ -79,6 +82,26 @@ class WalkingCliTests(unittest.TestCase):
       self.assertEqual(data["tracked"][path], sha(path))
     self.assertTrue(data["manifest"]["entry"]["hold_only"])
     self.assertEqual(
+      data["manifest"]["protocol"], "board_aware_cpp_walking_preparation_v2"
+    )
+    self.assertEqual(
+      data["manifest"]["entry"]["handoff_start_mode"], "committed_home_v1"
+    )
+    self.assertEqual(
+      data["manifest"]["entry"]["hold_target_source"],
+      "immediately preceding acknowledged float32 HOME command; actual measured q validated separately",
+    )
+    self.assertEqual(data["manifest"]["entry"]["alignment_controls"], 100)
+    self.assertEqual(data["manifest"]["entry"]["cpp_hold_controls"], 100)
+    self.assertEqual(data["manifest"]["entry"]["mount_deadline_s"], 15.0)
+    self.assertIn(
+      "read-only terminal preview",
+      data["manifest"]["entry"]["post_hold_gate_evaluation"],
+    )
+    self.assertIn(
+      "physical dwell and effort", data["manifest"]["entry"]["post_hold_gate"]
+    )
+    self.assertEqual(
       data["manifest"]["entry"]["preparation_observation_horizon_s"], 15.0
     )
     self.assertFalse(data["manifest"]["entry"]["mount_inference_allowed"])
@@ -121,6 +144,17 @@ class WalkingCliTests(unittest.TestCase):
     self.assertEqual(data["manifest"]["mount"]["sha256"], sha(self.mount))
     self.assertFalse(data["manifest"]["entry"]["hold_only"])
     self.assertEqual(
+      data["manifest"]["protocol"], "board_aware_cpp_walking_neutral_handoff_v2"
+    )
+    self.assertEqual(
+      data["manifest"]["entry"]["handoff_start_mode"], "committed_home_v1"
+    )
+    self.assertEqual(
+      data["manifest"]["entry"]["post_hold_gate_evaluation"],
+      "actual policy-entry boundary immediately before first mount inference",
+    )
+    self.assertTrue(data["manifest"]["entry"]["mount_inference_allowed"])
+    self.assertEqual(
       data["manifest"]["development_profile"]["earliest_mount_tick"], 201
     )
     self.assertEqual(
@@ -156,10 +190,97 @@ class WalkingCliTests(unittest.TestCase):
       (1400, 7000, 300),
     )
     self.assertNotIn("entry_mode", data["manifest"])
+    self.assertNotIn("entry", data["manifest"])
+    self.assertEqual(
+      data["manifest"]["protocol"], "board_aware_cpp_nominal_neutral_handoff_v1"
+    )
     self.assertNotIn("walking", data)
     self.assertEqual(
       data["manifest"]["buttons"]["clock"], "50Hz ticks from beginning of HOME settle"
     )
+
+  def test_no_new_mode_or_target_override_is_exposed(self):
+    self.assertEqual(cli.ENTRY_MODES, ("nominal", "walking", "walking-preparation"))
+    for extra in (
+      ["--handoff-start-mode", "measured_q"],
+      ["--prepared-target", "0"],
+    ):
+      with (
+        self.subTest(extra=extra),
+        redirect_stderr(io.StringIO()),
+        self.assertRaises(SystemExit),
+      ):
+        cli.parse_config(self.walking_args() + extra)
+
+  def test_stale_companion_is_rejected_before_bridge_probe(self):
+    config, _ = cli.parse_config(self.walking_args())
+    (self.deploy / "src/mount_board_aware.hpp").write_text(
+      "// stale measured-q-only header\n"
+    )
+    with self.assertRaisesRegex(ValueError, "companion source"):
+      cli.preflight(config)
+    self.probe_mock.assert_not_called()
+
+  def test_preparation_summary_is_distinct_for_success_and_failure(self):
+    config, _ = cli.parse_config(self.walking_args(check=False))
+    fake_runtime = cast(Any, types.ModuleType("board_handoff.runtime"))
+    for button_mode in ("auto", "live"):
+      for status, expected in (
+        (0, "ENTRY_PREPARATION_CRITERIA_MET"),
+        (1, "ENTRY_PREPARATION_NOT_MET"),
+      ):
+        execute = Mock(return_value=status)
+        fake_runtime.execute = execute
+        output = io.StringIO()
+        with (
+          self.subTest(button_mode=button_mode, status=status),
+          patch.dict(sys.modules, {"board_handoff.runtime": fake_runtime}),
+          patch.object(
+            cli,
+            "parse_config",
+            return_value=(replace(config, button_mode=button_mode), False),
+          ),
+          patch.object(
+            cli, "preflight", return_value={"manifest": {"scope": "preparation only"}}
+          ),
+          redirect_stdout(output),
+        ):
+          self.assertEqual(cli.main([]), status)
+        self.assertEqual(json.loads(output.getvalue())["result"], expected)
+        execute.assert_called_once()
+    self.assertFalse(self.output.exists())
+
+  def test_other_summary_labels_remain_unchanged(self):
+    config, _ = cli.parse_config(self.walking_args("walking", check=False))
+    fake_runtime = cast(Any, types.ModuleType("board_handoff.runtime"))
+    for entry_mode in ("nominal", "walking"):
+      for button_mode, expected_labels in (
+        ("auto", ("PASS", "FAIL")),
+        ("events", ("PASS", "FAIL")),
+        ("live", ("INTERACTIVE_CRITERIA_MET", "INTERACTIVE_NOT_MET")),
+      ):
+        for status, expected in enumerate(expected_labels):
+          fake_runtime.execute = Mock(return_value=status)
+          output = io.StringIO()
+          with (
+            self.subTest(entry_mode=entry_mode, button_mode=button_mode, status=status),
+            patch.dict(sys.modules, {"board_handoff.runtime": fake_runtime}),
+            patch.object(
+              cli,
+              "parse_config",
+              return_value=(
+                replace(config, entry_mode=entry_mode, button_mode=button_mode),
+                False,
+              ),
+            ),
+            patch.object(
+              cli, "preflight", return_value={"manifest": {"scope": "existing scope"}}
+            ),
+            redirect_stdout(output),
+          ):
+            self.assertEqual(cli.main([]), status)
+          self.assertEqual(json.loads(output.getvalue())["result"], expected)
+    self.assertFalse(self.output.exists())
 
   def test_artifact_and_transitive_source_modification_are_rejected(self):
     config, _ = cli.parse_config(self.walking_args())

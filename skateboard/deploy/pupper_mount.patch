@@ -1625,10 +1625,10 @@ index bb7794a..0f21c85 100644
  ament_package()
 diff --git a/src/mount_board_aware.hpp b/src/mount_board_aware.hpp
 new file mode 100644
-index 0000000..5fed7e0
+index 0000000..b3795d5
 --- /dev/null
 +++ b/src/mount_board_aware.hpp
-@@ -0,0 +1,420 @@
+@@ -0,0 +1,439 @@
 +#pragma once
 +
 +#include "mount_handoff.hpp"
@@ -1826,28 +1826,17 @@ index 0000000..5fed7e0
 +  }
 +
 +  void activate(double now, const BoardAwareJoints &measured_target, const BoardAwareInput &input) {
-+    if (active_) abort("explicit deactivate required before reactivation");
-+    // An unsuccessful activation is still an attempt: invalid/stale sources
-+    // latch a fault until the caller explicitly deactivates this lifecycle.
-+    active_ = true;
-+    if (!std::isfinite(now) || !board_aware_detail::proprio_valid(input) ||
-+        !board_aware_sources_fresh(input, now)) abort("invalid or stale activation input");
-+    for (std::size_t j = 0; j < 12; ++j)
-+      if (!std::isfinite(measured_target[j]) || measured_target[j] < static_cast<float>(mapping_.lower[j]) ||
-+          measured_target[j] > static_cast<float>(mapping_.upper[j])) abort("invalid measured hold target");
-+    fault_.clear();
-+    square_time_ = now;
-+    inference_time_ = last_prepare_time_ = std::numeric_limits<double>::quiet_NaN();
-+    held_ = applied_ = measured_target;
-+    policy_ = BoardAwarePolicy::HOLD;
-+    guard_ = MountHandoff(config_.handoff);
-+    rider_active_ = prepared_ = completed_ = mount_initialized_ = false;
-+    shadow_.clear();
-+    prepared_shadow_.clear();
-+    mount_history_.fill(0);
-+    prepared_mount_.fill(0);
-+    fade_ = blend_ = 0;
-+    switched_ = false;
++    activate_impl(now, measured_target, measured_target, input);
++  }
++
++  // Explicit prepared-entry path. The caller proves previous_issued_target was
++  // the last committed command in this same live plant. It is not measured q.
++  // Input features/proprioception remain real measurements, and actual q gets
++  // its own physical-limit validation before either target field is seeded.
++  void activate_prepared(double now, const BoardAwareJoints &actual_measured_q,
++                         const BoardAwareJoints &previous_issued_target,
++                         const BoardAwareInput &input) {
++    activate_impl(now, actual_measured_q, previous_issued_target, input);
 +  }
 +
 +  void deactivate() {
@@ -2011,6 +2000,36 @@ index 0000000..5fed7e0
 +  double first_inference_time() const { return inference_time_; }
 +
 + private:
++  void activate_impl(double now, const BoardAwareJoints &measured_target,
++                     const BoardAwareJoints &previous_issued_target,
++                     const BoardAwareInput &input) {
++    if (active_) abort("explicit deactivate required before reactivation");
++    // An unsuccessful activation is still an attempt: invalid/stale sources
++    // latch a fault until the caller explicitly deactivates this lifecycle.
++    active_ = true;
++    if (!std::isfinite(now) || !board_aware_detail::proprio_valid(input) ||
++        !board_aware_sources_fresh(input, now)) abort("invalid or stale activation input");
++    for (std::size_t j = 0; j < 12; ++j)
++      if (!std::isfinite(measured_target[j]) || measured_target[j] < static_cast<float>(mapping_.lower[j]) ||
++          measured_target[j] > static_cast<float>(mapping_.upper[j])) abort("invalid measured hold target");
++    for (std::size_t j = 0; j < 12; ++j)
++      if (!std::isfinite(previous_issued_target[j]) || previous_issued_target[j] < static_cast<float>(mapping_.lower[j]) ||
++          previous_issued_target[j] > static_cast<float>(mapping_.upper[j])) abort("invalid prepared hold target");
++    fault_.clear();
++    square_time_ = now;
++    inference_time_ = last_prepare_time_ = std::numeric_limits<double>::quiet_NaN();
++    held_ = applied_ = previous_issued_target;
++    policy_ = BoardAwarePolicy::HOLD;
++    guard_ = MountHandoff(config_.handoff);
++    rider_active_ = prepared_ = completed_ = mount_initialized_ = false;
++    shadow_.clear();
++    prepared_shadow_.clear();
++    mount_history_.fill(0);
++    prepared_mount_.fill(0);
++    fade_ = blend_ = 0;
++    switched_ = false;
++  }
++
 +  [[noreturn]] void abort(const std::string &reason) {
 +    fail(reason);
 +    throw std::runtime_error("board-aware control: " + fault_);
