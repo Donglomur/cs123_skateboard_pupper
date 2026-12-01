@@ -87,11 +87,20 @@ record = dict(schema_version=1, status=state, step=step, exit_code=int(code),
     run_dir=run, archive_dir=durable, checkpoint_archive_dir=str(pathlib.Path(durable)/"checkpoints"),
     slurm_job_id=os.environ["SLURM_JOB_ID"], slurm_partition=os.environ.get("SLURM_JOB_PARTITION"),
     cuda_visible_devices=os.environ.get("CUDA_VISIBLE_DEVICES"), automatic_requeue=False,
-    requested_resources=dict(gpus=1, cpus=4, memory_gb=16, time_limit_minutes=60),
+    template_resources=dict(gpus=1, cpus=4, memory_gb=16, time_limit_minutes=60),
     allocated_cpus=os.environ.get("SLURM_CPUS_PER_TASK"), allocated_memory_mb=os.environ.get("SLURM_MEM_PER_NODE"),
     automatic_stage_advancement=False, training_completed=trained == "1", audits_completed=audited == "1",
     qualified=False, hardware_ready=False, handoff="not_evaluated",
     updated_utc=datetime.datetime.now(datetime.timezone.utc).isoformat())
+record["allocation_time_limit"] = dict(schema_version=1,
+    slurm_job_id=os.environ["SLURM_JOB_ID"], source="scontrol_startup", observed_utc=None,
+    state="unknown", time_limit_seconds=None, raw=None, query_status="not_recorded")
+try:
+    allocation = json.loads(pathlib.Path(run, "allocation-time-limit.json").read_text())
+    if isinstance(allocation, dict):
+        record["allocation_time_limit"] = allocation
+except (OSError, ValueError):
+    pass  # Optional metadata must not prevent status/report preservation.
 status_path = pathlib.Path(run, "status.json")
 previous = json.loads(status_path.read_text()) if status_path.is_file() else {}
 now = time.monotonic()
@@ -182,6 +191,45 @@ PY
 trap board_finish EXIT
 trap 'board_state=interrupted; exit 143' TERM
 trap 'board_state=interrupted; exit 130' INT
+# Capture the configured limit once, including sbatch overrides or amendments
+# before startup. This is an observation, not the original resource request.
+# Optional scheduler metadata never retries or blocks training on a probe failure.
+if ! python3 - "$board_run/allocation-time-limit.json" "$SLURM_JOB_ID" <<'PY'
+import datetime, json, pathlib, re, subprocess, sys
+path, job_id = pathlib.Path(sys.argv[1]), sys.argv[2]
+record = dict(schema_version=1, slurm_job_id=job_id, source="scontrol_startup",
+    observed_utc=datetime.datetime.now(datetime.timezone.utc).isoformat(),
+    state="unknown", time_limit_seconds=None, raw=None, query_status="unavailable")
+try:
+    result = subprocess.run(["scontrol", "--oneliner", "show", "job", job_id],
+        stdout=subprocess.PIPE, stderr=subprocess.PIPE, universal_newlines=True,
+        timeout=5, check=False)
+except subprocess.TimeoutExpired:
+    record["query_status"] = "timeout"
+except OSError:
+    pass
+else:
+    record["query_status"] = "failed" if result.returncode else "invalid_response"
+    lines = [line for line in result.stdout.splitlines() if line.strip()]
+    if not result.returncode and len(lines) == 1:
+        jobs = re.findall(r"(?:^|\s)JobId=(\S+)", lines[0])
+        limits = re.findall(r"(?:^|\s)TimeLimit=(\S+)", lines[0])
+        if jobs == [job_id] and len(limits) == 1:
+            raw = record["raw"] = limits[0]
+            match = re.fullmatch(r"(?:(\d+)-)?(\d+):([0-5]\d):([0-5]\d)", raw)
+            if raw == "UNLIMITED":
+                record.update(state="unlimited", query_status="ok")
+            elif match:
+                days, hours, minutes, seconds = (int(value or 0) for value in match.groups())
+                record.update(state="known", query_status="ok",
+                    time_limit_seconds=((days * 24 + hours) * 60 + minutes) * 60 + seconds)
+temporary = path.with_suffix(".tmp")
+temporary.write_text(json.dumps(record, indent=2, allow_nan=False) + "\n")
+temporary.replace(path)
+PY
+then
+  printf 'Could not preserve optional startup allocation limit; status will report unknown\n' >&2
+fi
 board_status 0
 hostname
 if command -v sh_quota >/dev/null; then sh_quota; fi

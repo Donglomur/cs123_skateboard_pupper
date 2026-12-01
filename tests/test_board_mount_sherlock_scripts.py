@@ -1372,3 +1372,170 @@ def test_embedded_cache_probe_checks_actual_resolved_base_and_version(
       exec(code, {"__name__": "__main__"})
     assert output.read_bytes() == before
   assert len(stub_probe_runtime.initialized) == (0 if case == "wrong_env_base" else 1)
+
+
+def _embedded_allocation_time_probe():
+  script = BATCH.read_text()
+  section = script.split("# Capture the configured limit once", 1)[1]
+  return section.split("<<'PY'\n", 1)[1].split("\nPY\n", 1)[0]
+
+
+@pytest.mark.parametrize(
+  "case,stdout,expected_state,expected_seconds,expected_query",
+  [
+    (
+      "override_30",
+      "JobId=45678 TimeLimit=00:30:00 JobState=RUNNING\n",
+      "known",
+      1800,
+      "ok",
+    ),
+    ("default_60", "JobId=45678 TimeLimit=01:00:00\n", "known", 3600, "ok"),
+    ("days", "JobId=45678 TimeLimit=2-03:04:05\n", "known", 183845, "ok"),
+    ("unlimited", "JobId=45678 TimeLimit=UNLIMITED\n", "unlimited", None, "ok"),
+    ("unavailable", "", "unknown", None, "unavailable"),
+    ("timeout", "", "unknown", None, "timeout"),
+    ("failed", "JobId=45678 TimeLimit=01:00:00\n", "unknown", None, "failed"),
+    (
+      "missing_limit",
+      "JobId=45678 JobState=RUNNING\n",
+      "unknown",
+      None,
+      "invalid_response",
+    ),
+    (
+      "malformed_limit",
+      "JobId=45678 TimeLimit=not-a-duration\n",
+      "unknown",
+      None,
+      "invalid_response",
+    ),
+    (
+      "mismatched_job",
+      "JobId=99999 TimeLimit=01:00:00\n",
+      "unknown",
+      None,
+      "invalid_response",
+    ),
+    (
+      "duplicate_job",
+      "JobId=45678 JobId=45678 TimeLimit=01:00:00\n",
+      "unknown",
+      None,
+      "invalid_response",
+    ),
+    (
+      "duplicate_limit",
+      "JobId=45678 TimeLimit=00:30:00 TimeLimit=01:00:00\n",
+      "unknown",
+      None,
+      "invalid_response",
+    ),
+    (
+      "multiple_lines",
+      "JobId=45678 TimeLimit=00:30:00\nJobId=45678 TimeLimit=01:00:00\n",
+      "unknown",
+      None,
+      "invalid_response",
+    ),
+    ("empty", "\n", "unknown", None, "invalid_response"),
+  ],
+)
+def test_embedded_allocation_time_probe_is_single_bounded_observation(
+  tmp_path,
+  monkeypatch,
+  case,
+  stdout,
+  expected_state,
+  expected_seconds,
+  expected_query,
+):
+  output = tmp_path / "allocation-time-limit.json"
+  calls = []
+
+  def fake_run(arguments, **kwargs):
+    if "capture_output" in kwargs or "text" in kwargs:
+      raise TypeError("Sherlock Python 3.6 does not support capture_output or text")
+    calls.append((arguments, kwargs))
+    if case == "unavailable":
+      raise FileNotFoundError("scontrol is unavailable")
+    if case == "timeout":
+      raise subprocess.TimeoutExpired(arguments, 5)
+    return subprocess.CompletedProcess(
+      arguments, 1 if case == "failed" else 0, stdout, ""
+    )
+
+  monkeypatch.setattr(subprocess, "run", fake_run)
+  monkeypatch.setattr(sys, "argv", ["-", str(output), "45678"])
+  code = compile(
+    _embedded_allocation_time_probe(), "board_mount_allocation_time_probe", "exec"
+  )
+  exec(code, {"__name__": "__main__"})
+  assert calls == [
+    (
+      ["scontrol", "--oneliner", "show", "job", "45678"],
+      {
+        "stdout": subprocess.PIPE,
+        "stderr": subprocess.PIPE,
+        "universal_newlines": True,
+        "timeout": 5,
+        "check": False,
+      },
+    )
+  ]
+  record = json.loads(output.read_text())
+  assert record["schema_version"] == 1 and record["slurm_job_id"] == "45678"
+  assert record["source"] == "scontrol_startup"
+  assert isinstance(record["observed_utc"], str) and record["observed_utc"]
+  assert record["state"] == expected_state
+  assert record["time_limit_seconds"] == expected_seconds
+  assert record["query_status"] == expected_query
+  if expected_query == "ok":
+    assert record["raw"] == next(
+      token.split("=", 1)[1]
+      for token in stdout.split()
+      if token.startswith("TimeLimit=")
+    )
+  if expected_state == "unknown":
+    assert record["time_limit_seconds"] is None
+  if case in ("unavailable", "timeout", "failed"):
+    assert record["raw"] is None
+
+
+def test_allocation_time_metadata_is_queried_once_and_distinct_from_template(
+  board_shell,
+):
+  _executable(
+    board_shell["calls"].parent / "mock-bin/scontrol",
+    """
+    import json, os, sys
+    with open(os.environ['MOCK_CALLS'], 'a') as stream:
+        stream.write(json.dumps({'program': 'scontrol', 'args': sys.argv[1:]}) + '\\n')
+    print('JobId=' + os.environ['SLURM_JOB_ID'] + ' TimeLimit=00:30:00 JobState=RUNNING')
+    """,
+  )
+  assert _submit(board_shell).returncode == 0
+  arguments = _arguments(board_shell)
+  board_shell["env"].update(MOCK_FINAL_RANDOM_EXIT="1", MOCK_FINAL_RANDOM_STRICT="58")
+  result = _batch(board_shell, arguments)
+  assert result.returncode == 1, (result.stdout, result.stderr)
+  assert _calls(board_shell, "scontrol") == [
+    {"program": "scontrol", "args": ["--oneliner", "show", "job", "45678"]}
+  ]
+  run, durable = Path(arguments[10]), Path(arguments[11])
+  observed = json.loads((run / "allocation-time-limit.json").read_text())
+  assert observed["time_limit_seconds"] == 1800 and observed["state"] == "known"
+  for directory in (run, durable):
+    status = json.loads((directory / "status.json").read_text())
+    assert status["status"] == "trained_audited"
+    assert "requested_resources" not in status
+    assert status["template_resources"]["time_limit_minutes"] == 60
+    assert status["allocation_time_limit"] == observed
+  assert json.loads((durable / "allocation-time-limit.json").read_text()) == observed
+  hashes = json.loads((durable / "artifact-manifest.json").read_text())["sha256"]
+  assert hashes["allocation-time-limit.json"] == _sha(
+    durable / "allocation-time-limit.json"
+  )
+  assert len((run / "phase-timings.jsonl").read_text().splitlines()) > 5
+  assert len(_training(board_shell)) == 1
+  assert _cache_record(arguments)["ownership_released"] is True

@@ -1,7 +1,8 @@
 # Board-aware mount training on Sherlock
 
-Each submission runs one curriculum stage on one A40/L40S GPU, with 4 CPUs,
-16 GB RAM and a 60-minute cap. It performs a smoke test, matched input/output
+The batch template defaults to one A40/L40S GPU, 4 CPUs, 16 GB RAM and a
+60-minute cap; explicit Slurm options can override these defaults.
+Each submission runs one curriculum stage with a smoke test, matched input/output
 audits and checkpointed training. The cap does not guarantee completion.
 No stage advances or requeues automatically. These are simulation jobs;
 their results do not authorize robot motion or establish rider handoff.
@@ -115,6 +116,17 @@ starts during later-stage training; audits always evaluate the declared stage.
 ## Review or resume
 
 `status.json` distinguishes completed training from successful audits.
+Its `template_resources` field describes the batch defaults, not the submitted
+request or actual allocation. `allocated_cpus` and `allocated_memory_mb` retain
+the Slurm environment values. `allocation_time_limit` records one bounded startup
+`scontrol --oneliner show job "$SLURM_JOB_ID"` observation, also saved in
+`allocation-time-limit.json`. A 30-minute override therefore appears as
+`time_limit_seconds: 1800` while the template remains 60 minutes. Missing or
+invalid scheduler metadata leaves the actual limit unknown (`null`); `UNLIMITED`
+is recorded separately. This optional probe makes no retries and cannot abort
+training. It is not the original request or a live view of later amendments;
+Slurm accounting remains authoritative. Time parsing follows the
+[Slurm scontrol documentation](https://slurm.schedmd.com/scontrol.html).
 A completed physical audit FAIL returns exit code 1 while preserving the result.
 `stage_gate.json` records a development diagnostic: at least 58/64 strict retained
 trials, zero joint-limit trials, no trial above 5% torque saturation, and nominal
