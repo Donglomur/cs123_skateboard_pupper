@@ -212,6 +212,9 @@ if SPLIT:
   if "-Steer-Grip-" in TASK:
     # Grip only: the charge on a deck foot that carries under 4 N.
     REWARD_WEIGHTS["deck_foot_unloaded"] = -2.0
+  if "-Steer-Back-" in TASK:
+    # Back only: the share of the backward speed reached, so a first push pays.
+    REWARD_WEIGHTS["board_progress"] = 4.0
 else:
   REWARD_WEIGHTS = {
     "feet_on_deck": 0.5 if RIDE else 1.0,
@@ -313,9 +316,10 @@ out = [
     " draws its own uniform slope (5 degrees up to 5 down, 1 across, 30% flat) by"
     " tilting gravity. Steer's reward weights; the tilt reward is measured"
     " against the floor. |\n"
-    "| `Mjlab-SkateSplit-Steer-Back-Pupper-v3` | Steer ridden backward (0 to"
-    " -0.3 m/s), straight only: no carves, the heading hold on. Steer's reward"
-    " weights. A separate policy from the forward ride. |\n"
+    "| `Mjlab-SkateSplit-Steer-Back-Pupper-v3` | Steer ridden backward (-0.1"
+    " to -0.3 m/s, plus standing), straight only: no carves, the heading hold"
+    " on. Steer's reward weights plus `board_progress`. A separate policy from"
+    " the forward ride. |\n"
     "| `Mjlab-SkateSplit-Steer-Grip-Pupper-v3` | Steer Slope plus a charge on"
     " a deck foot that carries under 4 N, the load it drops to before it"
     " scuffs along the deck. |\n\n"

@@ -421,6 +421,32 @@ def test_board_progress_pays_the_share_of_the_commanded_speed():
     assert progress.tolist() == [0.0, 0.0]
 
 
+def test_board_progress_pays_rolling_the_commanded_way_backward():
+  # Half the command, beyond it, and the wrong way.
+  env = _with_command(_fake_env(), -0.2, [-0.1, -0.3, 0.1])
+  progress = mdp.board_progress(env, command_name="twist", command_threshold=0.05)
+  assert progress.tolist() == pytest.approx([0.5, 1.0, 0.0])
+
+
+def test_board_progress_is_unchanged_for_forward_commands():
+  board_speed = [0.1, 0.3, -0.1]
+  env = _with_command(_fake_env(), 0.2, board_speed)
+  progress = mdp.board_progress(env, command_name="twist", command_threshold=0.05)
+  # The old expression, active only above the threshold of signed command.
+  speed = torch.full((3,), 0.2)
+  active = speed > 0.05
+  vx = torch.tensor(board_speed)
+  old = torch.clamp(vx / torch.where(active, speed, 1.0), 0.0, 1.0) * active.float()
+  assert torch.equal(progress, old)
+
+
+def test_board_progress_pays_nothing_at_or_under_the_threshold():
+  for speed in (0.0, 0.04, -0.04):
+    env = _with_command(_fake_env(), speed, [0.0, 0.2, -0.2])
+    progress = mdp.board_progress(env, command_name="twist", command_threshold=0.05)
+    assert progress.tolist() == [0.0, 0.0, 0.0]
+
+
 def _foot_reach_env(foot_z: list[list[float]]) -> Any:
   pos = torch.zeros(len(foot_z), 4, 3)
   pos[:, :, 2] = torch.tensor(foot_z)

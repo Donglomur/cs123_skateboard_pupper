@@ -300,3 +300,26 @@ def test_only_the_grip_table_carries_the_unloaded_deck_foot(task):
   scope: dict = {"TASK": task}
   exec(_reward_weights_cell(), scope)
   assert "deck_foot_unloaded" not in scope["REWARD_WEIGHTS"]
+
+
+def test_back_table_pays_board_progress_at_4():
+  scope: dict = {"TASK": "Mjlab-SkateSplit-Steer-Back-Pupper-v3"}
+  exec(_reward_weights_cell(), scope)
+  assert scope["REWARD_WEIGHTS"]["board_progress"] == 4.0
+
+
+@pytest.mark.parametrize(
+  "task",
+  (
+    "Mjlab-SkateSplit-Balance-Pupper-v3",
+    "Mjlab-SkateSplit-Ride-Pupper-v3",
+    "Mjlab-SkateSplit-Steer-Pupper-v3",
+    "Mjlab-SkateSplit-Steer-Long-Pupper-v3",
+    "Mjlab-SkateSplit-Steer-Slope-Pupper-v3",
+    "Mjlab-SkateSplit-Steer-Grip-Pupper-v3",
+  ),
+)
+def test_only_the_back_split_table_carries_board_progress(task):
+  scope: dict = {"TASK": task}
+  exec(_reward_weights_cell(), scope)
+  assert "board_progress" not in scope["REWARD_WEIGHTS"]

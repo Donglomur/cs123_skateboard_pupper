@@ -364,14 +364,16 @@ def board_progress(
 
   ``board_vx`` is along the board's own long axis, as in
   ``track_board_velocity``. Unlike that term, this one grows from the first
-  centimetre per second, so a small push already pays. Rolling backwards pays
-  nothing, and so does a command at or under ``command_threshold`` m/s.
+  centimetre per second, so a small push already pays. Rolling against the
+  command pays nothing, and so does a command at or under ``command_threshold``
+  m/s in size: a backward command pays rolling backward, as a forward one pays
+  rolling forward.
   """
   board: Entity = env.scene[board_cfg.name]
   command = env.command_manager.get_command(command_name)
   assert command is not None
   speed = command[:, 0]
-  active = speed > command_threshold
+  active = speed.abs() > command_threshold
   share = board.data.root_link_lin_vel_b[:, 0] / torch.where(active, speed, 1.0)
   return torch.clamp(share, 0.0, 1.0) * active.float()
 

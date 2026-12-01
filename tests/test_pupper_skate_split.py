@@ -35,6 +35,7 @@ from mjlab.envs.mdp import dr
 from mjlab.managers.command_manager import CommandTerm
 from mjlab.managers.scene_entity_config import SceneEntityCfg
 from mjlab.sim import MujocoCfg
+from mjlab.tasks.pupper.export import command_clip_from_env
 from mjlab.tasks.pupper_gait.export import (
   export_pupper_gait_policy_from_env,
   heading_hold_metadata,
@@ -55,6 +56,7 @@ from mjlab.tasks.pupper_skate.pupper_skate_env_cfg import (
   pupper_skate_ride_env_cfg,
 )
 from mjlab.tasks.pupper_skate.pupper_skate_split_env_cfg import (
+  BACK_BOARD_PROGRESS_WEIGHT,
   BACK_SPEED_RANGE,
   BOARD_CREEP_CAP,
   BOARD_CREEP_TAU,
@@ -92,7 +94,10 @@ from mjlab.tasks.pupper_skate.pupper_skate_split_env_cfg import (
   pupper_skate_split_steer_env_cfg,
 )
 from mjlab.tasks.registry import list_tasks, load_env_cfg
-from mjlab.tasks.velocity.mdp.velocity_command import UniformVelocityCommand
+from mjlab.tasks.velocity.mdp.velocity_command import (
+  UniformVelocityCommand,
+  UniformVelocityCommandCfg,
+)
 from mjlab.utils.lab_api.math import (
   euler_xyz_from_quat,
   quat_apply_inverse,
@@ -2893,7 +2898,7 @@ def test_only_the_slope_task_measures_tilt_against_the_floor():
 
 
 def test_back_task_rides_backward_and_straight_on_the_steer_rewards():
-  assert BACK_SPEED_RANGE == (-0.3, 0.0)
+  assert BACK_SPEED_RANGE == (-0.3, -0.1)
   for play in (False, True):
     back = pupper_skate_split_back_env_cfg(play=play)
     steer = pupper_skate_split_steer_env_cfg(play=play)
@@ -2901,7 +2906,9 @@ def test_back_task_rides_backward_and_straight_on_the_steer_rewards():
     steer_twist = steer.commands["twist"]
     assert isinstance(twist, mdp.SteerVelocityCommandCfg)
     assert isinstance(steer_twist, mdp.SteerVelocityCommandCfg)
-    assert twist.ranges.lin_vel_x == (-0.3, 0.0)
+    assert twist.ranges.lin_vel_x == (-0.3, -0.1)
+    # The steer task's standing share is kept: the zero command still trains.
+    assert twist.rel_standing_envs == steer_twist.rel_standing_envs > 0.0
     assert twist.rel_straight_envs == 1.0
     assert twist.ranges.ang_vel_z == (-0.1, 0.1)
     assert twist.ranges.ang_vel_z == (-STEER_HEADING_HOLD_CLIP, STEER_HEADING_HOLD_CLIP)
@@ -2918,8 +2925,12 @@ def test_back_task_rides_backward_and_straight_on_the_steer_rewards():
       )
       == steer_twist.ranges
     )
-    # The steer task's rewards, weights and terminations.
-    assert set(back.rewards) == set(steer.rewards)
+    # The steer task's rewards, weights and terminations, plus board_progress.
+    assert set(back.rewards) == set(steer.rewards) | {"board_progress"}
+    progress = back.rewards["board_progress"]
+    assert progress.func is mdp.board_progress
+    assert progress.weight == BACK_BOARD_PROGRESS_WEIGHT == 4.0
+    assert progress.params == {"command_name": "twist", "command_threshold": 0.05}
     for name, term in steer.rewards.items():
       assert back.rewards[name].weight == term.weight, name
       assert back.rewards[name].params == term.params, name
@@ -2963,7 +2974,8 @@ def test_back_command_is_straight_and_backward():
     # The raw command, before the heading hold: no carve anywhere.
     assert torch.all(term.vel_command_b[:, 2] == 0.0)
     vx = term.vel_command_b[:, 0]
-    assert torch.all((vx >= -0.3) & (vx <= 0.0))
+    # Riding envs are asked for at least 0.1 m/s backward; standing ones 0.
+    assert torch.all(((vx >= -0.3) & (vx <= -0.1)) | (vx == 0.0))
     speeds.append(vx)
   assert torch.cat(speeds).min() < -0.2
   env.step(torch.zeros(4, 12, device=env.device))
@@ -2979,6 +2991,42 @@ def test_back_policy_exports_a_backward_clip():
   env.close()
   assert policy["command_clip"]["vx"] == [-0.3, 0.0]
   assert policy["command_clip"]["wz"] == [-0.1, 0.1]
+
+
+def test_only_the_back_task_trains_board_progress():
+  for play in (False, True):
+    # Built after a Back config, so a shared rewards dict would show.
+    pupper_skate_split_back_env_cfg(play=play)
+    for cfg in (
+      pupper_skate_split_steer_env_cfg(play=play),
+      pupper_skate_split_course_env_cfg(play=play),
+      pupper_skate_split_course_env_cfg(play=play, slope=True),
+      pupper_skate_split_grip_env_cfg(play=play),
+      pupper_skate_split_ride_env_cfg(play=play),
+      pupper_skate_split_balance_env_cfg(play=play),
+    ):
+      assert "board_progress" not in cfg.rewards
+
+
+@pytest.mark.parametrize(
+  "task", [t for t in list_tasks() if "Pupper" in t and t != BACK_TASK]
+)
+def test_no_other_export_clip_changes_with_the_back_clip(task):
+  # The old rule: the trained vx range, with a 0.0 floor for a strictly
+  # positive range with standing envs. The Back task's mirror of it (a 0.0 top
+  # for a strictly negative range) must leave every other task's clip alone.
+  cfg = load_env_cfg(task, play=True)
+  clip = command_clip_from_env(SimpleNamespace(cfg=cfg))
+  twist = cfg.commands.get("twist")
+  if twist is None:
+    assert clip is None
+    return
+  assert clip is not None
+  assert isinstance(twist, UniformVelocityCommandCfg)
+  lo, hi = (float(v) for v in twist.ranges.lin_vel_x)
+  if twist.rel_standing_envs > 0.0 and lo > 0.0:
+    lo = 0.0
+  assert clip["vx"] == (lo, hi)
 
 
 ##

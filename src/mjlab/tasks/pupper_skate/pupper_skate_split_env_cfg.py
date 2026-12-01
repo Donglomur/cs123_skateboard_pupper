@@ -217,8 +217,14 @@ COURSE_SLOPE_CROSS_RANGE_DEG: tuple[float, float] = (-1.0, 1.0)
 COURSE_SLOPE_FLAT_SHARE = 0.3
 # Steer Back: the steer task ridden backward, as its own policy. Steer v10
 # asked for -0.2 m/s moved the board at -0.02 and reset ten times in 10 s. The
-# speed range is the forward export clip's, mirrored; 0 keeps standing still.
-BACK_SPEED_RANGE: tuple[float, float] = (-0.3, 0.0)
+# speed range is the forward ride's, mirrored. Back v1 (0 to -0.3) learned to
+# stand: standing earned most of track_board_velocity and nothing paid a first
+# slow push. Every riding env now asks for at least 0.1 m/s backward, the
+# steer task's standing envs still train the zero command, and board_progress
+# (the centred ride's weight, where it got the first push started) pays the
+# share of the backward speed reached.
+BACK_SPEED_RANGE: tuple[float, float] = (-0.3, -0.1)
+BACK_BOARD_PROGRESS_WEIGHT = 4.0
 # Steer Grip: Slope plus a charge on a deck foot that loses its load. The Long
 # and Slope runs still crept, and charging the creep rate harder did not help:
 # the policy cannot sense where it stands along the deck. This charges the
@@ -991,7 +997,8 @@ def pupper_skate_split_course_env_cfg(
 def pupper_skate_split_back_env_cfg(play: bool = False) -> ManagerBasedRlEnvCfg:
   """The steer task ridden backward (BACK_SPEED_RANGE), straight only.
 
-  Only the command changes. Every env rides straight: a carve's turn would
+  The command changes, and board_progress pays the share of the backward
+  speed reached. Every env rides straight: a carve's turn would
   flip direction when rolling backward, and the carve rewards do not flip it.
   The yaw range is the export's wz clip, so it admits the heading hold's
   correction (STEER_HEADING_HOLD_CLIP) and nothing more. The rewards that
@@ -1006,6 +1013,11 @@ def pupper_skate_split_back_env_cfg(play: bool = False) -> ManagerBasedRlEnvCfg:
     twist.ranges, lin_vel_x=BACK_SPEED_RANGE, ang_vel_z=(-clip, clip)
   )
   twist.rel_straight_envs = 1.0
+  cfg.rewards["board_progress"] = RewardTermCfg(
+    func=mdp.board_progress,
+    weight=BACK_BOARD_PROGRESS_WEIGHT,
+    params={"command_name": "twist", "command_threshold": 0.05},
+  )
   return cfg
 
 
