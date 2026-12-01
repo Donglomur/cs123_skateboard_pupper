@@ -136,7 +136,17 @@ class SkateboardParams:
   position at which the listed plate fits under the deck near the tail without
   overhang (it reaches the traced edge at 0.0258 and the plates touch at
   0.0242; 0.025 keeps about 0.8 mm from each). For a wider stance, for example
-  on an adapter plate, raise it; nothing checks the fit."""
+  on an adapter plate, raise it; nothing checks the fit.
+
+  At 0.025 the real wheels of a left and right pair interfere: each reaches
+  `caster_trail` + `caster_wheel_radius` = 0.049 from its axis and the axes are
+  0.050 apart. They clear each other only near zero swivel. Both turned the
+  same way sideways (a sideways push) they overlap about 0.8 mm; turned toward
+  each other, about 48 mm. The model excludes wheel-wheel contacts at each
+  end, so its free sideways glide relies on wheels passing through each other,
+  which the real board cannot do. A real build needs the casters staggered in
+  x by more than about 0.05 m, or a wider adapter plate (axes at least 0.099
+  apart)."""
   caster_rear_swivel: bool = True
   """False locks the two rear casters straight, like a shopping cart."""
   caster_swivel_damping: float = 0.0005
@@ -177,7 +187,10 @@ CASTER_PARAMS = SkateboardParams(
   # assumed: not weighed) plus four 0.177 kg casters: 1.331 kg.
   mass=_CASTER_DEFAULTS.mass - 0.9 + 4 * _CASTER_DEFAULTS.caster_mass,
 )
-"""The board on four swivel plate casters, deck top at 0.0755 m."""
+"""The board on four swivel plate casters, deck top at 0.0755 m. At its plate-fit
+`caster_y` the real wheels of a pair hit each other once they swivel (see
+`caster_y`); the model lets them pass through each other, so the real board
+needs casters staggered in x or a wider adapter plate."""
 
 _TRUCK_AND_WHEELS_MASS = 0.45
 """Assumed, not weighed: one truck and its two wheels, half of 0.9 kg."""
@@ -476,9 +489,11 @@ def _add_casters(
       )
       # The thickened deck box reaches down past the wheel tops.
       spec.add_exclude(bodyname1="deck", bodyname2=f"wheel_{corner}")
-    # The spheres (0.0508 across) overlap at 2 * caster_y = 0.050, though the
-    # real wheels (0.0218 wide) clear each other there; without this the left
-    # and right wheels jammed together and the board barely slid sideways.
+    # The spheres (0.0508 across) overlap at 2 * caster_y = 0.050; without this
+    # the left and right wheels jammed together and the board barely slid
+    # sideways. The real wheels (0.0218 wide) clear each other there only near
+    # zero swivel: turned sideways they overlap about 0.8 mm, turned toward each
+    # other about 48 mm (see caster_y). With the exclusion they pass through.
     spec.add_exclude(bodyname1=f"wheel_{end}l", bodyname2=f"wheel_{end}r")
 
 

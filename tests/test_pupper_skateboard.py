@@ -521,6 +521,9 @@ def test_caster_board_tip_margin() -> None:
   # towards the loaded +y side and +pi/2 away from it (0.001 m off centre).
   # The board (13.1 N) tips once the load is past about 1.9 times the loaded
   # wheels' y. Full table in the task 14 report.
+  # The collision deck is 0.03 thick, not the real 0.012, so on this bare
+  # board its underside sits at 0.0455 m against the real 0.0635 and meets the
+  # floor at a smaller roll: a "tip" here comes earlier than on hardware.
   for y, swivel in ((0.02, 0.0), (0.02, -np.pi / 2), (0.06, -np.pi / 2)):
     wheels, roll = _tip(CASTER_PARAMS, y, swivel)
     assert wheels == 4 and abs(roll) < 0.05, (y, swivel)  # Measured <= 0.042.
