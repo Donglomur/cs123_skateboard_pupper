@@ -494,6 +494,15 @@ Reference: the working scratch probe
   segments under 5 s, a spotter or stop block at the low end (the e-stop makes
   the legs limp and the board has no brake), and that the kink between floor
   and ramp was never simulated.
+- [ ] Ethan's layout (asked 2026-11-30): up ramp, then straight back down,
+  with no stop block. The sheet gives this as a hump: up ramp, a flat top at
+  least 60 cm long (longer than the 36.5 cm wheelbase, so the board is never
+  on two slopes at the crest and the down ramp starts from a steady ride),
+  down ramp at most 1 m long, then at least 2 m of flat carpet as the run-out
+  in place of the block. It is allowed only at angles where S3 to S5 pass
+  (the policy holds its speed and can stand still on the way down). A person
+  still stands at the bottom: after an e-stop the legs go limp and a free
+  board leaves a 1 m ramp at about 1 m/s at 3 degrees.
 - [ ] Final whole-branch review, one fix wave, push.
 
 ## Task 7 (stretch): a backward policy
