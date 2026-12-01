@@ -710,6 +710,64 @@ Checks at 10, 20 and 30 minutes on W&B: `push_stride` must be above zero and
 `board_progress` rising by 30 minutes, or the run is stopped and changed
 again. Pass bar unchanged (Task 7).
 
+## Task 10: slope without the Long changes ("Ramp")
+
+Added 2026-12-01 from the final evaluation of the Slope run (v16, W&B run
+`eltxeogh`, checkpoint 34995; 16 boards, x3 drag):
+
+| Check | v16 | v10 |
+| --- | --- | --- |
+| 60 s flat ride, resets (seeds 0, 1, 2) | 9, 10, 6 | 0, 2, 1 |
+| 20 s at +3 / -3 degrees, resets | 2 / 0 | 2 / 14 |
+| 6 s at +3, +4, -3, -4 degrees, resets | 0, 0, 0, 0 | not run |
+| 20 s at -5 degrees and 0.15 m/s | 0 resets, 0.153 m/s | 14 resets, 0.41 m/s |
+
+The slope training taught the downhill ride and the short ramp, but the policy
+is far worse than v10 on a long flat ride. The Long run (the same three
+changes without the slope) was also worse than v10 there at 60%. So the Long
+changes (40 s episodes, `board_creep` cap 0.005, deck-foot grip from 0.3) are
+the suspect, and the Slope task carried them. This task trains the slope
+alone, on v10's own settings.
+
+**Files:**
+- Modify: `src/mjlab/tasks/pupper_skate/pupper_skate_split_env_cfg.py`,
+  `src/mjlab/tasks/pupper_skate/config/__init__.py`,
+  `skateboard/tools/make_notebook.py` and the regenerated notebook
+- Test: `tests/test_pupper_skate_split.py`, `tests/test_skate_notebook.py`
+
+**Interfaces, produces:**
+- `RAMP_SLOPE_PITCH_RANGE_DEG = (-4.0, 4.0)` (v16 stalls at +5; a ramp is
+  built to at most 3 degrees, so 4 is the margin).
+- `pupper_skate_split_ramp_env_cfg(play: bool = False) -> ManagerBasedRlEnvCfg`:
+  the steer config (`pupper_skate_split_steer_env_cfg`) plus exactly the two
+  slope pieces the Slope task adds on top of Long: the `slope_gravity`
+  startup event (pitch `RAMP_SLOPE_PITCH_RANGE_DEG`, cross
+  `COURSE_SLOPE_CROSS_RANGE_DEG`, flat share `COURSE_SLOPE_FLAT_SHARE`; in
+  play both ranges `(0.0, 0.0)`) and the `tilt` reward measured against the
+  floor (`against_floor=True`), written the same way the Slope task writes
+  them. Reuse, do not copy: factor the slope part of
+  `pupper_skate_split_course_env_cfg` into one helper that both call, with
+  the pitch range as its argument, and keep the Slope and Grip tasks'
+  configs exactly as they are.
+- Task id `Mjlab-SkateSplit-Steer-Ramp-Pupper-v3`.
+
+- [ ] **Step 1: failing tests.** The Ramp config's episode length, the
+  `board_creep` params and the `deck_foot_friction` ranges equal the steer
+  task's (training and play); its `slope_gravity` params are as above; `tilt`
+  has `against_floor` True; every other reward, termination and event equals
+  the steer task's; Slope and Grip configs are unchanged (compare against
+  values, not against the helper); the task id is registered; the notebook
+  offers it and gives it the steer weights and no extra term.
+- [ ] **Step 2:** run them; they fail on the missing names.
+- [ ] **Step 3:** implement; register; notebook; regenerate.
+- [ ] **Step 4:** run `FORCE_CPU=1 uv run pytest tests/test_pupper_skate_split.py tests/test_skate_notebook.py`; all pass.
+- [ ] **Step 5:** commit: `feat: add the steer Ramp task (slope on v10's settings)`
+
+**Training (controller):** resume from v10 (`74jsd4gb`), 2000 iterations.
+Checkpoints at 500 and 1000 iterations against v10 and v16 on the 60 s flat
+ride (must stay at v10's level: at most 2 resets in 16) and 20 s at +3 and -3
+degrees (must approach v16's). Stop and change it if the flat ride degrades.
+
 ## Accounting
 
 - **Skipped:** tight turns (board limit); ramp transitions in sim (gravity
