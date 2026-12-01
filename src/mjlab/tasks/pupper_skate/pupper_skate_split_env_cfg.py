@@ -254,6 +254,22 @@ CASTER_CARVE_GAIN = 0.5
 # scaled by one factor per env, uniform in the log.
 CASTER_SWIVEL_DRAG_SCALE_RANGE: tuple[float, float] = (0.3, 10.0)
 CASTER_LAYOUTS = {"four": CASTER4_WIDE_PARAMS, "front": CASTER_FRONT_WIDE_PARAMS}
+# A hand-placed board has its casters at any angle. A reset returns every swivel
+# to 0 (MuJoCo's reset restores qpos0, trailing), so each episode draws each
+# caster's start angle from this range instead, in training and play, as the
+# board's placement is drawn in both.
+CASTER_SWIVEL_START_RANGE: tuple[float, float] = (-math.pi, math.pi)
+# track_board_yaw_rate's std on the caster tasks. Steer's 0.02 fits its 0.01 to
+# 0.06 rad/s targets; here carves ask up to 0.3, and at a 0.15 error 0.02 pays
+# about nothing, so the term is all but sparse. 0.05 gives a gradient across
+# carves and still charges a board that turns by itself when riding straight.
+CASTER_BOARD_YAW_STD = 0.05
+# board_heading_hold's weight on the caster tasks. Steer ships it at 0 (see
+# BOARD_HEADING_HOLD_WEIGHT): the trucks board could barely be turned. On the
+# front-caster board untrained steer v10's board pulled about 40 degrees off its
+# line in 20 s at a zero stick, and the board can now be steered, so holding the
+# line is paid. Same params as steer's term.
+CASTER_BOARD_HEADING_HOLD_WEIGHT = 1.0
 
 # Split tasks: strict friction on the contacts. MuJoCo's soft contacts let a
 # loaded foot slip slowly under a steady sideways load; real grip tape holds.
@@ -1137,9 +1153,13 @@ def pupper_skate_split_caster_env_cfg(
   * The robot's events (gains, friction, shoves, resets) are kept.
   * ``swivel_drag`` is added: the swivels' damping and friction loss, one
     factor per env (CASTER_SWIVEL_DRAG_SCALE_RANGE, log-uniform).
+  * ``reset_caster_swivel`` is added: each caster starts each episode at its
+    own angle (CASTER_SWIVEL_START_RANGE), at rest.
 
   Every reward, termination, command and observation is steer's, with
-  CASTER_CARVE_GAIN in place of STEER_CARVE_GAIN in the carve terms.
+  CASTER_CARVE_GAIN in place of STEER_CARVE_GAIN in the carve terms,
+  ``track_board_yaw_rate`` at CASTER_BOARD_YAW_STD and ``board_heading_hold``
+  at CASTER_BOARD_HEADING_HOLD_WEIGHT (see the constants).
   """
   cfg = pupper_skate_split_steer_env_cfg(play=play)
   params = CASTER_LAYOUTS[layout]
@@ -1161,8 +1181,23 @@ def pupper_skate_split_caster_env_cfg(
       "log_uniform": True,
     },
   )
+  # After the sim reset (swivels to 0) and the board's root reset. The swivels
+  # are unlimited, so the offset from the default 0 is the angle, unclamped.
+  cfg.events["reset_caster_swivel"] = EventTermCfg(
+    mode="reset",
+    func=mdp.reset_joints_by_offset,
+    params={
+      "position_range": CASTER_SWIVEL_START_RANGE,
+      "velocity_range": (0.0, 0.0),
+      "asset_cfg": SceneEntityCfg("board", joint_names=(r"caster_.*_swivel",)),
+    },
+  )
 
-  for term in cfg.rewards.values():
+  r = cfg.rewards
+  for term in r.values():
     if "carve_gain" in term.params:
       term.params = {**term.params, "carve_gain": CASTER_CARVE_GAIN}
+  yaw = r["track_board_yaw_rate"]
+  yaw.params = {**yaw.params, "std": CASTER_BOARD_YAW_STD}
+  r["board_heading_hold"].weight = CASTER_BOARD_HEADING_HOLD_WEIGHT
   return cfg

@@ -215,6 +215,10 @@ if SPLIT:
   if "-Steer-Back-" in TASK:
     # Back only: the share of the backward speed reached, so a first push pays.
     REWARD_WEIGHTS["board_progress"] = 4.0
+  if "-Steer-Caster" in TASK:
+    # Caster boards only: they can be steered, so the board is paid for
+    # holding the heading hold's line.
+    REWARD_WEIGHTS["board_heading_hold"] = 1.0
 else:
   REWARD_WEIGHTS = {
     "feet_on_deck": 0.5 if RIDE else 1.0,

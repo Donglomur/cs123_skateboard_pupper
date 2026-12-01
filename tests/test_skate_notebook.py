@@ -432,4 +432,27 @@ def test_notebook_offers_the_caster_tasks(task, layout):
     assert weight == pytest.approx(rewards[name].weight), name
   steer: dict = {"TASK": "Mjlab-SkateSplit-Steer-Pupper-v3"}
   exec(_reward_weights_cell(), steer)
-  assert weights == steer["REWARD_WEIGHTS"]
+  # The steer table, with the board paid for holding the line.
+  assert weights == {**steer["REWARD_WEIGHTS"], "board_heading_hold": 1.0}
+  assert steer["REWARD_WEIGHTS"]["board_heading_hold"] == 0.0
+
+
+def test_caster_front_trains_the_heading_hold_at_1():
+  # The train cell's own loop, on the registered CasterFront cfg.
+  task = "Mjlab-SkateSplit-Steer-CasterFront-Pupper-v3"
+  train = [c for c in _code_cells() if "launch_training(" in c]
+  assert len(train) == 1
+  lines = train[0].splitlines()
+  start = lines.index("for name, weight in REWARD_WEIGHTS.items():")
+  apply = "\n".join(lines[start : start + 3])
+  scope: dict = {"TASK": task, "env_cfg": load_env_cfg(task)}
+  exec(_reward_weights_cell(), scope)
+  exec(apply, scope)
+  rewards = scope["env_cfg"].rewards
+  assert rewards["board_heading_hold"].weight == 1.0
+  steer: dict = {"TASK": "Mjlab-SkateSplit-Steer-Pupper-v3"}
+  exec(_reward_weights_cell(), steer)
+  for name, weight in steer["REWARD_WEIGHTS"].items():
+    if name != "board_heading_hold":
+      assert rewards[name].weight == pytest.approx(weight), name
+  assert rewards["track_board_yaw_rate"].params["std"] == 0.05

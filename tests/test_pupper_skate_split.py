@@ -69,8 +69,11 @@ from mjlab.tasks.pupper_skate.pupper_skate_split_env_cfg import (
   BOARD_MAX_SLIDE_ABS,
   BOARD_SIDE_CREEP_WEIGHT,
   BOARD_SLIDE_STD,
+  CASTER_BOARD_HEADING_HOLD_WEIGHT,
+  CASTER_BOARD_YAW_STD,
   CASTER_CARVE_GAIN,
   CASTER_SWIVEL_DRAG_SCALE_RANGE,
+  CASTER_SWIVEL_START_RANGE,
   DECK_BODY_FRICTION_RANGE,
   DECK_FEET_SLIDE_WEIGHT,
   DECK_FOOT_FRICTION_RANGE,
@@ -3642,13 +3645,19 @@ def test_caster_task_is_steer_with_the_caster_carve_gain(layout, play):
   carved = set()
   for name, other in steer.rewards.items():
     term = cfg.rewards[name]
-    assert term.func is other.func and term.weight == other.weight, name
+    weight = other.weight
+    if name == "board_heading_hold":
+      weight = CASTER_BOARD_HEADING_HOLD_WEIGHT
+    assert term.func is other.func and term.weight == weight, name
+    expected = dict(other.params)
+    if name == "track_board_yaw_rate":
+      expected["std"] = CASTER_BOARD_YAW_STD
     if "carve_gain" in other.params:
       assert other.params["carve_gain"] == STEER_CARVE_GAIN
-      assert term.params == {**other.params, "carve_gain": CASTER_CARVE_GAIN}
+      assert term.params == {**expected, "carve_gain": CASTER_CARVE_GAIN}
       carved.add(name)
     else:
-      assert term.params == other.params, name
+      assert term.params == expected, name
   # Every place steer passes STEER_CARVE_GAIN.
   assert carved == {"track_yaw_rate", "track_board_yaw_rate", "board_turn_progress"}
   # The hold's own gain stays.
@@ -3670,7 +3679,8 @@ def test_caster_task_events(layout, play):
   # The truck stiffness draw acts on deck_roll, which the casters lock with a
   # limit at zero stiffness: dropped. The swivel drag is new. Every other steer
   # event is kept as it is (the board parts they name exist on both layouts).
-  assert set(cfg.events) == (set(steer.events) - {"truck_stiffness"}) | {"swivel_drag"}
+  added = {"swivel_drag", "reset_caster_swivel"}
+  assert set(cfg.events) == (set(steer.events) - {"truck_stiffness"}) | added
   for name, other in steer.events.items():
     if name != "truck_stiffness":
       assert cfg.events[name] == other, name
@@ -3716,6 +3726,7 @@ def test_caster_tasks_leave_steer_and_the_others_as_they_were(play):
     pos = cfg.scene.entities["board"].init_state.pos
     assert pos[2] == SkateboardParams().wheel_radius
     assert "swivel_drag" not in cfg.events
+    assert "reset_caster_swivel" not in cfg.events
     assert "truck_stiffness" in cfg.events
     for term in cfg.rewards.values():
       if "carve_gain" in term.params:
@@ -3766,3 +3777,88 @@ def test_caster_play_env_builds_and_steps(layout):
   low, high = CASTER_SWIVEL_DRAG_SCALE_RANGE
   assert torch.all((damping >= low - 1e-5) & (damping <= high + 1e-5))
   env.close()
+
+
+@pytest.mark.parametrize("play", (False, True))
+@pytest.mark.parametrize("layout", ("four", "front"))
+def test_caster_tasks_start_the_casters_at_random_angles(layout, play):
+  # In play too, as reset_board's placement noise is.
+  cfg = pupper_skate_split_caster_env_cfg(play=play, layout=layout)
+  assert CASTER_SWIVEL_START_RANGE == (-math.pi, math.pi)
+  term = cfg.events["reset_caster_swivel"]
+  assert term.mode == "reset"
+  assert term.func is mdp.reset_joints_by_offset
+  assert term.params["position_range"] == (-math.pi, math.pi)
+  assert term.params["velocity_range"] == (0.0, 0.0)
+  asset = term.params["asset_cfg"]
+  assert asset.name == "board"
+  model = get_skateboard_spec(_CASTER_PRESETS[layout]).compile()
+  joints = [model.joint(i).name for i in range(model.njnt)]
+  matched = [n for n in joints if re.fullmatch(asset.joint_names[0], n)]
+  assert matched == [n for n in joints if n.endswith("_swivel")]
+  assert len(matched) == (4 if layout == "four" else 2)
+  # Runs after the board's root reset.
+  names = list(cfg.events)
+  assert names.index("reset_caster_swivel") > names.index("reset_board")
+
+
+def test_no_other_task_draws_caster_angles():
+  for task in list_tasks():
+    if "Caster" in task:
+      continue
+    for play in (False, True):
+      assert "reset_caster_swivel" not in load_env_cfg(task, play=play).events, task
+
+
+@pytest.mark.slow
+def test_caster_front_reset_draws_each_swivel_angle():
+  cfg = load_env_cfg(CASTER_TASKS["front"], play=False)
+  cfg.scene.num_envs = 4
+  env = ManagerBasedRlEnv(cfg=cfg, device=get_test_device())
+  board = env.scene["board"]
+  swivel = [i for i, n in enumerate(board.joint_names) if n.endswith("_swivel")]
+  assert len(swivel) == 2
+  draws = []
+  for _ in range(2):
+    env.reset()
+    angle = board.data.joint_pos[:, swivel].clone()
+    speed = board.data.joint_vel[:, swivel]
+    assert torch.all((angle > -math.pi) & (angle < math.pi))
+    assert torch.all(speed == 0.0)
+    # Different between envs and between the two casters.
+    assert angle[:, 0].unique().numel() == 4
+    assert angle[:, 1].unique().numel() == 4
+    assert torch.all(angle[:, 0] != angle[:, 1])
+    draws.append(angle)
+  # A fresh draw on every reset.
+  assert torch.all(draws[0] != draws[1])
+  env.close()
+
+
+@pytest.mark.parametrize("play", (False, True))
+@pytest.mark.parametrize("layout", ("four", "front"))
+def test_caster_tasks_widen_the_board_yaw_std_and_pay_the_line(layout, play):
+  assert CASTER_BOARD_YAW_STD == 0.05
+  assert CASTER_BOARD_HEADING_HOLD_WEIGHT == 1.0
+  cfg = pupper_skate_split_caster_env_cfg(play=play, layout=layout)
+  steer = pupper_skate_split_steer_env_cfg(play=play)
+  assert cfg.rewards["track_board_yaw_rate"].params["std"] == 0.05
+  hold = cfg.rewards["board_heading_hold"]
+  assert hold.weight == 1.0
+  assert hold.params == steer.rewards["board_heading_hold"].params
+
+
+@pytest.mark.parametrize("play", (False, True))
+def test_other_tasks_keep_the_board_yaw_std_and_no_line_pay(play):
+  # Built after the caster configs, so shared terms would show.
+  pupper_skate_split_caster_env_cfg(play=play, layout="four")
+  pupper_skate_split_caster_env_cfg(play=play, layout="front")
+  for task in list_tasks():
+    if "Caster" in task:
+      continue
+    rewards = load_env_cfg(task, play=play).rewards
+    if "track_board_yaw_rate" in rewards:
+      assert rewards["track_board_yaw_rate"].params["std"] == 0.02, task
+    if "board_heading_hold" in rewards:
+      assert rewards["board_heading_hold"].weight == BOARD_HEADING_HOLD_WEIGHT
+  assert BOARD_HEADING_HOLD_WEIGHT == 0.0
