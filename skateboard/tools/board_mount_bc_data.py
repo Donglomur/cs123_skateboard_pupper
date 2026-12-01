@@ -561,6 +561,58 @@ def load_bc_dataset(
   )
 
 
+def _validate_frozen_cohort(cohort: object, registered_cohorts: object) -> None:
+  """Admit only the original study map or its explicitly selected expansion."""
+  frozen = {
+    "nominal_seed10": {
+      "id": "nominal_seed10",
+      "seed": 10,
+      "nominal": True,
+      "num_worlds": 1,
+      "split_by_world_id": {"0": "positive_control"},
+    },
+    "randomized_seed20": {
+      "id": "randomized_seed20",
+      "seed": 20,
+      "nominal": False,
+      "num_worlds": 32,
+      "split_by_world_id": {
+        str(i): "train" if i < 24 else "heldout" for i in range(32)
+      },
+    },
+    "randomized_seed21": {
+      "id": "randomized_seed21",
+      "seed": 21,
+      "nominal": False,
+      "num_worlds": 256,
+      "split_by_world_id": {
+        str(i): "train" if i < 192 else "heldout" for i in range(256)
+      },
+    },
+  }
+  selected = _keys(
+    cohort, {"id", "seed", "nominal", "num_worlds", "split_by_world_id"}, "cohort"
+  )
+  _require(isinstance(selected["id"], str), "Invalid cohort ID")
+  expected = frozen.get(selected["id"])
+  _require(
+    expected is not None and _canonical_sha(selected) == _canonical_sha(expected),
+    "Cohort differs from frozen preregistered assignment",
+  )
+  legacy = {key: value for key, value in frozen.items() if key != "randomized_seed21"}
+  _require(
+    isinstance(registered_cohorts, dict)
+    and _canonical_sha(registered_cohorts)
+    in (_canonical_sha(legacy), _canonical_sha(frozen)),
+    "Registration does not preserve frozen cohort assignment",
+  )
+  assert isinstance(registered_cohorts, dict)
+  _require(
+    selected["id"] in registered_cohorts,
+    "Selected cohort is absent from the registered cohort map",
+  )
+
+
 def _load_cohort(root: Path, manifest: dict, manifest_sha: str) -> BoardMountBcDataset:
   """Read one predeclared vectorized cohort, preserving rejected archive bindings.
 
@@ -685,34 +737,10 @@ def _load_cohort(root: Path, manifest: dict, manifest_sha: str) -> BoardMountBcD
       all(s == "positive_control" for s in assigned.values()),
       "Nominal positive control cannot enter BC",
     )
-  frozen_cohorts = {
-    "nominal_seed10": {
-      "id": "nominal_seed10",
-      "seed": 10,
-      "nominal": True,
-      "num_worlds": 1,
-      "split_by_world_id": {"0": "positive_control"},
-    },
-    "randomized_seed20": {
-      "id": "randomized_seed20",
-      "seed": 20,
-      "nominal": False,
-      "num_worlds": 32,
-      "split_by_world_id": {
-        str(i): "train" if i < 24 else "heldout" for i in range(32)
-      },
-    },
-  }
-  _require(
-    cohort == frozen_cohorts.get(cohort["id"]),
-    "Cohort differs from frozen preregistered assignment",
-  )
   registration_bytes, _ = _artifact(root, manifest.get("registration"), "registration")
   registration = _json(registration_bytes, "registration")
-  _require(
-    isinstance(registration, dict) and registration.get("cohorts") == frozen_cohorts,
-    "Registration does not preserve frozen cohort assignment",
-  )
+  _require(isinstance(registration, dict), "Invalid collection registration")
+  _validate_frozen_cohort(cohort, registration.get("cohorts"))
   _require(
     registration.get("source_revision") == manifest["source_revision"]
     and registration.get("inputs") == manifest["source_bindings"],

@@ -7,6 +7,7 @@ import importlib.util
 import io
 import json
 import sys
+from copy import deepcopy
 from pathlib import Path
 
 import numpy as np
@@ -371,7 +372,41 @@ def write_archive(root, manifest, name, arrays):
   (root / "cohort.json").write_bytes(encoded(manifest))
 
 
-def cohort_fixture(root):
+def frozen_cohort_maps():
+  """Independent synthetic registrations for the two explicitly selected profiles."""
+  legacy = {
+    "nominal_seed10": dict(
+      id="nominal_seed10",
+      seed=10,
+      nominal=True,
+      num_worlds=1,
+      split_by_world_id={"0": "positive_control"},
+    ),
+    "randomized_seed20": dict(
+      id="randomized_seed20",
+      seed=20,
+      nominal=False,
+      num_worlds=32,
+      split_by_world_id={str(i): "train" if i < 24 else "heldout" for i in range(32)},
+    ),
+  }
+  expanded = deepcopy(legacy)
+  expanded["randomized_seed21"] = dict(
+    id="randomized_seed21",
+    seed=21,
+    nominal=False,
+    num_worlds=256,
+    split_by_world_id={str(i): "train" if i < 192 else "heldout" for i in range(256)},
+  )
+  return legacy, expanded
+
+
+def cohort_fixture(root, *, nominal=False, expanded=False):
+  profile = "nominal_seed10" if nominal else "randomized_seed20"
+  declared = frozen_cohort_maps()[int(expanded)]
+  cohort = declared[profile]
+  n = cohort["num_worlds"]
+  selected_ids = [0] if nominal else [0, 24]
   observations, actions, targets = [], [], []
   for world in range(3):
     row = fixture_trajectory(root, "world" + str(world), seed=world + 20)
@@ -394,32 +429,32 @@ def cohort_fixture(root):
     targets.append(
       np.asarray([t["issued_joint_target"][0] for t in rows], dtype=np.float32)
     )
-  select = [0 if i == 0 else 1 if i == 24 else 2 for i in range(32)]
-  phase = np.zeros((750, 32), dtype=np.uint8)
+  select = [0 if i == 0 else 1 if i == 24 else 2 for i in range(n)]
+  phase = np.zeros((750, n), dtype=np.uint8)
   phase[288:328], phase[328:] = 1, 2
   arrays = dict(
-    world_ids=np.arange(32, dtype=np.int64),
+    world_ids=np.arange(n, dtype=np.int64),
     obs=np.stack(observations, axis=1)[:, select],
     actions=np.stack(actions, axis=1)[:, select],
     issued_targets=np.stack(targets, axis=1)[:, select],
     phase=phase,
-    active=np.ones((750, 32), dtype=bool),
+    active=np.ones((750, n), dtype=bool),
   )
-  rejected = [i for i in range(32) if i not in (0, 24)]
+  rejected = [i for i in range(n) if i not in selected_ids]
   arrays["active"][500:, rejected] = False
-  arrays["initial_feedback"] = np.zeros((32, 12), dtype=np.float32)
-  arrays["q"] = np.tile(np.asarray(bc.HOME, dtype=np.float32), (750, 32, 1))
-  arrays["torques"] = np.zeros((750, 32, 12), dtype=np.float32)
+  arrays["initial_feedback"] = np.zeros((n, 12), dtype=np.float32)
+  arrays["q"] = np.tile(np.asarray(bc.HOME, dtype=np.float32), (750, n, 1))
+  arrays["torques"] = np.zeros((750, n, 12), dtype=np.float32)
   for key in ("stable", "ready_ever"):
-    arrays[key] = np.ones((750, 32), dtype=bool)
+    arrays[key] = np.ones((750, n), dtype=bool)
   for key in ("finished", "failed", "false_ready_ever", "joint_limit_ever"):
-    arrays[key] = np.zeros((750, 32), dtype=bool)
+    arrays[key] = np.zeros((750, n), dtype=bool)
   arrays["finished"][-1] = True
   for key in ("deck_support", "right_support"):
-    arrays[key] = np.ones((750, 32, 2), dtype=bool)
-  arrays["elapsed"] = np.tile((np.arange(1, 751) * 0.02)[:, None], (1, 32))
-  arrays["samples"] = np.tile(np.arange(1, 751, dtype=np.int64)[:, None], (1, 32))
-  arrays["saturated_samples"] = np.zeros((750, 32), dtype=np.int64)
+    arrays[key] = np.ones((750, n, 2), dtype=bool)
+  arrays["elapsed"] = np.tile((np.arange(1, 751) * 0.02)[:, None], (1, n))
+  arrays["samples"] = np.tile(np.arange(1, 751, dtype=np.int64)[:, None], (1, n))
+  arrays["saturated_samples"] = np.zeros((750, n), dtype=np.int64)
   arrays["stable_dwell"] = arrays["elapsed"].copy()
   arrays["goal_completed"] = arrays["samples"] >= 75
   arrays["completion_time_s"] = np.where(arrays["goal_completed"], 1.5, -1.0)
@@ -427,7 +462,7 @@ def cohort_fixture(root):
     dict(
       world_id=i,
       trajectory_id=f"cohort-world-{i}",
-      split="train" if i < 24 else "heldout",
+      split=cohort["split_by_world_id"][str(i)],
       eligible=i not in rejected,
       rejection_reasons=[] if i not in rejected else ["failed_first_episode"],
       observed_seconds=15.0 if i not in rejected else 10.0,
@@ -445,18 +480,12 @@ def cohort_fixture(root):
       history_continuity=True,
       initial_feedback_matches=True,
     )
-    for i in range(32)
+    for i in range(n)
   ]
   manifest = dict(
     schema_version=1,
     format="board_mount_demonstrations_v1",
-    cohort=dict(
-      id="randomized_seed20",
-      seed=20,
-      nominal=False,
-      num_worlds=32,
-      split_by_world_id={str(i): "train" if i < 24 else "heldout" for i in range(32)},
-    ),
+    cohort=deepcopy(cohort),
     clock=dict(
       control_dt=0.02,
       physics_dt=0.004,
@@ -492,7 +521,7 @@ def cohort_fixture(root):
     joint_upper_limits=list(bc.UPPER),
     action_scale=0.75,
     archives={
-      "eligible": dict(path="eligible.npz", sha256="0" * 64, world_ids=[0, 24]),
+      "eligible": dict(path="eligible.npz", sha256="0" * 64, world_ids=selected_ids),
       "rejected": dict(path="rejected.npz", sha256="0" * 64, world_ids=rejected),
     },
     outcomes=outcomes,
@@ -517,12 +546,12 @@ def cohort_fixture(root):
       policy_batch_completed=750,
       suffix_batch_attempts=422,
       suffix_batch_completed=422,
-      suffix_rows_attempted=422 * 32,
-      suffix_rows_completed=422 * 32,
+      suffix_rows_attempted=422 * n,
+      suffix_rows_completed=422 * n,
       batch_controls=750,
       batch_physics_steps=3750,
-      world_controls=750 * 32,
-      world_physics_steps=3750 * 32,
+      world_controls=750 * n,
+      world_physics_steps=3750 * n,
       prefix_batch_commands_completed=328,
       native_physics_counter_delta=3750,
       step_attempts=750,
@@ -536,16 +565,7 @@ def cohort_fixture(root):
   registration = dict(
     source_revision=manifest["source_revision"],
     inputs=manifest["source_bindings"],
-    cohorts={
-      "nominal_seed10": dict(
-        id="nominal_seed10",
-        seed=10,
-        nominal=True,
-        num_worlds=1,
-        split_by_world_id={"0": "positive_control"},
-      ),
-      "randomized_seed20": manifest["cohort"],
-    },
+    cohorts=declared,
   )
   registration["protocol"] = dict(
     stage="board-floor-fixed",
@@ -561,12 +581,12 @@ def cohort_fixture(root):
     qcross_handling="native_audit_latch_and_whole_trajectory_rejection",
   )
   registration["execution"] = dict(
-    authorized=True, state="ROOT_SELECTED", selected_cohort="randomized_seed20"
+    authorized=True, state="ROOT_SELECTED", selected_cohort=profile
   )
   blob = encoded(registration)
   (root / "registration.json").write_bytes(blob)
   manifest["registration"] = dict(path="registration.json", sha256=sha(blob))
-  audit = dict(num_trials=32)
+  audit = dict(num_trials=n)
   for field, audit_key in (
     ("strict_physical_accepted", "strict_physical_accepted_per_trial"),
     ("retained_success", "retained_success_per_trial"),
@@ -579,7 +599,7 @@ def cohort_fixture(root):
   (root / "audit.json").write_bytes(blob)
   manifest["audit"] = dict(path="audit.json", sha256=sha(blob))
   subsets = {}
-  for name, indices in (("eligible", [0, 24]), ("rejected", rejected)):
+  for name, indices in (("eligible", selected_ids), ("rejected", rejected)):
     subsets[name] = {
       key: value[indices]
       if key in ("world_ids", "initial_feedback")
@@ -734,4 +754,90 @@ def test_cohort_rejects_changed_protocol_after_registration_rehash(tmp_path):
   manifest["registration"]["sha256"] = sha(blob)
   path.write_bytes(encoded(manifest))
   with pytest.raises(ValueError, match="floor acquisition protocol"):
+    bc.load_bc_dataset(path)
+
+
+@pytest.mark.parametrize(
+  "profile,expanded",
+  [
+    ("randomized_seed20", False),
+    ("randomized_seed20", True),
+    ("randomized_seed21", True),
+    ("nominal_seed10", False),
+    ("nominal_seed10", True),
+  ],
+)
+def test_frozen_cohort_accepts_only_selected_profiles_in_registered_map(
+  profile, expanded
+):
+  registered = frozen_cohort_maps()[int(expanded)]
+  bc._validate_frozen_cohort(deepcopy(registered[profile]), registered)
+
+
+def test_new_256_cohort_requires_expanded_registration():
+  legacy, expanded = frozen_cohort_maps()
+  with pytest.raises(ValueError):
+    bc._validate_frozen_cohort(expanded["randomized_seed21"], legacy)
+
+
+@pytest.mark.parametrize(
+  "change",
+  [
+    lambda c: c.update(seed=22),
+    lambda c: c.update(seed=1001),
+    lambda c: c.update(num_worlds=255),
+    lambda c: c.update(nominal=True),
+    lambda c: c.update(id="randomized_seed22"),
+    lambda c: c["split_by_world_id"].update({"191": "heldout"}),
+    lambda c: c["split_by_world_id"].update({"192": "train"}),
+    lambda c: c["split_by_world_id"].pop("255"),
+    lambda c: c["split_by_world_id"].update({"256": "heldout"}),
+  ],
+)
+def test_new_cohort_rejects_changed_seed_size_profile_or_split(change):
+  registered = frozen_cohort_maps()[1]
+  cohort = deepcopy(registered["randomized_seed21"])
+  change(cohort)
+  with pytest.raises(ValueError):
+    bc._validate_frozen_cohort(cohort, registered)
+
+
+@pytest.mark.parametrize(
+  "change",
+  [
+    lambda m: m.pop("nominal_seed10"),
+    lambda m: m.pop("randomized_seed20"),
+    lambda m: m.update(arbitrary_profile=deepcopy(m["randomized_seed21"])),
+    lambda m: m["randomized_seed20"].update(seed=21),
+    lambda m: m["nominal_seed10"]["split_by_world_id"].update({"0": "train"}),
+    lambda m: m["randomized_seed21"]["split_by_world_id"].update({"192": "train"}),
+  ],
+)
+def test_frozen_cohort_rejects_unknown_incomplete_or_changed_full_maps(change):
+  registered = frozen_cohort_maps()[1]
+  cohort = deepcopy(registered["randomized_seed21"])
+  change(registered)
+  with pytest.raises(ValueError):
+    bc._validate_frozen_cohort(cohort, registered)
+
+
+def test_frozen_cohort_cannot_reassign_split_in_both_cohort_and_registration():
+  registered = frozen_cohort_maps()[1]
+  registered["randomized_seed21"]["split_by_world_id"]["192"] = "train"
+  with pytest.raises(ValueError):
+    bc._validate_frozen_cohort(deepcopy(registered["randomized_seed21"]), registered)
+
+
+def test_old_32_world_dataset_loads_under_expanded_registration(tmp_path):
+  path, _, _ = cohort_fixture(tmp_path, expanded=True)
+  data = bc.load_bc_dataset(path)
+  assert data.train_observations.shape == (750, 268)
+  assert data.validation_observations.shape == (750, 268)
+  assert {t["cohort_id"] for t in data.trajectories} == {"randomized_seed20"}
+  assert {t["world_id"] for t in data.trajectories} == {0, 24}
+
+
+def test_nominal_control_remains_excluded_under_expanded_registration(tmp_path):
+  path, _, _ = cohort_fixture(tmp_path, nominal=True, expanded=True)
+  with pytest.raises(ValueError, match="No eligible training"):
     bc.load_bc_dataset(path)
