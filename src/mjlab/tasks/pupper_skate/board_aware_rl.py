@@ -34,6 +34,14 @@ from mjlab.asset_zoo.robots.pupper_v3.pupper_constants import (
 from mjlab.rl import RslRlModelCfg, RslRlPpoAlgorithmCfg
 from mjlab.rl.runner import MjlabOnPolicyRunner
 from mjlab.tasks.pupper.export import json_forward
+from mjlab.tasks.pupper_skate.board_aware_provenance import (
+  BOARD_MOUNT_STAGES,
+  board_training_status,
+  validate_board_training_state,
+)
+from mjlab.tasks.pupper_skate.board_aware_provenance import (
+  record_supervised_initialization as record_supervised_provenance,
+)
 from mjlab.tasks.pupper_skate.mdp.mount_board_aware import (
   BOARD_AWARE_ACTION_SCALE,
   BOARD_AWARE_FRAME_DIM,
@@ -43,8 +51,6 @@ from mjlab.tasks.pupper_skate.mdp.mount_board_aware import (
   validate_board_aware_mount_metadata,
 )
 from mjlab.tasks.pupper_skate.rl import MountOnPolicyRunner, MountRunnerCfg
-
-BOARD_MOUNT_STAGES = ("settle_fixed", "one_foot_fixed", "floor_fixed", "floor_free")
 
 
 class _PrecisionBackend(Protocol):
@@ -195,6 +201,10 @@ class BoardAwareMountOnPolicyRunner(MountOnPolicyRunner):
     self._board_source_stage: str | None = None
     self._board_source_sha: str | None = None
     self._board_partial_load = False
+    self._board_last_update_method = "baseline"
+    self._board_bc_steps = 0
+    self._board_bc_steps_since_load = 0
+    self._board_supervised_initialization: dict | None = None
     self._board_archive_dir = train_cfg.get("checkpoint_archive_dir")
     if self._board_archive_dir is not None and (
       not isinstance(self._board_archive_dir, str) or not self._board_archive_dir
@@ -210,23 +220,50 @@ class BoardAwareMountOnPolicyRunner(MountOnPolicyRunner):
     initialize_board_stance_mean(actor)
 
   def board_aware_training_infos(self) -> dict:
+    method = self._board_last_update_method
+    if self._board_supervised_initialization is None:
+      method = "baseline" if self._board_actor_updates == 0 else "ppo"
+    state = {
+      "schema_version": 2,
+      "curriculum_stage": self._board_stage,
+      "policy_stage": self._board_policy_stage,
+      "source_checkpoint_stage": self._board_source_stage,
+      "source_checkpoint_sha256": self._board_source_sha,
+      "actor_updates_completed": self._board_actor_updates,
+      "actor_updates_since_load": self._board_updates_since_load,
+      "scheduler_learning_rate": float(self.alg.learning_rate),
+      "status": board_training_status(method),
+      "hardware_qualified": False,
+      "last_update_method": method,
+      "bc_optimizer_steps_completed": self._board_bc_steps,
+      "bc_optimizer_steps_since_load": self._board_bc_steps_since_load,
+      "supervised_initialization": self._board_supervised_initialization,
+    }
     return {
       "board_aware_mount_contract": copy.deepcopy(self._board_contract),
-      "board_aware_training_state": {
-        "schema_version": 1,
-        "curriculum_stage": self._board_stage,
-        "policy_stage": self._board_policy_stage,
-        "source_checkpoint_stage": self._board_source_stage,
-        "source_checkpoint_sha256": self._board_source_sha,
-        "actor_updates_completed": self._board_actor_updates,
-        "actor_updates_since_load": self._board_updates_since_load,
-        "scheduler_learning_rate": float(self.alg.learning_rate),
-        "status": "untrained_constant_split_baseline"
-        if self._board_actor_updates == 0
-        else "ppo_candidate_unaudited",
-        "hardware_qualified": False,
-      },
+      "board_aware_training_state": validate_board_training_state(state),
     }
+
+  def record_supervised_initialization(
+    self, provenance: dict, optimizer_steps: int
+  ) -> None:
+    """Record a completed actor-MLP-only fit; do not fit or change PPO state.
+
+    The caller verifies unchanged critic/distribution/normalizer/optimizer state.
+    All PPO Adam moments are deliberately preserved, despite potential staleness.
+    A full native load is required; this cannot promote a partial curriculum stage.
+    """
+    if self._board_partial_load:
+      raise RuntimeError("Supervised initialization requires a full checkpoint load")
+    state = record_supervised_provenance(
+      self.board_aware_training_infos()["board_aware_training_state"],
+      provenance,
+      optimizer_steps,
+    )
+    self._board_last_update_method = state["last_update_method"]
+    self._board_bc_steps = state["bc_optimizer_steps_completed"]
+    self._board_bc_steps_since_load = state["bc_optimizer_steps_since_load"]
+    self._board_supervised_initialization = state["supervised_initialization"]
 
   def stamp_board_aware_policy(self, policy: dict) -> None:
     """Use the weights' actual stage, never relabel via an export task argument."""
@@ -291,76 +328,22 @@ class BoardAwareMountOnPolicyRunner(MountOnPolicyRunner):
       raise ValueError(
         "Board-aware checkpoint observation/action/provider contract does not match"
       )
-    state = infos.get("board_aware_training_state")
-    if (
-      not isinstance(state, dict)
-      or type(state.get("schema_version")) is not int
-      or state["schema_version"] != 1
-    ):
-      raise ValueError("Invalid board-aware checkpoint training state")
-    if set(state) != {
-      "schema_version",
-      "curriculum_stage",
-      "policy_stage",
-      "source_checkpoint_stage",
-      "source_checkpoint_sha256",
-      "actor_updates_completed",
-      "actor_updates_since_load",
-      "scheduler_learning_rate",
-      "status",
-      "hardware_qualified",
-    }:
-      raise ValueError("Invalid board-aware checkpoint training-state fields")
-    stage, count, rate = (
-      state.get("curriculum_stage"),
-      state.get("actor_updates_completed"),
-      state.get("scheduler_learning_rate"),
-    )
-    if stage not in BOARD_MOUNT_STAGES or type(count) is not int or count < 0:
-      raise ValueError("Invalid board-aware checkpoint stage/update count")
-    policy_stage = state["policy_stage"]
-    since_load = state["actor_updates_since_load"]
-    if (
-      policy_stage not in BOARD_MOUNT_STAGES
-      or type(since_load) is not int
-      or not 0 <= since_load <= count
-    ):
-      raise ValueError("Invalid board-aware policy stage or per-load update count")
-    source_stage, source_sha = (
-      state["source_checkpoint_stage"],
-      state["source_checkpoint_sha256"],
-    )
-    if source_stage is not None and source_stage not in BOARD_MOUNT_STAGES:
-      raise ValueError("Invalid board-aware source stage")
-    if source_sha is not None and (
-      not isinstance(source_sha, str)
-      or len(source_sha) != 64
-      or any(c not in "0123456789abcdef" for c in source_sha)
-    ):
-      raise ValueError("Invalid board-aware source checkpoint SHA")
-    if type(rate) is not int and type(rate) is not float:
-      raise ValueError("Invalid board-aware checkpoint learning rate")
-    if not math.isfinite(rate) or rate <= 0:
-      raise ValueError("Invalid board-aware checkpoint learning rate")
-    expected_status = (
-      "untrained_constant_split_baseline" if count == 0 else "ppo_candidate_unaudited"
-    )
-    if (
-      state.get("status") != expected_status
-      or state.get("hardware_qualified") is not False
-    ):
-      raise ValueError("Invalid board-aware checkpoint training status")
+    state = validate_board_training_state(infos.get("board_aware_training_state"))
     loaded = super().load(path, load_cfg, strict, map_location)
-    self._board_actor_updates = count
-    self._board_policy_stage = policy_stage
+    self._board_actor_updates = state["actor_updates_completed"]
+    self._board_policy_stage = state["policy_stage"]
     self._board_updates_since_load = 0
-    self._board_source_stage = policy_stage
+    self._board_source_stage = state["policy_stage"]
     self._board_source_sha = hashlib.sha256(Path(path).read_bytes()).hexdigest()
+    self._board_last_update_method = state["last_update_method"]
+    self._board_bc_steps = state["bc_optimizer_steps_completed"]
+    self._board_bc_steps_since_load = 0
+    self._board_supervised_initialization = state["supervised_initialization"]
     self._board_partial_load = load_cfg is not None and not all(
       load_cfg.get(key, False) for key in ("actor", "critic", "optimizer", "iteration")
     )
     if self._mount_learning_rate is None:
-      self.alg.learning_rate = rate
+      self.alg.learning_rate = state["scheduler_learning_rate"]
     return loaded
 
   def learn(
@@ -378,6 +361,7 @@ class BoardAwareMountOnPolicyRunner(MountOnPolicyRunner):
       self._board_actor_updates += 1
       self._board_updates_since_load += 1
       self._board_policy_stage = self._board_stage
+      self._board_last_update_method = "ppo"
       return result
 
     setattr(self.alg, "update", counted_update)  # noqa: B010 -- temporary method wrapper

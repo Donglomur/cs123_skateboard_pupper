@@ -600,6 +600,13 @@ def _caption_lines(bundle, frame):
     if type(updates) is int and updates >= 0
     else "training unknown"
   )
+  bc_steps = training.get("bc_optimizer_steps_completed", 0)
+  if type(bc_steps) is int and bc_steps > 0:
+    trained = (
+      "BC warm-start candidate"
+      if training.get("last_update_method") == "behavioral_cloning"
+      else "PPO candidate after BC"
+    )
   return [
     (
       "OFFLINE STATE PLAYBACK | interactive simulation | no deterministic qualification"
@@ -607,7 +614,8 @@ def _caption_lines(bundle, frame):
       else "OFFLINE STATE PLAYBACK | nominal simulation only | no hardware qualification"
     ),
     f"t={bundle.states['control_time_s'][frame]:.2f}s | {phase} | controller {state} | {policy}",
-    f"Mount: {trained}; {status}; actor updates={updates} | rider: {provenance['rider']['label']}",
+    f"Mount: {trained}; {status}; actor updates={updates} (PPO); "
+    f"BC optimizer steps={bc_steps} | rider: {provenance['rider']['label']}",
     f"Original trial: {result} ({bundle.report.get('status', 'unknown')}) | "
     + ("recorded live controls" if live else "recorded software buttons"),
   ]
