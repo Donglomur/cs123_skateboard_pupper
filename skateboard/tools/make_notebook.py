@@ -309,7 +309,10 @@ out = [
     "| `Mjlab-SkateSplit-Steer-Slope-Pupper-v3` | Steer Long on a slope: each env"
     " draws its own uniform slope (5 degrees up to 5 down, 1 across, 30% flat) by"
     " tilting gravity. Steer's reward weights; the tilt reward is measured"
-    " against the floor. |\n\n"
+    " against the floor. |\n"
+    "| `Mjlab-SkateSplit-Steer-Back-Pupper-v3` | Steer ridden backward (0 to"
+    " -0.3 m/s), straight only: no carves, the heading hold on. Steer's reward"
+    " weights. A separate policy from the forward ride. |\n\n"
     "Train a stance's balance task before its ride task.\n"
   ),
   code(
@@ -322,6 +325,7 @@ out = [
     " to lean into a turn\n"
     "#   Mjlab-SkateSplit-Steer-Long-Pupper-v3  split: steer for long rides\n"
     "#   Mjlab-SkateSplit-Steer-Slope-Pupper-v3  split: steer Long on slopes\n"
+    "#   Mjlab-SkateSplit-Steer-Back-Pupper-v3  split: steer backward, straight\n"
     'TASK = "Mjlab-Skate-Balance-Pupper-v3"\n'
     "NUM_ENVS = 4096  # halve it if you hit GPU OOM\n"
     "ITERATIONS = 1500\n"

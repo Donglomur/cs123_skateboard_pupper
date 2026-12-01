@@ -55,6 +55,7 @@ from mjlab.tasks.pupper_skate.pupper_skate_env_cfg import (
   pupper_skate_ride_env_cfg,
 )
 from mjlab.tasks.pupper_skate.pupper_skate_split_env_cfg import (
+  BACK_SPEED_RANGE,
   BOARD_CREEP_CAP,
   BOARD_CREEP_TAU,
   BOARD_HEADING_HOLD_STD,
@@ -81,6 +82,7 @@ from mjlab.tasks.pupper_skate.pupper_skate_split_env_cfg import (
   STEER_TRUCK_STIFFNESS_SCALE,
   STEER_YAW_MIN_SPEED,
   WHEEL_DRAG_SCALE_RANGE,
+  pupper_skate_split_back_env_cfg,
   pupper_skate_split_balance_env_cfg,
   pupper_skate_split_course_env_cfg,
   pupper_skate_split_ride_env_cfg,
@@ -100,6 +102,7 @@ NUM_ENVS = 4
 SPLIT_TASKS = ("Mjlab-SkateSplit-Balance-Pupper-v3", "Mjlab-SkateSplit-Ride-Pupper-v3")
 CENTRED_TASKS = ("Mjlab-Skate-Balance-Pupper-v3", "Mjlab-Skate-Ride-Pupper-v3")
 STEER_TASK = "Mjlab-SkateSplit-Steer-Pupper-v3"
+BACK_TASK = "Mjlab-SkateSplit-Steer-Back-Pupper-v3"
 
 ##
 # Keyframe.
@@ -2879,3 +2882,247 @@ def test_only_the_slope_task_measures_tilt_against_the_floor():
       pupper_skate_split_steer_env_cfg(play=play),
     ):
       assert "against_floor" not in cfg.rewards["tilt"].params
+
+
+##
+# Steer Back: the steer task ridden backward, straight only.
+##
+
+
+def test_back_task_rides_backward_and_straight_on_the_steer_rewards():
+  assert BACK_SPEED_RANGE == (-0.3, 0.0)
+  for play in (False, True):
+    back = pupper_skate_split_back_env_cfg(play=play)
+    steer = pupper_skate_split_steer_env_cfg(play=play)
+    twist = back.commands["twist"]
+    steer_twist = steer.commands["twist"]
+    assert isinstance(twist, mdp.SteerVelocityCommandCfg)
+    assert isinstance(steer_twist, mdp.SteerVelocityCommandCfg)
+    assert twist.ranges.lin_vel_x == (-0.3, 0.0)
+    assert twist.rel_straight_envs == 1.0
+    assert twist.ranges.ang_vel_z == (-0.1, 0.1)
+    assert twist.ranges.ang_vel_z == (-STEER_HEADING_HOLD_CLIP, STEER_HEADING_HOLD_CLIP)
+    # Every other command setting is the steer task's, carve range included.
+    for field in dataclasses.fields(twist):
+      if field.name in ("ranges", "rel_straight_envs"):
+        continue
+      assert getattr(twist, field.name) == getattr(steer_twist, field.name), field
+    assert (
+      dataclasses.replace(
+        twist.ranges,
+        lin_vel_x=steer_twist.ranges.lin_vel_x,
+        ang_vel_z=steer_twist.ranges.ang_vel_z,
+      )
+      == steer_twist.ranges
+    )
+    # The steer task's rewards, weights and terminations.
+    assert set(back.rewards) == set(steer.rewards)
+    for name, term in steer.rewards.items():
+      assert back.rewards[name].weight == term.weight, name
+      assert back.rewards[name].params == term.params, name
+    assert set(back.terminations) == set(steer.terminations)
+    assert back.episode_length_s == steer.episode_length_s
+
+
+def test_back_task_leaves_steer_long_and_slope_as_they_were():
+  for play in (False, True):
+    # Built after a Back config, so a shared range object would show.
+    pupper_skate_split_back_env_cfg(play=play)
+    for cfg in (
+      pupper_skate_split_steer_env_cfg(play=play),
+      pupper_skate_split_course_env_cfg(play=play),
+      pupper_skate_split_course_env_cfg(play=play, slope=True),
+    ):
+      twist = cfg.commands["twist"]
+      assert isinstance(twist, mdp.SteerVelocityCommandCfg)
+      assert twist.ranges.lin_vel_x == RIDE_SPEED_RANGE
+      assert twist.ranges.ang_vel_z == (-0.6, 0.6)
+      assert twist.rel_straight_envs == STEER_STRAIGHT_SHARE
+      assert twist.carve_range == STEER_CARVE_COMMAND_RANGE
+
+
+def test_back_task_is_registered():
+  assert BACK_TASK in list_tasks()
+
+
+@pytest.mark.slow
+def test_back_command_is_straight_and_backward():
+  cfg = load_env_cfg(BACK_TASK)
+  cfg.scene.num_envs = 4
+  cfg.seed = 0
+  env = ManagerBasedRlEnv(cfg=cfg, device=get_test_device())
+  env.reset()
+  term = env.command_manager.get_term("twist")
+  assert isinstance(term, mdp.SteerVelocityCommand)
+  speeds = []
+  for _ in range(20):
+    term._resample_command(torch.arange(4, device=env.device))
+    # The raw command, before the heading hold: no carve anywhere.
+    assert torch.all(term.vel_command_b[:, 2] == 0.0)
+    vx = term.vel_command_b[:, 0]
+    assert torch.all((vx >= -0.3) & (vx <= 0.0))
+    speeds.append(vx)
+  assert torch.cat(speeds).min() < -0.2
+  env.step(torch.zeros(4, 12, device=env.device))
+  env.close()
+
+
+@pytest.mark.slow
+def test_back_policy_exports_a_backward_clip():
+  cfg = load_env_cfg(BACK_TASK, play=True)
+  cfg.scene.num_envs = 1
+  env = ManagerBasedRlEnv(cfg=cfg, device=get_test_device())
+  policy = export_pupper_gait_policy_from_env(_Actor(48 * 20).eval(), env)
+  env.close()
+  assert policy["command_clip"]["vx"] == [-0.3, 0.0]
+  assert policy["command_clip"]["wz"] == [-0.1, 0.1]
+
+
+##
+# The forward-only gates read the speed command's size.
+##
+
+GATE_SPEEDS = (0.0, 0.05, 0.2, 0.3)
+
+
+def _command_env(command: torch.Tensor, **scene: Any) -> Any:
+  """An env with a fixed twist command [B, 3] and the given scene entities."""
+  return SimpleNamespace(
+    scene=scene,
+    device="cpu",
+    step_dt=0.02,
+    command_manager=SimpleNamespace(get_command=lambda name: command),
+  )
+
+
+def _twist(vx: list[float], wz: list[float] | float = 0.0) -> torch.Tensor:
+  command = torch.zeros(len(vx), 3)
+  command[:, 0] = torch.tensor(vx)
+  command[:, 2] = torch.as_tensor(wz, dtype=torch.float32)
+  return command
+
+
+def _landed_feet(n: int) -> SimpleNamespace:
+  """One foot per row that just landed after a 0.3 s stance and 0.3 s swing."""
+  return SimpleNamespace(
+    current_contact_time=torch.full((n, 1), 0.02),
+    last_air_time=torch.full((n, 1), 0.3),
+    last_contact_time=torch.full((n, 1), 0.3),
+  )
+
+
+def _push_stride(command: torch.Tensor, **stance: Any) -> torch.Tensor:
+  env = _command_env(command, feet=SimpleNamespace(data=_landed_feet(len(command))))
+  return mdp.push_stride(
+    env,
+    sensor_name="feet",
+    air_range=(0.2, 0.5),
+    command_name="twist",
+    command_threshold=0.1,
+    **stance,
+  )
+
+
+def test_push_stride_pays_a_backward_command():
+  for stance in ({"stance_s": 0.4}, {"stroke_m": 0.10, "stance_range": (0.25, 0.5)}):
+    reward = _push_stride(_twist([0.2, -0.2, 0.3, -0.3]), **stance)
+    assert reward[0] > 0.0
+    torch.testing.assert_close(reward[1::2], reward[0::2], atol=0.0, rtol=0.0)
+
+
+def test_push_stride_is_unchanged_for_forward_commands():
+  command = _twist(list(GATE_SPEEDS))
+  reward = _push_stride(command, stance_s=0.4)
+  # The old expression: min(0.3 / 0.4, 1) per landed foot over the step, paid
+  # above 0.1 m/s of signed command.
+  old = torch.full((4,), 0.3 / 0.4) / 0.02 * (command[:, 0] > 0.1).float()
+  assert torch.equal(reward, old)
+
+
+def test_stance_target_reads_a_backward_command_by_its_size():
+  forward = torch.tensor([0.0, 0.1, 0.2, 0.3, 0.4, 0.5])
+  backward = stance_target(-forward, stroke_m=0.10, stance_range=(0.25, 0.5))
+  target = stance_target(forward, stroke_m=0.10, stance_range=(0.25, 0.5))
+  assert torch.equal(backward, target)
+  # -0.3 m/s asked for the longest stance before; now a 10 cm stroke's 1/3 s.
+  assert backward[3].item() == pytest.approx(1 / 3)
+
+
+def test_stance_target_is_unchanged_for_forward_commands():
+  speed = torch.tensor(GATE_SPEEDS)
+  target = stance_target(speed, stroke_m=0.10, stance_range=(0.25, 0.5))
+  old = torch.clamp(0.10 / torch.clamp(speed, min=0.05), 0.25, 0.5)
+  assert torch.equal(target, old)
+
+
+def _board(**data: torch.Tensor) -> SimpleNamespace:
+  return SimpleNamespace(data=SimpleNamespace(**data))
+
+
+def _track_board_yaw_rate(command: torch.Tensor, board_wz: list[float]):
+  ang_vel = torch.zeros(len(command), 3)
+  ang_vel[:, 2] = torch.tensor(board_wz)
+  env = _command_env(command, board=_board(root_link_ang_vel_w=ang_vel))
+  return mdp.track_board_yaw_rate(
+    env,
+    command_name="twist",
+    std=0.02,
+    carve_threshold=STEER_CARVE_THRESHOLD,
+    carve_gain=STEER_CARVE_GAIN,
+    straight_min_speed=STEER_YAW_MIN_SPEED,
+    straight_gain=HOLD_BOARD_GAIN,
+  )
+
+
+def test_track_board_yaw_rate_pays_a_backward_straight_ride():
+  # A 0.05 hold correction asks for 0.015 rad/s of board turn.
+  reward = _track_board_yaw_rate(_twist([0.2, -0.2], 0.05), [0.015, 0.015])
+  assert reward[0].item() == pytest.approx(1.0)
+  assert torch.equal(reward[1], reward[0])
+
+
+def test_track_board_yaw_rate_is_unchanged_for_forward_commands():
+  # Each speed with a quiet yaw, a hold correction and a carve.
+  vx = [v for v in GATE_SPEEDS for _ in range(3)]
+  wz = [0.0, 0.05, 0.4] * len(GATE_SPEEDS)
+  board_wz = [0.003, 0.012, 0.03] * len(GATE_SPEEDS)
+  command = _twist(vx, wz)
+  reward = _track_board_yaw_rate(command, board_wz)
+  cmd_wz, b = command[:, 2], torch.tensor(board_wz)
+  target = torch.where(cmd_wz.abs() <= 0.1, cmd_wz, 0.1 * cmd_wz)
+  carve = torch.exp(-torch.square(target - b) / 0.02**2)
+  rolling = command[:, 0] >= 0.1
+  straight = torch.exp(-torch.square(0.3 * cmd_wz - b) / 0.02**2) * rolling.float()
+  old = torch.where(cmd_wz.abs() > 0.1, carve, straight)
+  assert torch.equal(reward, old)
+  assert torch.any(old == 0.0) and torch.any(old > 0.0)
+
+
+def _board_heading_hold(command: torch.Tensor, heading: list[float]):
+  n = len(command)
+  hold = SimpleNamespace(
+    heading_hold_state=lambda: (torch.ones(n, dtype=torch.bool), torch.zeros(n))
+  )
+  env = _command_env(command, board=_board(heading_w=torch.tensor(heading)))
+  env.command_manager.get_term = lambda name: hold
+  return mdp.board_heading_hold(
+    env, command_name="twist", std=BOARD_HEADING_HOLD_STD, min_speed=0.1
+  )
+
+
+def test_board_heading_hold_pays_a_backward_ride():
+  reward = _board_heading_hold(_twist([0.2, -0.2]), [0.01, 0.01])
+  assert reward[0] > 0.0
+  assert torch.equal(reward[1], reward[0])
+
+
+def test_board_heading_hold_is_unchanged_for_forward_commands():
+  command = _twist(list(GATE_SPEEDS))
+  heading = torch.tensor([0.01, -0.02, 0.01, 0.03])
+  reward = _board_heading_hold(command, heading.tolist())
+  error = wrap_to_pi(heading - torch.zeros(4))
+  old = (
+    torch.exp(-torch.square(error / BOARD_HEADING_HOLD_STD))
+    * (command[:, 0] >= 0.1).float()
+  )
+  assert torch.equal(reward, old)

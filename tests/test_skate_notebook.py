@@ -13,6 +13,7 @@ from mjlab.tasks.pupper_skate.pupper_skate_env_cfg import (
   pupper_skate_ride_env_cfg,
 )
 from mjlab.tasks.pupper_skate.pupper_skate_split_env_cfg import (
+  pupper_skate_split_back_env_cfg,
   pupper_skate_split_balance_env_cfg,
   pupper_skate_split_course_env_cfg,
   pupper_skate_split_ride_env_cfg,
@@ -232,3 +233,19 @@ def test_notebook_offers_the_slope_task():
   assert set(scope["REWARD_WEIGHTS"]) == set(
     pupper_skate_split_course_env_cfg(slope=True).rewards
   )
+
+
+def test_notebook_offers_the_back_task():
+  back = "Mjlab-SkateSplit-Steer-Back-Pupper-v3"
+  settings = [c for c in _code_cells() if "NUM_ENVS = " in c]
+  assert len(settings) == 1
+  assert f"#   {back}" in settings[0]
+  assert f"| `{back}` |" in NOTEBOOK.read_text()
+  # The back task trains on the steer table, and the table covers every term.
+  scope: dict = {"TASK": back}
+  exec(_reward_weights_cell(), scope)
+  weights = scope["REWARD_WEIGHTS"]
+  rewards = pupper_skate_split_back_env_cfg().rewards
+  assert set(weights) == set(rewards)
+  for name, weight in weights.items():
+    assert weight == pytest.approx(rewards[name].weight), name

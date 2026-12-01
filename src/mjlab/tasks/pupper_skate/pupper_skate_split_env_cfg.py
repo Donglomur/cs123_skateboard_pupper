@@ -215,6 +215,10 @@ COURSE_DECK_FOOT_FRICTION_RANGE: tuple[float, float] = (0.3, 1.4)
 COURSE_SLOPE_PITCH_RANGE_DEG: tuple[float, float] = (-5.0, 5.0)
 COURSE_SLOPE_CROSS_RANGE_DEG: tuple[float, float] = (-1.0, 1.0)
 COURSE_SLOPE_FLAT_SHARE = 0.3
+# Steer Back: the steer task ridden backward, as its own policy. Steer v10
+# asked for -0.2 m/s moved the board at -0.02 and reset ten times in 10 s. The
+# speed range is the forward export clip's, mirrored; 0 keeps standing still.
+BACK_SPEED_RANGE: tuple[float, float] = (-0.3, 0.0)
 
 # Split tasks: strict friction on the contacts. MuJoCo's soft contacts let a
 # loaded foot slip slowly under a steady sideways load; real grip tape holds.
@@ -973,4 +977,25 @@ def pupper_skate_split_course_env_cfg(
     # The stance's tilt is a pose against the floor, not against gravity.
     tilt = cfg.rewards["tilt"]
     tilt.params = {**tilt.params, "against_floor": True}
+  return cfg
+
+
+def pupper_skate_split_back_env_cfg(play: bool = False) -> ManagerBasedRlEnvCfg:
+  """The steer task ridden backward (BACK_SPEED_RANGE), straight only.
+
+  Only the command changes. Every env rides straight: a carve's turn would
+  flip direction when rolling backward, and the carve rewards do not flip it.
+  The yaw range is the export's wz clip, so it admits the heading hold's
+  correction (STEER_HEADING_HOLD_CLIP) and nothing more. The rewards that
+  gate on the speed command read its size, so a backward command pays as a
+  forward one does.
+  """
+  cfg = pupper_skate_split_steer_env_cfg(play=play)
+  twist = cfg.commands["twist"]
+  assert isinstance(twist, mdp.SteerVelocityCommandCfg)
+  clip = STEER_HEADING_HOLD_CLIP
+  twist.ranges = dataclasses.replace(
+    twist.ranges, lin_vel_x=BACK_SPEED_RANGE, ang_vel_z=(-clip, clip)
+  )
+  twist.rel_straight_envs = 1.0
   return cfg

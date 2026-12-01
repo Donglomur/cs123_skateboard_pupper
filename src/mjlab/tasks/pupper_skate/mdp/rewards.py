@@ -304,10 +304,10 @@ def track_board_yaw_rate(
   turns the robot, not the board, and a quiet env then pays what the ride pays.
 
   With ``straight_min_speed`` set as well, an env outside a carve whose speed
-  command (dim 0) is at least that is paid for a board that answers the hold:
-  the target is ``straight_gain`` times the yaw command (the hold's correction),
-  with the same ``std``. The default gain of 0 pays a board that does not turn.
-  Standing envs, under the speed, still get 0.
+  command (dim 0) is at least that in size, either way, is paid for a board
+  that answers the hold: the target is ``straight_gain`` times the yaw command
+  (the hold's correction), with the same ``std``. The default gain of 0 pays a
+  board that does not turn. Standing envs, under the speed, still get 0.
   """
   board: Entity = env.scene[board_cfg.name]
   command = env.command_manager.get_command(command_name)
@@ -321,7 +321,7 @@ def track_board_yaw_rate(
   carving = cmd_wz.abs() > carve_threshold
   if straight_min_speed is None:
     return reward * carving.float()
-  rolling = command[:, 0] >= straight_min_speed
+  rolling = command[:, 0].abs() >= straight_min_speed
   hold = straight_gain * cmd_wz
   straight = torch.exp(-torch.square(hold - board_wz) / std**2) * rolling.float()
   return torch.where(carving, reward, straight)
@@ -338,10 +338,10 @@ def board_heading_hold(
 
   exp(-(wrap(board heading - target) / std)^2) in envs where the command's
   heading hold is active and the speed command (dim 0) is at least
-  ``min_speed``; 0 elsewhere (carves, standing, under the speed). The skate
-  tasks' hold captures the board's heading, but measures the error from the
-  robot's, so a board rotated against the robot drifts sideways unseen. This
-  term sees it.
+  ``min_speed`` in size, either way; 0 elsewhere (carves, standing, under the
+  speed). The skate tasks' hold captures the board's heading, but measures the
+  error from the robot's, so a board rotated against the robot drifts sideways
+  unseen. This term sees it.
   """
   board: Entity = env.scene[board_cfg.name]
   command = env.command_manager.get_command(command_name)
@@ -350,7 +350,7 @@ def board_heading_hold(
   active, target = term.heading_hold_state()  # type: ignore[attr-defined]
   error = wrap_to_pi(board.data.heading_w - target)
   reward = torch.exp(-torch.square(error / std))
-  paid = active & (command[:, 0] >= min_speed)
+  paid = active & (command[:, 0].abs() >= min_speed)
   return reward * paid.float()
 
 
@@ -434,11 +434,11 @@ def stance_target(
 ) -> torch.Tensor:
   """Stance time [s] for a planted foot to cover ``stroke_m`` at ``speed`` m/s.
 
-  clamp(stroke_m / max(speed, 0.05), stance_range): a fixed stroke takes less
-  time on the floor at a higher command, and a command near zero asks for the
-  longest stance in range.
+  clamp(stroke_m / max(|speed|, 0.05), stance_range): a fixed stroke takes less
+  time on the floor at a higher command, either way, and a command near zero
+  asks for the longest stance in range.
   """
-  target = stroke_m / torch.clamp(speed, min=0.05)
+  target = stroke_m / torch.clamp(speed.abs(), min=0.05)
   return torch.clamp(target, stance_range[0], stance_range[1])
 
 
@@ -479,7 +479,8 @@ def push_stride(
   landed. It scores min(stance / stance_s, 1) when the swing lasted within
   ``air_range`` seconds, and 0 otherwise, so quick taps and feet held in the air
   earn little. The score is divided by the step so the weight is the reward for
-  one full stride. Paid only above ``command_threshold`` m/s of commanded speed.
+  one full stride. Paid only above ``command_threshold`` m/s of commanded speed,
+  either way.
 
   With ``stroke_m`` the stance target is set per env by the command instead
   (see ``stance_target``), so the stroke the foot covers is the same at every
@@ -497,7 +498,7 @@ def push_stride(
   reward = torch.sum(score * (landed & swing_ok).float(), dim=1) / env.step_dt
   command = env.command_manager.get_command(command_name)
   assert command is not None
-  return reward * (command[:, 0] > command_threshold).float()
+  return reward * (command[:, 0].abs() > command_threshold).float()
 
 
 def short_stride(
