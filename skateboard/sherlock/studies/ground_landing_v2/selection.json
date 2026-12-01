@@ -1,0 +1,159 @@
+{
+  "schema_version": 1,
+  "state": "SCIENTIFIC_STUDY_SELECTED_SOURCE_PREPARATION_ONLY_REMOTE_SUBMISSION_PENDING_FINAL_ADMISSION",
+  "created_utc": "2026-12-01T16:03:28.440274+00:00",
+  "objective": "Learn a first-eligible landing compatible with unchanged v6/v13 handoff; evaluate actualcontrollerflows, notjustfootproxy",
+  "source_base": "b2ce85c0da29356c4188f1c9d385957e0f60a22c",
+  "exclude_rejected_alignment_feature": true,
+  "proposal_sha256": "c8bb991aca23077ab0d4204b488f7599daf873076e90426ab797cf95107b0154",
+  "input_native_sha256": "78436047dff1296db83db8a09003ecbd3e6ab7fbb46314ed70f40629bcf847fd",
+  "input_policy_sha256": "9dd6d0ec1439ad7b8935a11b366545de04769c8ac8d46f6d170015734c9d52cc",
+  "input_proof_sha256": "0fc5a1525e89a0c1698df94b3dec61bd06567aab7fa97b07fd24594dccbd9bd1",
+  "input_native_remote": "$GROUP_HOME/$USER/pupper_board_mount/results/20261201T150306Z-floor_free-45605/checkpoints/model_1993.pt",
+  "input_counts": {
+    "PPO": 2000,
+    "BC": 2000,
+    "readiness_v1_PPO": 500,
+    "all17_Adam": 40000,
+    "common_controls": 64000
+  },
+  "mechanism": "GroundFR/BR land23-39mm from successfulcanonicalgeometry; commandedqalignmentreducesposeerrorbutyawfailsbeforeanyriderNN whilegroundplacementsmostlypersist. Focusedfootterminalobjective mayalterlandingbasin. Causalrole/sufficientregionunproved.",
+  "comparator": "Current2000actor withv1physical+readiness objective; samefullfloorresetandactualstandardCPPfirsteligibleL1",
+  "recipe_v2": {
+    "old_pose_lambda": 2.0,
+    "ground_foot_lambda": 2.0,
+    "sigma_m": 0.02,
+    "target_frame": "articulateddeckbody",
+    "foot_order": [
+      "FR",
+      "BR"
+    ],
+    "target_xy_m": [
+      [
+        0.07595416091611859,
+        -0.23546657859375608
+      ],
+      [
+        -0.07405522741767787,
+        -0.2241114542525765
+      ]
+    ],
+    "target_source_sha256": "d9a7bf6e9509c67048c0dd66c753dc5cb861a28c9db7fe9b1482404740262e7e",
+    "mean_convention": "mean over two squared Euclidean XY distances, not four scalar coordinates",
+    "dense_reward": "2*physical_stable*exp(-mean_i(||e_i||^2)/(2*0.02^2))",
+    "foot_dwell_s": 1.0,
+    "foot_max_norm_m": 0.01,
+    "foot_dwell_current_requirements": [
+      "physical_stable",
+      "native_equivalent_readiness",
+      "no_current_failure",
+      "both_ground_foot_XY_norms<=.01"
+    ],
+    "decision_event": "FIRST originalphysical1.5s andreadiness1s eligibleevent",
+    "success_bonus": 50.0,
+    "success_condition": "footdwellalready>=1s atfirstoldeligibleevent",
+    "incompatible_outcome": "trainingonlyterminal,no successbonus,no extra penalty",
+    "current_native_failure_veto": true,
+    "dense_upper_bound": 36.0,
+    "no_linger_proof_claim": true,
+    "no_deployment_guard_or_callback_change": true,
+    "no_new_observation_RNG_inside_objective": true
+  },
+  "calibration": {
+    "separate_process_from_PPO": true,
+    "weights_optimizer_normalizers_frozen": true,
+    "policy_actions": "actualnative stochastictrainingdistribution",
+    "num_envs": 2048,
+    "seed": 10,
+    "easier_start_fraction": 0.2,
+    "expected_reset_stages": [
+      0,
+      1,
+      2
+    ],
+    "max_global_controls": 750,
+    "max_control_rows": 1536000,
+    "max_physics_substeps": 7680000,
+    "phase_wall_cap_s": 900,
+    "score": "firstphysicalepisodeonlyperworld; record/resetstageinitiallabels andeveryfirstoldeligiblefootdwell/error/failure",
+    "count_all_work_including_unscored_postreset_rows": true,
+    "proceed_gate": {
+      "minimum_compatible_stage0_firstevents": 1,
+      "all_expected_reset_stages_nonempty": true,
+      "protocol_configuration_numerical_errors": 0,
+      "weights_optimizer_normalizers_unchanged": true
+    },
+    "negative_branch": "Archiveandstop; noPPO/automaticretry/toleranceorcurriculumchange",
+    "gate_meaning": "Possibility andimplementationfeasibility, notcoverage/generalization orriderqualification",
+    "reset_stage_label_source": "mount_curriculum.py BOARD_MOUNT_STAGES: floor_free reset_stage2; stage3 is curriculum index, not reset label"
+  },
+  "learning_if_gate_PASS": {
+    "additional_PPO": 500,
+    "target_actual_PPO": 2500,
+    "BC_unchanged": 2000,
+    "expected_Adam": 50000,
+    "expected_common_controls": 80000,
+    "num_envs": 2048,
+    "rollout_controls": 32,
+    "epochs": 5,
+    "minibatches": 4,
+    "gamma": 0.99,
+    "GAE_lambda": 0.95,
+    "save_interval": 10,
+    "easier_start_fraction": 0.2,
+    "seed": 10,
+    "new_demonstrations": 0,
+    "PPO_control_rows": 32768000,
+    "physics_substeps": 163840000,
+    "full_native_state_resume": true,
+    "explicit_v1_to_v2_objective_migration": true,
+    "exact_v2_required_on_preempt_resume": true,
+    "native_filename": "derivefromverifiedRSLsemantics; actualcounts authoritative"
+  },
+  "one_job_resources": {
+    "GPU": 1,
+    "CPUs": 4,
+    "memory_GiB": 16,
+    "wall_minutes": 60,
+    "partitions": "owners,gpu",
+    "features": "GPU_SKU:RTX_3090|GPU_SKU:A40|GPU_SKU:L40S|GPU_SKU:A100_PCIE|GPU_SKU:A100_SXM4|GPU_SKU:H100_SXM5|GPU_SKU:H200_SXM5",
+    "checkpointed_preemption_accepted": true,
+    "requeue": false,
+    "duplicate_jobs": false,
+    "includes_calibration_PPO_and_audits": true
+  },
+  "pipeline": [
+    "reviewedrepresentativesmoke",
+    "inputexport",
+    "originalinput64+1seed10 withoptionalfirsteventfoottelemetry",
+    "frozencalibration",
+    "ifgatePASS freshfullnative500PPOprocess",
+    "finalnativeandexport",
+    "originalfinal64+1seed10 withfirsteventfoottelemetry",
+    "separateinformativefinal64+1seed11 withsame telemetry",
+    "terminalartifacts/nativeproof",
+    "separatelyselectedactualstandardCPPfirsteligibleL1v6/v13thenwalking"
+  ],
+  "audit_criteria_unchanged": true,
+  "protected_evaluation_selected": false,
+  "learning_claim_endpoint": "Sameexportedactor passes actualuninterruptedmount/freshL1/10sneutralridingbothv6/v13 thenwalking; footmetricimprovementaloneinsufficient",
+  "decision_rules": {
+    "no_stage0_compatibility": "StopbeforePPO;diagnoseframe/timer/currentactor ornear-goalcurriculum",
+    "avoidance_or_physical_regression": "Diagnosetime-to-event/eventfrequency/physicalfailures; lowerincompatiblecountaloneisnotprogress",
+    "feet_improve_handoff_still_fails": "Preferdirectfrozenrideroptionevaluation withpropercollector/creditassignment overrepeatedgeometrytightening",
+    "actualnominalflowsPASS": "Selectsamecandidatewalkingproof; preserveprotectedgate"
+  },
+  "costs": {
+    "prior_completed_GPU_job_s": 13576,
+    "prospective_max_GPU_job_s": 17176,
+    "prior_related_controller_inference_child_CPU_s": 1036.098862,
+    "calibration_max_rows_as_fraction_500PPO": 0.046875,
+    "no_wall_speedup_claim": true
+  },
+  "owners": {
+    "source": "/root/ground_landing_training_impl",
+    "packaging": "/root/ground_landing_packaging",
+    "SSH_selection_submission": "/root"
+  },
+  "submission_gate": "Rootverifiesconcretefinalsourcearchive/launchers/nativehashes,dryrun,resourceinstructions andregistration beforeonejob. Nojobsubmittedbythisrecord."
+}

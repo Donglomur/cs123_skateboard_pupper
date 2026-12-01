@@ -1,0 +1,88 @@
+{
+  "ground_landing_objective": {
+    "version": "physical_readiness_first_ground_landing_v2",
+    "scope": "training_only",
+    "pose_lambda": 2.0,
+    "physical_predicate": "unchanged_mount_metrics_stable",
+    "physical_dwell_s": 1.5,
+    "guard_profile": "board_aware_support_v1",
+    "guard_dwell_s": 1.0,
+    "guard_limits": {
+      "body_tilt": 0.35,
+      "angular_speed": 0.5,
+      "joint_speed": 1.0,
+      "rider_pose_error": 0.25
+    },
+    "pose_reference": "SKATE_SPLIT_POSE_in_JOINT_NAMES_order",
+    "guard_measurements": "true_sim_buffers_at_training_termination",
+    "guard_supports": "all_geometry_qualified_deck_and_ground_contacts",
+    "success": "foot_dwell_already_complete_at_first_original_eligible_event",
+    "success_term": "mount_success",
+    "completion_bonus": 50.0,
+    "pose_reward": "lambda*stable*exp(-(max_abs_q_error/0.25)^2)",
+    "step_dt": 0.02,
+    "gamma": 0.99,
+    "base_positive_dense_bound_per_s": 14.0,
+    "evaluation_criteria_changed": false,
+    "ground_foot_order": [
+      "FR",
+      "BR"
+    ],
+    "ground_foot_site_names": [
+      "leg_front_r_3_foot_site",
+      "leg_back_r_3_foot_site"
+    ],
+    "ground_foot_frame": "articulated_deck_body",
+    "ground_foot_target_xy_m": [
+      [
+        0.07595416091611859,
+        -0.23546657859375608
+      ],
+      [
+        -0.07405522741767787,
+        -0.2241114542525765
+      ]
+    ],
+    "ground_foot_target_source_sha256": "d9a7bf6e9509c67048c0dd66c753dc5cb861a28c9db7fe9b1482404740262e7e",
+    "ground_foot_target_source": "canonical.feet_deck_frame_m[[0,2],:2]",
+    "ground_foot_runtime_cast": "simulation_buffer_dtype_float32_in_selected_study",
+    "ground_foot_reward_weight": 2.0,
+    "ground_foot_sigma_m": 0.02,
+    "ground_foot_reward": "lambda*stable*exp(-mean_FR_BR(sum_XY(error^2))/(2*sigma^2))",
+    "ground_foot_max_norm_m": 0.01,
+    "ground_foot_dwell_s": 1.0,
+    "ground_foot_dwell_requires": "physical_stable_and_native_equivalent_readiness_and_no_current_failure",
+    "first_event": "first_original_physical_1.5s_and_readiness_1s_eligible_event",
+    "incompatible_term": "incompatible_first_handoff",
+    "incompatible_outcome": "terminal_no_success_bonus_no_extra_penalty",
+    "positive_dense_bound_per_s": 36.0,
+    "no_linger_proof_claim": true,
+    "deployment_guard_changed": false
+  },
+  "native_readiness_objective": {
+    "version": "physical_and_rider_readiness_v1",
+    "scope": "training_only",
+    "pose_lambda": 2.0,
+    "physical_predicate": "unchanged_mount_metrics_stable",
+    "physical_dwell_s": 1.5,
+    "guard_profile": "board_aware_support_v1",
+    "guard_dwell_s": 1.0,
+    "guard_limits": {
+      "body_tilt": 0.35,
+      "angular_speed": 0.5,
+      "joint_speed": 1.0,
+      "rider_pose_error": 0.25
+    },
+    "pose_reference": "SKATE_SPLIT_POSE_in_JOINT_NAMES_order",
+    "guard_measurements": "true_sim_buffers_at_training_termination",
+    "guard_supports": "all_geometry_qualified_deck_and_ground_contacts",
+    "success": "both_contiguous_dwells_and_no_current_failure",
+    "success_term": "mount_success",
+    "completion_bonus": 50.0,
+    "pose_reward": "lambda*stable*exp(-(max_abs_q_error/0.25)^2)",
+    "step_dt": 0.02,
+    "gamma": 0.99,
+    "base_positive_dense_bound_per_s": 14.0,
+    "evaluation_criteria_changed": false
+  }
+}
