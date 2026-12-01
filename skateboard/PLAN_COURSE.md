@@ -843,6 +843,60 @@ checkpoint rides at 500 and 1000 iterations.
   way at 0.4 or more of the asked rate (asked = 0.1 x stick rad/s, so 0.69
   and 1.15 deg/s), with at most 2 resets in 32 per stick.
 
+## Task 13: the unloaded-foot charge on the flat task alone ("Hold")
+
+Added 2026-12-01 from the final evaluations (16 boards, x3 drag):
+
+| Check | v10 | v16 Slope | v17 Grip | v18 Ramp |
+| --- | --- | --- | --- | --- |
+| 60 s flat, resets over seeds 0 to 2 | 3 of 48 | 25 | 6 | 11 |
+| Mean slide after 60 s (cm, - is toward the nose) | -2.5 | -3.4 to -4.8 | -0.9 to +0.1 | -0.2 to -2.6 |
+| 20 s at -3 degrees, resets | 14 of 16 | 0 | 0 | 0 |
+| 6 s at +3 / +4 degrees, resets (end speed) | not run | 0 / 0 | 0 (0.24) / 0 (0.15) | 0 (0.28) / 0 (0.21) |
+| 20 s at +3 degrees, resets | 2 | 2 | 5 | 4 |
+| Audit row wheel_drag_x6 | pass | not run | fail | fail |
+| Steering runs passing (of 23) | 22 | not run | 20 | not run |
+
+Slope training costs flat endurance and carpet-level drag whichever settings
+it runs on (v18 has none of Long's changes and is still worse than v10 on the
+flat). The unloaded-foot charge is what pulled v17 back toward v10 and removed
+the nose-ward bias. It has never been trained without the slope. This task
+does that: v10's own task plus the charge, to see whether it fixes the flat
+creep and keeps v10's carpet and steering results.
+
+**Files:**
+- Modify: `src/mjlab/tasks/pupper_skate/pupper_skate_split_env_cfg.py`,
+  `src/mjlab/tasks/pupper_skate/config/__init__.py`,
+  `skateboard/tools/make_notebook.py` and the regenerated notebook
+- Test: `tests/test_pupper_skate_split.py`, `tests/test_skate_notebook.py`
+
+**Interfaces, produces:**
+- `pupper_skate_split_hold_env_cfg(play: bool = False) -> ManagerBasedRlEnvCfg`:
+  the steer config (`pupper_skate_split_steer_env_cfg`) plus the
+  `deck_foot_unloaded` reward term, written exactly as the Grip task adds it
+  (`DECK_FOOT_UNLOADED_WEIGHT`, `DECK_FOOT_MIN_LOAD`, the same sensor). Reuse,
+  do not copy: one helper adds the term for both Grip and Hold. Nothing else
+  differs from steer (no slope, none of Long's changes).
+- Task id `Mjlab-SkateSplit-Steer-Hold-Pupper-v3`.
+- The notebook's weight table gives the Hold task `deck_foot_unloaded: -2.0`,
+  as it does for Grip, and no other task changes.
+
+- [ ] **Step 1: failing tests.** The Hold config equals the steer config in
+  every reward, termination, event, command and episode length (training and
+  play) except for the one added term at -2.0 with `min_load` 4.0; Grip,
+  Slope, Ramp, Long, Back, Back-Carve and steer are unchanged (literal
+  values); the task id is registered; the notebook offers it, and running the
+  training cell's weight loop leaves the term at -2.0.
+- [ ] **Step 2:** run them; they fail on the missing names.
+- [ ] **Step 3:** implement; register; notebook; regenerate.
+- [ ] **Step 4:** run `FORCE_CPU=1 uv run pytest tests/test_pupper_skate_split.py tests/test_skate_notebook.py`; all pass.
+- [ ] **Step 5:** commit: `feat: add the steer Hold task (flat ride with the unloaded-foot charge)`
+
+**Training (controller):** resume from v10 (`74jsd4gb`), 2000 iterations.
+Checkpoints at 500 and 1000 against v10 on the 60 s flat ride (resets and mean
+slide), the audit rows `wheel_drag_x6` and `deck_grip_0.4`, and steering at
+sticks +0.5 and -0.5. Stop it if the x6 row or the steering degrades.
+
 ## Accounting
 
 - **Skipped:** tight turns (board limit); ramp transitions in sim (gravity
