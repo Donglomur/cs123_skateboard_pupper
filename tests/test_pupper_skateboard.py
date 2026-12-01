@@ -1,13 +1,20 @@
 """Physics checks for the mini cruiser skateboard asset (plain MuJoCo, CPU)."""
 
+import dataclasses
+import hashlib
+
 import mujoco
 import numpy as np
 import pytest
 from scipy.spatial import ConvexHull
 
 from mjlab.asset_zoo.robots.mini_cruiser.skateboard_constants import (
+  CASTER_PARAMS,
   DECK_GEOM_NAME,
   DECK_ROLL_JOINT_NAME,
+  FRONT_CASTER_PARAMS,
+  LEGACY_BOX_PARAMS,
+  WHEEL_GEOM_NAMES,
   SkateboardParams,
   deck_half_width_at,
   get_skateboard_cfg,
@@ -281,3 +288,304 @@ def test_box_deck_is_the_old_box() -> None:
   np.testing.assert_allclose(geom.size, (0.292, 0.0805, 0.015), atol=1e-9)
   np.testing.assert_allclose(geom.pos, 0.0, atol=1e-12)
   assert model.nmesh == 0
+
+
+##
+# The caster board: four swivel plate casters in place of the trucks.
+##
+
+# sha256 of get_skateboard_spec(p).to_xml() for the default and legacy box
+# params, computed on the code before the casters were added (MuJoCo 3.10.0),
+# with the mesh's content_type dropped: to_xml writes it or not depending on
+# what else the process has compiled (an Entity, for one).
+_TRUCKS_XML_SHA256 = "0881905b7eadec3a7ea0f8a79b6e7729c1bc66d55367d31eb0b3d4bf6708ec82"
+_BOX_XML_SHA256 = "19cd40cc1cfd39105788c9a49be0e3b7f475b3e1feb426d7be76d226bcee53f6"
+_CORNERS = ("fl", "fr", "rl", "rr")
+_PUSH = 2.0  # N, for 1 s.
+_TWIST = 0.4  # N*m about z, for 1 s.
+
+
+def _settled(
+  params: SkateboardParams | None = None,
+) -> tuple[mujoco.MjModel, mujoco.MjData]:
+  model, data = _board_on_floor(get_skateboard_spec(params))
+  _step(model, data, 1.0)
+  return model, data
+
+
+def _push(
+  model: mujoco.MjModel,
+  data: mujoco.MjData,
+  force: tuple[float, float, float],
+  torque: tuple[float, float, float] = (0.0, 0.0, 0.0),
+  seconds: float = 1.0,
+) -> tuple[list[float], float]:
+  """Push the deck centre for ``seconds``.
+
+  Returns the board's yaw before and after each step, and how far the rear
+  axle's midpoint slid sideways in the board's own frame (summed |speed|).
+  """
+  deck = model.body("deck").id
+  rear = [model.body(f"wheel_{c}").id for c in ("rl", "rr")]
+  f, t = np.array(force), np.array(torque)
+
+  def yaw() -> float:
+    rot = data.body("board").xmat.reshape(3, 3)
+    return float(np.arctan2(rot[1, 0], rot[0, 0]))
+
+  yaws, slip = [yaw()], 0.0
+  vel = np.zeros(6)
+  for _ in range(round(seconds / model.opt.timestep)):
+    data.qfrc_applied[:] = 0.0
+    mujoco.mj_applyFT(
+      model, data, f, t, data.body("deck").xpos, deck, data.qfrc_applied
+    )
+    mujoco.mj_step(model, data)
+    yaws.append(yaw())
+    side = data.body("board").xmat.reshape(3, 3)[:, 1]
+    mid = np.zeros(3)
+    for body in rear:
+      mujoco.mj_objectVelocity(model, data, mujoco.mjtObj.mjOBJ_BODY, body, vel, 0)
+      mid += vel[3:] / 2
+    slip += abs(float(mid @ side)) * model.opt.timestep
+  data.qfrc_applied[:] = 0.0
+  return yaws, slip
+
+
+def _moved_along(
+  params: SkateboardParams | None, direction: tuple[float, float]
+) -> float:
+  model, data = _settled(params)
+  unit = np.array(direction) / np.linalg.norm(direction)
+  start = data.qpos[:2].copy()
+  _push(model, data, (_PUSH * unit[0], _PUSH * unit[1], 0.0))
+  return float((data.qpos[:2] - start) @ unit)
+
+
+def test_default_board_is_unchanged() -> None:
+  for params, expected in (
+    (SkateboardParams(), _TRUCKS_XML_SHA256),
+    (LEGACY_BOX_PARAMS, _BOX_XML_SHA256),
+  ):
+    xml = get_skateboard_spec(params).to_xml()
+    xml = xml.replace(' content_type="model/stl"', "").encode()
+    assert hashlib.sha256(xml).hexdigest() == expected
+
+
+def test_caster_board_keeps_the_task_names() -> None:
+  model = get_skateboard_spec(CASTER_PARAMS).compile()
+  assert model.joint("board_free").type[0] == mujoco.mjtJoint.mjJNT_FREE
+  model.body("board")
+  model.body("deck")
+  model.joint(DECK_ROLL_JOINT_NAME)
+  model.geom(DECK_GEOM_NAME)
+  model.site("deck_site")
+  for corner in _CORNERS:
+    model.body(f"wheel_{corner}")
+    model.joint(f"wheel_{corner}_spin")
+    model.geom(f"wheel_{corner}_collision")
+    model.body(f"caster_{corner}")
+    model.joint(f"caster_{corner}_swivel")
+  for geom in WHEEL_GEOM_NAMES:
+    assert model.geom(geom).size[0] == CASTER_PARAMS.caster_wheel_radius
+  names = [model.joint(i).name for i in range(model.njnt)]
+  assert not [n for n in names if n.startswith("truck_")]
+  assert model.neq == 0
+
+
+def test_caster_board_entity_compiles_at_the_stated_mass() -> None:
+  p = CASTER_PARAMS
+  model = Entity(get_skateboard_cfg(p)).compile()
+  # Stock board less 0.9 kg of trucks and wheels (assumed), plus four casters.
+  assert p.mass == pytest.approx(1.523 - 0.9 + 4 * 0.177)
+  assert model.body_subtreemass[1] == pytest.approx(p.mass, rel=1e-6)
+  assert p.deck_top_height == pytest.approx(
+    p.caster_mount_height + p.real_deck_thickness
+  )
+  assert p.wheel_radius == p.caster_wheel_radius
+
+
+def test_caster_plates_fit_side_by_side_under_the_deck() -> None:
+  p = CASTER_PARAMS
+  across, along = p.caster_plate_size
+  # The two plates on either end do not overlap across the centre line.
+  assert p.caster_y - across / 2 >= 0.0
+  # No plate overhangs the traced deck edge anywhere along its length.
+  for x0 in (p.caster_x, -p.caster_x):
+    for x in np.linspace(x0 - along / 2, x0 + along / 2, 9):
+      assert p.caster_y + across / 2 <= deck_half_width_at(x, p), x
+
+
+def test_locked_rear_casters_have_no_swivel() -> None:
+  p = dataclasses.replace(CASTER_PARAMS, caster_rear_swivel=False)
+  model = get_skateboard_spec(p).compile()
+  names = [model.joint(i).name for i in range(model.njnt)]
+  assert "caster_fl_swivel" in names and "caster_fr_swivel" in names
+  assert "caster_rl_swivel" not in names and "caster_rr_swivel" not in names
+  model.body("caster_rl")
+
+
+def test_caster_board_rests_on_its_four_wheels() -> None:
+  model, data = _settled(CASTER_PARAMS)
+  assert data.site("deck_site").xpos[2] == pytest.approx(0.0755, abs=0.002)
+  floor = model.geom("floor").id
+  touching = set()
+  for contact in data.contact[: data.ncon]:
+    pair = {int(contact.geom1), int(contact.geom2)}
+    if floor in pair:
+      touching |= pair - {floor}
+  wheels = {model.geom(name).id for name in WHEEL_GEOM_NAMES}
+  assert wheels <= touching
+  assert np.abs(data.qvel).max() < 1e-2
+
+
+def test_caster_board_moves_freely_in_every_direction() -> None:
+  for direction in ((1.0, 0.0), (0.0, 1.0), (1.0, 1.0)):
+    assert _moved_along(CASTER_PARAMS, direction) > 0.15, direction
+  # The trucks board rolls along x but will not slide sideways.
+  assert _moved_along(None, (1.0, 0.0)) > 0.15
+  assert abs(_moved_along(None, (0.0, 1.0))) < 0.02
+
+
+def test_casters_turn_to_trail_a_sideways_push() -> None:
+  model, data = _settled(CASTER_PARAMS)
+  _push(model, data, (0.0, _PUSH, 0.0))
+  for corner in _CORNERS:
+    angle = data.joint(f"caster_{corner}_swivel").qpos[0]
+    angle = (angle + np.pi) % (2 * np.pi) - np.pi
+    assert abs(abs(angle) - np.pi / 2) < 0.3, corner
+
+
+def test_locked_rear_pivots_about_the_rear_axle() -> None:
+  # Sideways in the board's frame: once the board has turned, the push rolls it
+  # forward along its heading, which moves the rear axle in world y without
+  # the rear wheels sliding.
+  p = dataclasses.replace(CASTER_PARAMS, caster_rear_swivel=False)
+  model, data = _settled(p)
+  yaws, slip = _push(model, data, (0.0, _PUSH, 0.0))
+  assert slip < 0.03  # Measured 0.002.
+  assert abs(np.unwrap(yaws)[-1] - yaws[0]) >= 0.3  # Measured 1.17.
+
+
+def _yawed(params: SkateboardParams | None) -> float:
+  model, data = _settled(params)
+  yaws, _ = _push(model, data, (0.0, 0.0, 0.0), torque=(0.0, 0.0, _TWIST))
+  return float(np.unwrap(yaws)[-1] - yaws[0])
+
+
+def test_casters_free_the_board_to_yaw() -> None:
+  assert _yawed(CASTER_PARAMS) >= 0.5
+  assert abs(_yawed(None)) < 0.05
+
+
+_TIP_LOAD = 15.0  # N straight down, about half of Pupper's weight.
+
+
+def _wheels_on_floor(model: mujoco.MjModel, data: mujoco.MjData) -> int:
+  floor = model.geom("floor").id
+  wheels = {model.geom(name).id for name in WHEEL_GEOM_NAMES}
+  touching = set()
+  for contact in data.contact[: data.ncon]:
+    pair = {int(contact.geom1), int(contact.geom2)}
+    if floor in pair:
+      touching |= (pair - {floor}) & wheels
+  return len(touching)
+
+
+def _tip(
+  params: SkateboardParams | None, y: float, swivel: float | None = None
+) -> tuple[int, float]:
+  """Load the deck top at (0, ``y``) for 1 s, from rest with the casters set
+  to ``swivel``. Returns the wheels on the floor and the deck's world roll."""
+  model, data = _board_on_floor(get_skateboard_spec(params))
+  if swivel is not None:
+    for i in range(model.njnt):
+      if model.joint(i).name.endswith("_swivel"):
+        data.qpos[model.jnt_qposadr[i]] = swivel
+  _step(model, data, 1.0)
+  deck = model.body("deck").id
+  force, torque = np.array([0.0, 0.0, -_TIP_LOAD]), np.zeros(3)
+  for _ in range(round(1.0 / model.opt.timestep)):
+    data.qfrc_applied[:] = 0.0
+    rot = data.body("deck").xmat.reshape(3, 3)
+    point = data.site("deck_site").xpos + rot @ np.array([0.0, y, 0.0])
+    mujoco.mj_applyFT(model, data, force, torque, point, deck, data.qfrc_applied)
+    mujoco.mj_step(model, data)
+  rot = data.body("deck").xmat.reshape(3, 3)
+  return _wheels_on_floor(model, data), float(np.arctan2(rot[2, 1], rot[2, 2]))
+
+
+def test_caster_board_tip_margin() -> None:
+  # The swivel axes are 0.050 m apart. A wheel at swivel angle a sits
+  # caster_trail * sin(a) towards -y of its axis, so -pi/2 puts the wheels
+  # towards the loaded +y side and +pi/2 away from it (0.001 m off centre).
+  # The board (13.1 N) tips once the load is past about 1.9 times the loaded
+  # wheels' y. Full table in the task 14 report.
+  for y, swivel in ((0.02, 0.0), (0.02, -np.pi / 2), (0.06, -np.pi / 2)):
+    wheels, roll = _tip(CASTER_PARAMS, y, swivel)
+    assert wheels == 4 and abs(roll) < 0.05, (y, swivel)  # Measured <= 0.042.
+  for y, swivel in ((0.06, 0.0), (0.02, np.pi / 2)):
+    wheels, roll = _tip(CASTER_PARAMS, y, swivel)
+    assert wheels < 4 and roll < -0.3, (y, swivel)  # Measured -2.76, -0.57.
+
+
+##
+# Front casters: two swivel casters in front, the stock rear truck kept.
+##
+
+
+def test_front_caster_board_keeps_the_task_names() -> None:
+  model = get_skateboard_spec(FRONT_CASTER_PARAMS).compile()
+  model.joint("board_free")
+  model.joint(DECK_ROLL_JOINT_NAME)
+  model.geom(DECK_GEOM_NAME)
+  model.site("deck_site")
+  for corner in _CORNERS:
+    model.body(f"wheel_{corner}")
+    model.joint(f"wheel_{corner}_spin")
+    model.geom(f"wheel_{corner}_collision")
+  for side in ("l", "r"):
+    model.body(f"caster_f{side}")
+    model.joint(f"caster_f{side}_swivel")
+  model.body("truck_r")
+  # The rear truck is a fixed axle: its yaw is locked by a 1 mrad limit.
+  np.testing.assert_allclose(model.joint("truck_r_yaw").range, (-1e-3, 1e-3))
+  names = [model.joint(i).name for i in range(model.njnt)]
+  assert "truck_f_yaw" not in names
+  assert not [n for n in names if n.startswith("caster_r")]
+  assert model.neq == 0
+  rear = model.geom("wheel_rl_collision").size[0]
+  assert rear == SkateboardParams().wheel_radius
+  front = model.geom("wheel_fl_collision").size[0]
+  assert front == FRONT_CASTER_PARAMS.caster_wheel_radius
+
+
+def test_front_caster_board_mass_and_riser() -> None:
+  p = FRONT_CASTER_PARAMS
+  model = Entity(get_skateboard_cfg(p)).compile()
+  # Stock board less one truck and its wheels (0.45 kg, assumed), plus two
+  # casters.
+  assert p.mass == pytest.approx(1.523 - 0.45 + 2 * 0.177)
+  assert model.body_subtreemass[1] == pytest.approx(p.mass, rel=1e-6)
+  assert p.caster_riser == pytest.approx(0.103 - 0.0635 - 0.012)
+  assert p.deck_top_height == SkateboardParams().deck_top_height
+
+
+def test_front_caster_board_rests_level_on_four_wheels() -> None:
+  model, data = _settled(FRONT_CASTER_PARAMS)
+  assert data.site("deck_site").xpos[2] == pytest.approx(0.103, abs=0.002)
+  assert _wheels_on_floor(model, data) == 4
+  deck = data.body("deck").xmat.reshape(3, 3)
+  assert abs(np.arcsin(deck[2, 0])) < 0.01  # Level in pitch.
+  assert np.abs(data.qvel).max() < 1e-2
+
+
+def test_front_caster_board_rolls_and_pivots_about_the_rear_truck() -> None:
+  assert _moved_along(FRONT_CASTER_PARAMS, (1.0, 0.0)) > 0.15
+  model, data = _settled(FRONT_CASTER_PARAMS)
+  yaws, slip = _push(model, data, (0.0, _PUSH, 0.0))
+  assert slip < 0.03  # Measured 0.002.
+  assert abs(np.unwrap(yaws)[-1] - yaws[0]) >= 0.3  # Measured 1.16.
+  # Turns about the rear axle under the yaw torque: 1.48 rad, against 3.49 on
+  # four swivel casters and 0.002 on the trucks.
+  assert _yawed(FRONT_CASTER_PARAMS) >= 0.5
