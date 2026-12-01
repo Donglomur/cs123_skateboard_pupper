@@ -9,6 +9,9 @@
 #SBATCH --mem=16G
 #SBATCH --time=01:00:00
 set -euo pipefail
+# Some launch contexts omit BASH_SOURCE; $0 still names the submitted script.
+# Capture its path before helper calls, retaining the exact-file integrity check.
+board_batch_script=${BASH_SOURCE[0]:-$0}
 [[ -n "${SLURM_JOB_ID:-}" && -n "${CUDA_VISIBLE_DEVICES:-}" ]] || { printf 'Requires a Slurm GPU allocation\n' >&2; exit 2; }
 [[ "${SLURM_RESTART_COUNT:-0}" == 0 ]] || { printf 'No automatic requeue; resume in a fresh run\n' >&2; exit 2; }
 (($# == 12)) || { printf 'Use submit_board_mount.sh\n' >&2; exit 2; }
@@ -147,7 +150,7 @@ if command -v sh_quota >/dev/null; then sh_quota; fi
 
 board_step=source_verification
 board_status 0
-python3 - "$board_archive" "$board_sha" "$board_source" "$board_run" "${BASH_SOURCE[0]}" <<'PY'
+python3 - "$board_archive" "$board_sha" "$board_source" "$board_run" "$board_batch_script" <<'PY'
 import hashlib, json, pathlib, re, shutil, sys, tarfile
 archive, expected_sha, directory, run, batch = sys.argv[1:]
 source = pathlib.Path(directory)

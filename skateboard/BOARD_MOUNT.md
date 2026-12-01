@@ -12,9 +12,11 @@ passed in **18.922753 CPU seconds**, with zero optimizer updates. An earlier
 PPO wiring check used two worlds, 64 transitions and one learning iteration,
 but had actor normalization enabled and preceded the IMU-latency correction.
 It does not validate optimization under the final recipe or mounting performance.
-Sherlock job **54270636** is allocated on `owners` for 500 `settle_fixed` iterations
-with 2,048 worlds, using the frozen source archive (SHA-256 prefix
-`5fa5792951e3`). **No training result is available yet.** Full-floor mounting and
+The first registered slice is 500 `settle_fixed` iterations with 2,048 worlds.
+Initial job **54270636** stopped during source verification, before simulation
+or optimization, because its batch wrapper assumed `BASH_SOURCE` was set. The
+wrapper now handles that launch path and passes regression checks.
+**No training result is available yet.** Full-floor mounting and
 both controller handoffs remain pending. The existing PR to Ethan remains a draft.
 
 See [MOUNT.md](MOUNT.md) for the earlier interfaces and historical results, and

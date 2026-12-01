@@ -541,6 +541,45 @@ def test_source_manifest_must_cover_verified_immutable_snapshot(board_shell, pro
   )
 
 
+@pytest.mark.parametrize("identity", ["matching", "mismatch", "missing", "directory"])
+def test_command_string_launch_verifies_source_without_bash_source(
+  board_shell, identity
+):
+  if identity == "mismatch":
+    files = dict(board_shell["files"])
+    files["skateboard/sherlock/board_mount.sbatch"] += b"# different snapshot\n"
+    _pack(board_shell, files=files)
+  assert _submit(board_shell).returncode == 0
+  arguments = _arguments(board_shell)
+  executing_file = str(BATCH)
+  if identity == "missing":
+    executing_file = str(board_shell["scratch"] / "missing-batch.sbatch")
+  elif identity == "directory":
+    executing_file = str(board_shell["scratch"])
+  script = (
+    "if [[ ${BASH_SOURCE[0]+present} ]]; then exit 91; fi\n"
+    "printf 'BASH_SOURCE is unset\\n'\n" + BATCH.read_text()
+  )
+  result = subprocess.run(
+    ["bash", "-c", script, executing_file, *arguments],
+    env=board_shell["env"],
+    text=True,
+    capture_output=True,
+    check=False,
+  )
+  assert "BASH_SOURCE is unset" in result.stdout
+  status = json.loads((Path(arguments[11]) / "status.json").read_text())
+  if identity == "matching":
+    assert result.returncode == 0, (result.stdout, result.stderr)
+    assert len(_training(board_shell)) == 1
+    assert status["status"] == "trained_audited" and status["audits_completed"] is True
+  else:
+    assert result.returncode != 0
+    assert not _calls(board_shell, "apptainer")
+    assert status["status"] == "failed" and status["step"] == "source_verification"
+    assert status["training_completed"] is False
+
+
 @pytest.mark.parametrize(
   "kind", ["traversal", "absolute", "symlink", "hardlink", "duplicate"]
 )

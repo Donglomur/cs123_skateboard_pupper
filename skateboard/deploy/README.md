@@ -7,9 +7,10 @@ It is based on companion commit `70df56dd47e98195b7d51fe7ff7194a2581b0e0d`.
 
 **No qualified learned mounting weights ship with this integration.** The current
 [board-aware contract-4 policy](../BOARD_MOUNT.md) receives simulated board pose
-and foot support, with four 67-value frames and direct joint targets. Sherlock
-job **54270636** was allocated on `owners` for the first fixed-board settle stage
-(500 iterations, 2,048 worlds); no training result is available yet. The companion
+and foot support, with four 67-value frames and direct joint targets. The first
+fixed-board settle slice uses 500 iterations and 2,048 worlds. Initial Sherlock
+job **54270636** stopped in its batch wrapper before simulation or training; no
+training result is available yet. The companion
 accepts only `floor_free` exports for pairing, and its **ROS launcher refuses
 contract-4 activation** because the board estimator/subscriber is absent.
 Read-only validation does not bypass that restriction. See
