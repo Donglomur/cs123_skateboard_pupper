@@ -982,6 +982,94 @@ the real part.
 - [ ] **Step 4:** run `FORCE_CPU=1 uv run pytest tests/test_pupper_skateboard.py`; all pass, old tests unchanged.
 - [ ] **Step 5:** commit: `feat: add a caster board (swivel plate casters) to the skateboard model`
 
+## Task 15: ride tasks on the caster boards, and how v10 copes untrained
+
+Task 14 built the boards (commit `79ed97e`). Its findings that shape this task:
+
+- The real caster is the Everbilt 4334024EB (gray TPR, swivel, wheel brake):
+  wheel 2 in, height 63.5 mm, plate 48 x 67 mm, 0.177 kg, trail about 24 mm.
+- Hardware options (the team has no rigid casters): **four swivel casters**, or
+  **two swivel casters at the front with the stock rear truck**.
+- Bolted straight under the deck, the plates only fit with the swivel axes
+  2.5 cm either side of the centre line. That is too narrow twice over: the
+  two wheels of a pair sweep into each other (each reaches 4.9 cm from its
+  axis, the axes are 5.0 cm apart), and the four-swivel board tips with half
+  of Pupper's weight only 2 cm off the centre line. So the casters need a
+  wider mount: an adapter block under the deck.
+- A bare caster holds the deck top at 75.5 mm and the stock truck at 103 mm.
+  A 27.5 mm block under each caster makes them equal.
+
+**Decision:** model the casters on an adapter block 27.5 mm thick that is also
+wider than the deck allows, with the swivel axes `CASTER_WIDE_Y = 0.06` m from
+the centre line (0.12 m apart: the wheels clear each other by 2 cm at any
+angle). The deck top is then 0.103 m in every layout, so the split stance and
+the trained policies' geometry are unchanged.
+
+**Files:**
+- Modify: `src/mjlab/asset_zoo/robots/mini_cruiser/skateboard_constants.py`
+  (presets only), `src/mjlab/tasks/pupper_skate/pupper_skate_split_env_cfg.py`,
+  `src/mjlab/tasks/pupper_skate/config/__init__.py`,
+  `skateboard/tools/make_notebook.py` and the regenerated notebook
+- Test: `tests/test_pupper_skateboard.py`, `tests/test_pupper_skate_split.py`,
+  `tests/test_skate_notebook.py`
+
+**Interfaces, produces:**
+- `CASTER_WIDE_Y = 0.06`; presets `CASTER4_WIDE_PARAMS` (four swivel casters,
+  `caster_y = CASTER_WIDE_Y`, riser so the deck top is 0.103) and
+  `CASTER_FRONT_WIDE_PARAMS` (front casters at `CASTER_WIDE_Y` with the same
+  riser, stock rear truck). If the all-caster board has no riser field yet,
+  give it the same `caster_riser` the front layout has.
+- `pupper_skate_split_caster_env_cfg(play: bool = False, layout: Literal["four", "front"] = "front") -> ManagerBasedRlEnvCfg`:
+  the steer config with the board entity built from the matching preset, plus
+  a startup event that scales the swivel joints' damping and friction loss by
+  one factor per env, log-uniform over x0.3 to x10 (reuse
+  `mdp.scale_joint_drag`). Everything else is the steer config's. Any steer
+  event that addresses a joint the caster board does not have, or that makes
+  no sense on it (the truck stiffness draw acts on `deck_roll`, which is now
+  locked), must be dropped or kept deliberately: list each steer event and
+  what you did with it and why.
+- Task ids `Mjlab-SkateSplit-Steer-Caster4-Pupper-v3` and
+  `Mjlab-SkateSplit-Steer-CasterFront-Pupper-v3`, with the steer weight table
+  in the notebook.
+- `CASTER_CARVE_GAIN = 0.5`: on the caster tasks the board's asked yaw rate is
+  0.5 x the stick (0.3 rad/s at full stick), not the trucks' 0.1 x, because the
+  board can now actually turn. It replaces `STEER_CARVE_GAIN` wherever the
+  steer config passes it (the carve reward params), on the caster tasks only.
+
+- [ ] **Step 1: failing tests.** Presets (deck top 0.103, axes 0.12 apart, the
+  wheels of a pair cannot overlap at any pair of swivel angles: check the
+  worst case from geometry); the tip test of Task 14 repeated on both wide
+  presets (record the table; assert no tip at y = 0.04 in every caster
+  orientation); config (the board entity uses the preset; rewards,
+  terminations, commands and weights equal steer's except the carve gain;
+  the swivel event; the event list decisions); steer and every other task
+  unchanged; registration; notebook.
+- [ ] **Step 2:** run them; they fail on the missing names.
+- [ ] **Step 3:** implement; register; notebook; regenerate.
+- [ ] **Step 4: one-env build check** for each new task: the play env builds,
+  resets and steps 100 zero-action steps without NaN, and the robot's feet
+  start where the split stance expects (left feet on the deck, right on the
+  floor). Report whether any caster wheel overlaps or touches a robot foot or
+  leg in the start pose and how close the right front foot is to the
+  front-right caster's sweep.
+- [ ] **Step 5: how v10 copes untrained** (scratch script in the workspace's
+  `eval/`, not committed; `skateboard/policies/split_steer_v10_max0.3_policy.json`,
+  16 envs, seed 0, x3 wheel drag, 20 s, play configs): for each of the three
+  boards (steer task = trucks, Caster4, CasterFront) ride at 0.3 m/s with the
+  stick at 0, +0.5 and -0.5 and report resets with their termination names,
+  end speed, heading change in degrees, sideways displacement, and the
+  board's mean yaw rate. Note that under the caster tasks' gain a stick of 0.5
+  asks 0.25 rad/s; v10 was trained to give 0.05, so report what it does, not
+  pass or fail.
+- [ ] **Step 6:** run `FORCE_CPU=1 uv run pytest tests/test_pupper_skateboard.py tests/test_pupper_skate_split.py tests/test_skate_notebook.py`; all pass.
+- [ ] **Step 7:** commit: `feat: add ride tasks on the caster boards`
+
+**Training (controller):** resume from v10 (`74jsd4gb`), 2500 iterations, the
+front layout first (it is the more stable board), then the four-swivel one.
+Checks at 10, 20 and 30 minutes; checkpoint rides at 500 and 1000 iterations:
+20 s straight (resets, heading change) and sticks of +0.5 and -0.5 (the board
+should turn the asked way at 0.4 or more of 0.25 rad/s).
+
 ## Accounting
 
 - **Skipped:** tight turns (board limit); ramp transitions in sim (gravity
