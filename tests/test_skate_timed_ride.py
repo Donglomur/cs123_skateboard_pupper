@@ -8,9 +8,11 @@ import numpy as np
 import pytest
 
 import mjlab.tasks  # noqa: F401  (registers the tasks)
+from mjlab.tasks.pupper_skate import mdp
 from mjlab.tasks.registry import load_env_cfg
 
 TOOLS = Path(__file__).parent.parent / "skateboard" / "tools"
+SLOPE = "Mjlab-SkateSplit-Steer-Slope-Pupper-v3"
 
 
 def _load_timed_ride():
@@ -252,3 +254,60 @@ def test_no_wheel_drag_leaves_the_hard_floor_range():
   assert cfg.events["wheel_drag"].params["scale_range"] == (
     HARD_FLOOR_WHEEL_DRAG_SCALE_RANGE
   )
+
+
+def test_slide_stats_reads_the_kept_envs_in_cm():
+  slide_cm = np.array([1.0, -3.0, 50.0])
+  row = tr.slide_stats(slide_cm, keep=np.array([True, True, False]))
+  assert row["slide_cm_mean"] == pytest.approx(-1.0)
+  assert row["slide_cm_abs_max"] == pytest.approx(3.0)
+
+
+def test_slide_stats_refuses_when_every_env_reset():
+  with pytest.raises(ValueError, match="every env reset"):
+    tr.slide_stats(np.array([1.0]), keep=np.array([False]))
+
+
+def test_end_speed_averages_the_last_two_seconds_of_kept_envs():
+  # 3 s at 0.5 s a step: 1.0 m/s for 2 steps, then 0.25 m/s for the last 4.
+  speed = np.array([[1.0, 9.0]] * 2 + [[0.25, 9.0]] * 4)
+  keep = np.array([True, False])
+  assert tr.end_speed(speed, 0.5, keep) == pytest.approx(0.25)
+
+
+def test_end_speed_takes_the_whole_of_a_short_ride():
+  speed = np.array([[1.0], [0.5]])
+  assert tr.end_speed(speed, 0.5, np.array([True])) == pytest.approx(0.75)
+
+
+def test_slope_puts_every_env_on_the_same_pitch():
+  cfg = load_env_cfg(tr.STEER, play=True)
+  assert "slope_gravity" not in cfg.events
+  tr.configure_slope(cfg, 3.0)
+  term = cfg.events["slope_gravity"]
+  assert term.mode == "startup"
+  assert term.func is mdp.slope_gravity
+  assert term.params["pitch_range_deg"] == (3.0, 3.0)
+  assert term.params["cross_range_deg"] == (0.0, 0.0)
+  assert term.params["flat_share"] == 0.0
+
+
+def test_slope_replaces_the_slope_tasks_own_draw():
+  cfg = load_env_cfg(SLOPE, play=False)
+  own = cfg.events["slope_gravity"].params
+  assert own["pitch_range_deg"] != (-2.0, -2.0)
+  names = list(cfg.events)
+  tr.configure_slope(cfg, -2.0)
+  term = cfg.events["slope_gravity"]
+  assert term.params["pitch_range_deg"] == (-2.0, -2.0)
+  assert term.params["cross_range_deg"] == (0.0, 0.0)
+  assert term.params["flat_share"] == 0.0
+  # One slope draw, in the task's own place.
+  assert list(cfg.events) == names
+
+
+def test_no_slope_adds_nothing():
+  cfg = load_env_cfg(tr.STEER, play=True)
+  before = {name: dict(term.params) for name, term in cfg.events.items()}
+  tr.configure_slope(cfg, None)
+  assert {name: dict(term.params) for name, term in cfg.events.items()} == before

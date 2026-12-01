@@ -7,7 +7,8 @@ out and prints one JSON line, so the voice tools can quote real numbers.
 Usage (repo root; drop FORCE_CPU=1 on a machine with an NVIDIA GPU):
   FORCE_CPU=1 uv run python skateboard/tools/timed_ride.py \\
     skateboard/policies/split_steer_v6_max0.3_policy.json \\
-    [--yaw-rate 0.3] [--ride-s 5] [--coast-s 4] [--envs 16] [--seed 0]
+    [--yaw-rate 0.3] [--ride-s 5] [--coast-s 4] [--envs 16] [--seed 0] \\
+    [--wheel-drag 3] [--slope-deg 3]
 
 The ride phase commands `--speed` and `--yaw-rate` in every env. The coast
 phase commands zero (every env is made a standing env), as the robot's
@@ -18,6 +19,18 @@ carpet ranges held at the hard floor, see `hold_hard_floor` in
 policy_loader.py), so the mean and the max differ. `--wheel-drag X` pins
 the wheel drag at X times nominal in every env instead, as the ride audit's
 `wheel_drag_xN` rows do; `wheel_drag` in the output is X, or null without it.
+`--slope-deg X` rides every env on a pitch of X degrees (positive is uphill
+along the start heading, no cross slope) by adding the `slope_gravity` event
+(or replacing its draw on the Slope task); `slope_deg` in the output is X, or
+null without it. `--coast-s 0` skips the coast.
+
+Speed and slide, over the ride only, mean over the kept envs:
+- `ride_m_per_s_end`: the board's speed along its own heading over the
+  ride's last 2 s (the whole ride if it is shorter), in m/s. `m_per_s` is the
+  whole ride's mean and includes the push-off.
+- `slide_cm_mean`, `slide_cm_abs_max`: how far the robot is along the deck
+  from the keyframe at the ride's last step (`board_slide`, negative towards
+  the nose), in cm, signed mean and largest size.
 
 Straightness, over the ride only (not the coast). Forward is the board's
 heading at the first ride step and left is 90 degrees to its left.
@@ -53,7 +66,14 @@ import torch
 from policy_loader import load_policy
 from ride_audit import _wheel_drag
 
+from mjlab.managers.event_manager import EventTermCfg
+from mjlab.tasks.pupper_skate import mdp
+from mjlab.tasks.pupper_skate.mdp.terminations import board_slide
+from mjlab.utils.lab_api.math import quat_apply_inverse, yaw_quat
+
 STEER = "Mjlab-SkateSplit-Steer-Pupper-v3"
+# `ride_m_per_s_end` averages the ride's last 2 s, past the push-off.
+END_S = 2.0
 # Swings skip the ride's first second (the push-off), and need half a second
 # after it.
 SWING_SKIP_S, SWING_MIN_RIDE_S = 1.0, 1.5
@@ -155,6 +175,53 @@ def straightness(
   return out
 
 
+def slide_stats(slide_cm: np.ndarray, keep: np.ndarray) -> dict:
+  """Mean and largest size of the deck slide `slide_cm` (E,) over `keep`."""
+  if not keep.any():
+    raise ValueError("every env reset; nothing to measure")
+  kept = slide_cm[keep]
+  return {
+    "slide_cm_mean": float(kept.mean()),
+    "slide_cm_abs_max": float(np.abs(kept).max()),
+  }
+
+
+def end_speed(
+  speed: np.ndarray, step_dt: float, keep: np.ndarray, window_s: float = END_S
+) -> float:
+  """Mean of `speed` (T, E) over its last `window_s` and the envs in `keep`.
+
+  The whole of `speed` if it is shorter than that.
+  """
+  if not keep.any():
+    raise ValueError("every env reset; nothing to measure")
+  steps = min(len(speed), max(1, round(window_s / step_dt)))
+  return float(speed[-steps:, keep].mean())
+
+
+def configure_slope(env_cfg: Any, slope_deg: float | None) -> None:
+  """Put every env on a pitch of `slope_deg` with no cross slope, or leave it.
+
+  Adds the `slope_gravity` startup event, or replaces its params if the task
+  has one (the Slope task's own draw). Positive is uphill along the start
+  heading.
+  """
+  if slope_deg is None:
+    return
+  params = {
+    "pitch_range_deg": (slope_deg, slope_deg),
+    "cross_range_deg": (0.0, 0.0),
+    "flat_share": 0.0,
+  }
+  term = env_cfg.events.get("slope_gravity")
+  if term is not None:
+    term.params = {**term.params, **params}
+    return
+  env_cfg.events["slope_gravity"] = EventTermCfg(
+    mode="startup", func=mdp.slope_gravity, params=params
+  )
+
+
 def configure_drag(env_cfg: Any, wheel_drag: float | None) -> None:
   """Pin the wheel drag at `wheel_drag` times nominal, or leave it (None).
 
@@ -182,7 +249,17 @@ def main() -> None:
     default=None,
     help="pin the wheel drag at this many times nominal in every env",
   )
+  ap.add_argument(
+    "--slope-deg",
+    type=float,
+    default=None,
+    help="ride every env on this pitch in degrees (positive is uphill)",
+  )
   args = ap.parse_args()
+
+  def configure(cfg: Any) -> None:
+    configure_drag(cfg, args.wheel_drag)
+    configure_slope(cfg, args.slope_deg)
 
   raw, env, policy = load_policy(
     args.task,
@@ -191,7 +268,7 @@ def main() -> None:
     num_envs=args.envs,
     seed=args.seed,
     yaw_rate=args.yaw_rate,
-    configure=lambda cfg: configure_drag(cfg, args.wheel_drag),
+    configure=configure,
   )
   term = raw.command_manager.get_term("twist")
   board = raw.scene["board"]
@@ -206,7 +283,8 @@ def main() -> None:
 
   obs = env.get_observations()
   obs = obs[0] if isinstance(obs, tuple) else obs
-  pos, yaw = [], []
+  pos, yaw, speed = [], [], []
+  slide_cm = np.zeros(args.envs)
   p, y = snapshot()
   pos.append(p)
   yaw.append(y)
@@ -226,11 +304,22 @@ def main() -> None:
       p, y = snapshot()
       pos.append(p)
       yaw.append(y)
+      if k < ride_steps:
+        # Board speed along its own heading.
+        v = quat_apply_inverse(
+          yaw_quat(board.data.root_link_quat_w), board.data.root_link_lin_vel_w
+        )[:, 0]
+        speed.append(v.cpu().numpy().copy())
+      if k == ride_steps - 1:
+        slide_cm = 100.0 * board_slide(raw).cpu().numpy()
 
   row = summarise(np.stack(pos), np.stack(yaw), ride_steps, raw.step_dt, keep)
+  row.update(slide_stats(slide_cm, keep))
+  row["ride_m_per_s_end"] = end_speed(np.stack(speed), raw.step_dt, keep)
   out = {"stick": args.yaw_rate, "resets": int((~keep).sum())}
   out.update({k: round(v, 3) if isinstance(v, float) else v for k, v in row.items()})
   out["wheel_drag"] = args.wheel_drag
+  out["slope_deg"] = args.slope_deg
   print(json.dumps(out))
 
 
