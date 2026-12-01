@@ -143,6 +143,9 @@ requests one A40/L40S GPU with four CPUs and 16 GB for a 60-minute slice, and
 archives completed checkpoints atomically outside scratch. It does not requeue
 or advance stages automatically. That allocation is not a completion-time claim.
 
+For source packaging, transfer, submission and checkpoint resume, follow
+[the Sherlock training guide](sherlock/BOARD_TRAINING.md).
+
 ## Controller-button validation still required
 
 The simulation controller maintains the mount's four-frame history and an
