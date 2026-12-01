@@ -5,8 +5,18 @@ controller lives in [pupper_gait_deploy](https://github.com/cs123-stanford/puppe
 `pupper_mount.patch` supplies the companion changes, including the launch helper.
 It is based on companion commit `70df56dd47e98195b7d51fe7ff7194a2581b0e0d`.
 
-No qualified learned mounting weights ship with this integration. The new
-contract-3 reference/residual path can run an **untrained scripted mounting
+**No qualified learned mounting weights ship with this integration.** The current
+[board-aware contract-4 policy](../BOARD_MOUNT.md) receives simulated board pose
+and foot support, with four 67-value frames and direct joint targets. Sherlock
+job **54270636** was allocated on `owners` for the first fixed-board settle stage
+(500 iterations, 2,048 worlds); no training result is available yet. The companion
+accepts only `floor_free` exports for pairing, and its **ROS launcher refuses
+contract-4 activation** because the board estimator/subscriber is absent.
+Read-only validation does not bypass that restriction. See
+[MOUNT_BOARD_AWARE.md](MOUNT_BOARD_AWARE.md) for the separate simulation controller,
+independent rider history and required ten-second v6 and v13 retention tests.
+
+The prior contract-3 reference/residual path can run an **untrained scripted mounting
 baseline**. In one nominal simulation, that baseline passed mounting and the
 actual C++ transition to the **learned v6 rider**: physical completion and fresh
 simulated L1 at 13.68 s, RIDING at 14.18 s, neutral commands armed at 14.52 s, and
@@ -39,11 +49,14 @@ learned audits failed. The historical retained count omits the individual safety
 intersection: **16 retained trials is not 16 strict physical passes**. No weights
 are qualified, and an unchanged repeat is not selected.
 
-The current repair adds training-only measured-joint-limit failure at `1e-4` rad
+The training-constraint repair adds measured-joint-limit failure at `1e-4` rad
 outside physical bounds, before success evaluation, using the existing -10
-failure cost. Evaluation is unchanged; new audit fields report strict per-trial
-physical acceptance explicitly. The repair has not had a GPU pilot and changes
-neither the controller contract nor published reference v1. See
+failure cost during training. Physical criteria remain unchanged; new audit fields
+report strict per-trial acceptance explicitly. The reference-residual recipe has
+not had a follow-up GPU pilot, and its published reference v1 is unchanged.
+The corrected partial-reset auditor preserves surviving worlds' actuator-delay
+state, so old multiworld trajectories are not exactly comparable to new audits.
+Historical single-world results are unaffected. See
 [MOUNT.md](../MOUNT.md) and the companion
 [nominal handoff evidence](MOUNT_REFERENCE.md#nominal-scripted-baseline-evidence)
 for the measured scope and remaining limits.
@@ -76,17 +89,18 @@ The complete ROS build has not been validated by the laptop host tests.
 
 ## Contracts and timing preflight
 
-The companion supports both legacy full-action mounting and the new reference
-plus residual interface:
+The companion distinguishes three mounting interfaces:
 
-| Mounting mode | `contract_version` | `mount_skill.schema_version` | Reference |
+| Mounting mode | `contract_version` | `mount_skill.schema_version` | Input and reference |
 | --- | --- | --- | --- |
 | Legacy | `2` | `1` | Existing zero-offset gait reference |
 | Reference plus residual | `3` | `2` | `mount_reference.version: 1` |
+| Board-aware simulation | `4` | `3` | 67 × 4 oldest-first; `board_aware_mount.version: 1`; no reference |
 
-The paired v6/v13 rider retains its existing contract. Contract 3 is accepted in
-the paired mounting slot, not as a standalone rider. Its fixed table requires
-50 Hz policy inference. The stock `update_rate: 520` with `repeat_action: 10`
+The paired v6/v13 rider retains its existing contract. Mount contracts occupy
+the paired mounting slot, not the standalone rider slot. Contract 4 accepts only
+free-board floor-stage artifacts and remains simulation-only. Contracts 3 and 4
+require 50 Hz policy inference. The stock `update_rate: 520` with `repeat_action: 10`
 means 52 Hz and **fails** read-only preflight. The launcher does not change the
 shared controller rate or resample the reference automatically.
 
@@ -111,8 +125,9 @@ python3 skateboard/deploy/launch_mount.py \
 
 `--check` makes no ROS calls and changes no files. Omitting `--base-config`
 checks the companion checkout's configuration; its stock 52 Hz setting is
-expected to reject a contract-3 pair. A successful check validates files and
-numeric configuration only. No mounting candidate is ready for robot operation
+expected to reject contract-3 and contract-4 pairs. A successful check validates
+files and numeric configuration only; actual contract-4 ROS launch remains
+refused without its estimator. No mounting candidate is ready for robot operation
 on the evidence above. The companion guide describes launch behavior for later
 qualified pairs; the helper uses a temporary session configuration and refuses
 an existing controller stack instead of stopping it.
@@ -122,7 +137,8 @@ The intended workflow after qualification is:
 1. Use **X** to walk and align Pupper beside the board, then centre the sticks.
 2. Press **Square** to activate mounting.
 3. At READY, inspect the feet and make a **fresh L1 press** to transition to
-   the rider. READY is a proprioceptive estimate, not proof of deck contact.
+   the rider. READY does not establish the full physical goal; contract 4 adds
+   intended-support checks to the older proprioceptive readiness criteria.
 4. Centre the sticks before driving. **Right-stick press** remains the e-stop.
 
 See [MOUNT_HANDOFF.md](MOUNT_HANDOFF.md) for policy contracts, startup timing,

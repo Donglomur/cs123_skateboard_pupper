@@ -1,10 +1,17 @@
 # Teleoperate beside the board, then mount
 
 The mounting target is **left feet on the deck, right feet on the floor**, with a
-separate confirmation before transfer to the existing split rider. A learned
-actor that approximated a successful demonstration drifted before first deck
-contact. The new `mount-reference` task preserves that demonstrated motion as a
-fixed joint reference and learns a residual correction around it.
+separate confirmation before transfer to the existing split rider. Current work
+uses a [board-aware policy and reverse curriculum](BOARD_MOUNT.md): contract 4
+observes simulated board pose/support and issues direct joint targets. Sherlock
+job **54270636** was allocated on `owners` for 500 `settle_fixed` iterations with 2,048
+worlds from frozen source `7e1405d`; no training result is available yet. Full-floor
+mounting and button-triggered transfer to both v6 and v13 remain unqualified.
+
+This page preserves the earlier legacy and `mount-reference` interfaces. The
+reference task was introduced after a learned approximation of the demonstration
+drifted before first deck contact; it preserves the motion as a fixed joint
+reference with learned residual corrections.
 
 **There are no qualified learned mounting weights.** A zero-residual actor runs
 the scripted reference. Its successful simulation replays establish a baseline
@@ -19,6 +26,7 @@ operation remain unestablished.
 
 | Candidate and condition | Result | What it establishes |
 |---|---|---|
+| Board-aware contract 4, current fixed-board settle stage | Job 54270636 allocated; no result yet | Native preflight only; no stage, full-mount or rider-handoff qualification |
 | Zero-residual reference, nominal floor start | Physical and guard proxy PASS at 13.66 s; retained through 15 s | Exact replay of the scripted teacher |
 | Same baseline, nominal physics after a corrected 1 s HOME hold | Physical and guard proxy PASS at 13.66 s; retained through 15 s | Correct reference activation and measured-history initialization |
 | Frozen scripted teacher, four randomized development starts | 0/4 complete | Nominal feasibility does not provide randomized robustness |
@@ -177,7 +185,7 @@ FORCE_CPU=1 uv run --no-dev --extra cpu python skateboard/tools/render_mount.py 
 The renderer preserves the initial and terminal pre-reset frames. A successful
 zero-residual video must be described as a **scripted demonstration**.
 
-## Completed residual pilot and selected repair
+## Completed residual pilot and training-constraint repair
 
 The v5 pilot completed on an L40S in **12 min 03 s**. It used source revision
 `81e2f9a`, 32 critic-only calibration updates followed by 160 PPO actor updates,
@@ -222,7 +230,7 @@ and a torque-saturated sample fraction at most 5%; readiness remains separate.
 These fields add visibility without changing existing metrics, thresholds,
 batch verdicts or evaluation dynamics.
 
-The selected repair makes **actual joint-limit crossing a training failure**.
+The subsequent repair makes **actual joint-limit crossing a training failure**.
 The training entry point installs `mount_joint_limit_violation` for all four
 mounting stages, with no new CLI switch: measured joint position below the
 physical lower bound minus `1e-4` rad, or above the upper bound plus `1e-4` rad,
@@ -236,11 +244,12 @@ separately so old v5 weights are not credited with the new objective.
 Nominal diagnosis found physical overshoot despite in-bounds issued targets;
 tightening the target clamp would not address the observed training mismatch.
 Its terminal longitudinal error was also 62.47 mm against the 40 mm bound, a
-separate reason for zero dwell. The constraint repair has **not had a GPU pilot**
-and does not claim to solve that endpoint error. No new training job is queued.
+separate reason for zero dwell. There has been no follow-up GPU pilot of this
+reference-residual recipe, and the constraint repair does not claim to solve its
+endpoint error. Current training uses the separate [board-aware curriculum](BOARD_MOUNT.md).
 
-Future training must preserve both nominal and HOME-held combined passes and
-compare strict per-trial physical acceptance on the same 64 development starts,
+Any future reference-residual training must preserve both nominal and HOME-held
+combined passes and compare strict per-trial physical acceptance on the same 64 development starts,
 recording guard results and failure types separately. Input exports must pass
 CPU/CUDA replay gates before training. The Slurm entry point remains
 [sherlock/submit_mount.sh](sherlock/submit_mount.sh); a new experiment requires a
@@ -259,8 +268,9 @@ not board detection or approach planning.
 
 The companion workflow provides Square to request mounting, a fresh L1 press
 after READY to confirm rider transfer, neutral-stick gating and the existing
-e-stop. Its automatic handoff option remains disabled by default. Readiness
-alone does not observe board contact, and frozen-but-finite motor feedback still
+e-stop. Its automatic handoff option remains disabled by default. Legacy/reference
+proprioceptive readiness does not observe board contact; contract 4 adds intended
+support checks. Frozen-but-finite motor feedback still
 needs an upstream timestamp/watchdog.
 
 Contract version 3 requires **50 Hz policy inference**. The stock controller

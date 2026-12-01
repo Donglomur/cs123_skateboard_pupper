@@ -1,8 +1,8 @@
 diff --git a/README.md b/README.md
-index c355e0f..d2d1303 100644
+index c355e0f..6c1214a 100644
 --- a/README.md
 +++ b/README.md
-@@ -63,6 +63,20 @@ re-activates the last controller.
+@@ -63,6 +63,26 @@ re-activates the last controller.
  The square controller only spawns once a `test_policy.json` has been
  installed, so a fresh robot boots clean before your first deploy.
  
@@ -20,10 +20,16 @@ index c355e0f..d2d1303 100644
 +compatible base configuration: the current 520/10 = 52 Hz configuration fails
 +even the read-only `--check`. The launcher does not retime it automatically.
 +
++The separate [board-aware mount contract](docs/MOUNT_BOARD_AWARE.md) uses a
++67×4 oldest-first actor and a C++ host controller for simulation of the button
++handoff. Contract 4 requires board pose and qualified support data. Hardware
++launch is refused because this repository has no corresponding ROS sensor
++provider; interface checks and host tests are not physical qualification.
++
  ## How the controller reads a policy
  
  The policy JSON is self-describing: the controller reads the network weights,
-@@ -79,6 +93,9 @@ and the observation frame layout (an ordered list of named components —
+@@ -79,6 +99,9 @@ and the observation frame layout (an ordered list of named components —
  - **`gait_reference`** — for policies that track a phase-clocked reference
    gait, the controller reproduces the reference from tables in the JSON and
    feeds the policy the same 12-dim offset it saw in training.
@@ -33,7 +39,7 @@ index c355e0f..d2d1303 100644
  - **`trick` + `motion`** — trick policies from pupper-mjlab's tracking task
    (`export_trick.py`) carry their reference motion: the controller plays it
    on the wall clock once the policy has faded in (frame 0 before, the last
-@@ -118,6 +135,8 @@ keep loading unchanged — that is what the triangle and circle slots run.
+@@ -118,6 +141,8 @@ keep loading unchanged — that is what the triangle and circle slots run.
  - `config.yaml` / `launch.py` — controller instances, button map, teleop.
  - `install.py` — copies everything into the monorepo and rebuilds.
  - `download_policy.py` — fetch + validate a policy from a W&B run.
@@ -42,7 +48,7 @@ index c355e0f..d2d1303 100644
  - `policies/` — the shipped policies: `default_policy.json` (X),
    `legacy_walk_policy.json` (triangle), `three_legged_policy.json` (circle);
    your deploy lands here as `test_policy.json`.
-@@ -143,10 +162,12 @@ review and produces a policy being fed an input it has never seen.
+@@ -143,10 +168,12 @@ review and produces a policy being fed an input it has never seen.
  
  ## Notes and gotchas
  
@@ -75,6 +81,118 @@ index 38dfa1e..26adccf 100644
  
      gain_multiplier: 1.0
      estop_kd: 0.1
+diff --git a/docs/MOUNT_BOARD_AWARE.md b/docs/MOUNT_BOARD_AWARE.md
+new file mode 100644
+index 0000000..35bb43b
+--- /dev/null
++++ b/docs/MOUNT_BOARD_AWARE.md
+@@ -0,0 +1,106 @@
++# Board-aware mounting: contract 4
++
++This separate simulation controller pairs a direct board-aware mount actor
++with a contract-2 v6 or v13 rider. It supplies no hardware camera, pose/contact
++estimator, or ROS board-data subscriber. The ROS controller and launcher refuse
++actual contract-4 activation. Read-only validation establishes interface
++compatibility only.
++
++## Fixed interface
++
++The mount export declares `contract_version: 4`, `mount_skill.schema_version: 3`
++and the exact version-1 `board_aware_mount` block. Four 67-value frames are
++stacked **oldest first** for 268 inputs. JSON weights retain native training
++history order; initial history repeats the first measured frame. The network
++is 512/256/128 ELU followed by twelve linear outputs.
++
++| Indices | Values |
++| --- | --- |
++| 0–2 | Body angular velocity × 0.25 |
++| 3–5 | Projected gravity in robot body coordinates |
++| 6–17 | Joint positions relative to HOME |
++| 18–29 | Joint velocities × 0.05 |
++| 30–41 | Previous effective HOME-relative joint command |
++| 42–44 | Deck **body origin** in robot root-link body coordinates |
++| 45–50 | Relative deck rotation's first two columns, column major |
++| 51–62 | Foot positions in robot body coordinates, FR/FL/BR/BL |
++| 63–66 | Qualified supports: LF deck, LB deck, RF floor, RB floor |
++
++There is no phase, reference table, or command input. Top-level
++`gait_reference`, `mount_reference`, `command_clip` and `heading_hold` blocks
++are forbidden. Direct actions produce
++`target = clip(HOME + 0.75 * action, joint_limits)`. Feedback is
++`(issued_target - HOME) / 0.75`, after clipping and external target blending,
++before encoder-bias compensation and motor delay. An explicit commit confirms
++that the prepared target was issued; feedback is not a delayed realized target.
++
++Metadata explicitly names simulator deck-body pose, unbiased joint position,
++link kinematics, and load-bearing plus geometry support sources. It does not
++imply equivalent hardware measurements exist. Pair validation accepts only
++`floor_free`, `full_floor_start: true`, and `fixed_board: false`. Partial-start
++and fixed-board curriculum artifacts are rejected. Legacy contract-2/schema-1
++and contract-3/schema-2 behavior remains separate.
++
++## Host button workflow
++
++The C++ host controller owns activation, freshness checks, histories, hold/fade,
++the existing guard, fresh L1 confirmation and target blending. Python supplies
++one already sampled measurement and actual network inference. It does not
++reimplement these transitions.
++
++The registered startup protocol is one second of physical HOME settling, then
++Square captures measured joint positions. A two-second measured-target hold
++uses `kp=7.5, kd=0.25`. First inference then starts both the mount's original
++fifteen-second deadline and a two-second physical-target fade at
++`kp=5.5, kd=0.25`. Inference and deadline continue during fade. The first mount
++history repeats the current measured frame with held-target feedback. Training
++metadata `reset_action_feedback: zero_home_command` does not authorize zeroing
++that effective runtime feedback.
++
++Finite, nonfuture pose and support timestamps at most 100 ms old are required
++from activation through the rider blend. Invalid data, E-stop, reversed clocks,
++incomplete command commits and timeout latch a fault; the caller stops the
++trial without automatic retry. IMU and joystick freshness remain required while
++riding. The legacy rider no longer consumes board features after the blend.
++
++A separate neutral 20×48 rider history is collected from measured
++proprioception throughout hold and mount. It repeats the first measured frame
++initially, then retains actual recent samples. Handoff remaps every frame into
++the selected rider's default/action coordinates and clears all reference
++blocks. Four mount frames are never relabeled as twenty rider frames. The
++current target is latched; real rider inference begins on the switch tick,
++and a 0.5-second blend starts with exactly that latched target. Command arming
++requires a new 0.3-second neutral-stick dwell.
++
++For contract 4, all four geometry-qualified support flags must be true alongside
++the existing proprioceptive criteria and completed fade before readiness dwell
++can accumulate. Support loss resets that dwell or faults an ongoing blend.
++This adds contact evidence without proving full alignment. L1 must be a fresh
++press after the preceding tick was READY. Early presses and buttons held through
++activation cannot confirm. Simulation additionally uses
++unchanged physical placement criteria and uninterrupted 1.5-second dwell as
++the simulated operator's evidence. Proprioceptive readiness alone cannot
++verify deck contact.
++
++## Timing and evidence
++
++Contract 4 requires 50 Hz inference. Stock 520 Hz / repeat 10 equals 52 Hz and
++fails preflight. An explicitly supplied 500/10 base config is numerically
++compatible, not proof of ROS cadence or rider timing. Nothing is silently
++retimed. The host requires consecutive 20 ms samples; gaps cannot count toward
++stability dwell. Its exposed command path is neutral-only, even after the
++guard's command-armed state; this does not implement general gamepad steering.
++
++The rider shadow history uses the same already sampled proprioception as the
++board-aware actor, preserving raw angular values before the mount's ×0.25
++scaling. The sensor tap runs after the canonical provider's configured IMU
++latency operation and adds no sampler. Each registered trial pins that final
++configuration. This does not establish equivalence to the rider's training
++sensor-noise or latency distribution.
++
++Host unit checks do not step a physical simulator. Each physical run needs a
++registered frozen actor and budget. The final endpoint preserves the mount
++deadline and requires **ten seconds after RIDING**, actual v6 or v13 weights,
++all support/alignment predicates, actual joint-limit checks and saturation
++checks. Three-second retention and earlier scripted-reference results cannot
++qualify this new policy. No board-aware physical or hardware success is claimed.
 diff --git a/docs/MOUNT_HANDOFF.md b/docs/MOUNT_HANDOFF.md
 new file mode 100644
 index 0000000..38b9eee
@@ -507,13 +625,20 @@ index 0000000..5170c86
 +environment. Keep hardware qualification separate from the version and hash
 +checks.
 diff --git a/download_policy.py b/download_policy.py
-index 064a394..cd644b6 100755
+index 064a394..84c91ae 100755
 --- a/download_policy.py
 +++ b/download_policy.py
-@@ -135,6 +135,12 @@ def fetch(run_path: str, file_name: str, dest_dir: Path) -> Path:
+@@ -135,6 +135,19 @@ def fetch(run_path: str, file_name: str, dest_dir: Path) -> Path:
  def validate(path: Path) -> dict:
    """Check the deploy contract, and report what the controller will do with it."""
    policy = json.loads(path.read_text())
++  if policy.get("contract_version") == 4 or "board_aware_mount" in policy:
++    raise SystemExit(
++      "Board-aware mounting policies support read-only paired validation only: "
++      "launch_mount.py --mount <mount.json> --rider <rider.json> --check. "
++      "The hardware ROS board-pose/contact observation provider is not implemented or qualified; "
++      "these policies cannot be installed as standalone student policies."
++    )
 +  if policy.get("contract_version") == 3 or "mount_reference" in policy:
 +    raise SystemExit(
 +      "Reference/residual mounting policies require the paired launcher: "
@@ -524,10 +649,10 @@ index 064a394..cd644b6 100755
    # Fail with something readable if this is not a policy at all. Downloading the
    # wrong file used to surface as a KeyError from the middle of validation, which
 diff --git a/install.py b/install.py
-index 841fb09..ca21257 100755
+index 841fb09..691e53d 100755
 --- a/install.py
 +++ b/install.py
-@@ -57,6 +57,21 @@ def file_mappings(monorepo: Path) -> list[tuple[Path, Path, str]]:
+@@ -57,6 +57,26 @@ def file_mappings(monorepo: Path) -> list[tuple[Path, Path, str]]:
        pkg / "include" / "neural_controller" / "trick_motion.hpp",
        "Trick reference motion + relative-orientation math (new header)",
      ),
@@ -546,10 +671,15 @@ index 841fb09..ca21257 100755
 +      pkg / "include" / "neural_controller" / "mount_reference.hpp",
 +      "Versioned one-shot mount reference, target composition and table integrity",
 +    ),
++    (
++      REPO / "src" / "mount_board_aware.hpp",
++      pkg / "include" / "neural_controller" / "mount_board_aware.hpp",
++      "Board-aware host controller and observation/history helpers (no ROS sensor provider)",
++    ),
      (
        REPO / "src" / "neural_controller.hpp",
        pkg / "include" / "neural_controller" / "neural_controller.hpp",
-@@ -87,6 +102,26 @@ def file_mappings(monorepo: Path) -> list[tuple[Path, Path, str]]:
+@@ -87,6 +107,36 @@ def file_mappings(monorepo: Path) -> list[tuple[Path, Path, str]]:
        pkg / "test" / "test_command_filter.cpp",
        "Command filter / heading hold / obs_spec test",
      ),
@@ -569,6 +699,16 @@ index 841fb09..ca21257 100755
 +      "Mount reference clock, target composition and history tests",
 +    ),
 +    (
++      REPO / "test" / "test_mount_board_aware.cpp",
++      pkg / "test" / "test_mount_board_aware.cpp",
++      "Board-aware frame, freshness, button state and target/history host tests",
++    ),
++    (
++      REPO / "test" / "test_board_aware_policy_contract.cpp",
++      pkg / "test" / "test_board_aware_policy_contract.cpp",
++      "Strict board-aware mount and legacy rider policy-pair tests",
++    ),
++    (
 +      REPO / "test" / "mount_reference_golden.json",
 +      pkg / "test" / "mount_reference_golden.json",
 +      "Python/C++ one-shot reference arithmetic golden data",
@@ -576,7 +716,7 @@ index 841fb09..ca21257 100755
      (
        REPO / "test" / "gait_golden.json",
        pkg / "test" / "gait_golden.json",
-@@ -127,6 +162,11 @@ def file_mappings(monorepo: Path) -> list[tuple[Path, Path, str]]:
+@@ -127,6 +177,11 @@ def file_mappings(monorepo: Path) -> list[tuple[Path, Path, str]]:
        launch / "test_policy.json",
        "The deployed student policy loaded by neural_controller_student (square)",
      ),
@@ -588,7 +728,7 @@ index 841fb09..ca21257 100755
    ]
  
  
-@@ -147,9 +187,10 @@ def install(monorepo: Path, dry_run: bool) -> bool:
+@@ -147,9 +202,10 @@ def install(monorepo: Path, dry_run: bool) -> bool:
        if source.name in (
          "default_policy.json",
          "test_policy.json",
@@ -673,15 +813,16 @@ index 3d4a574..d326f4c 100644
  
 diff --git a/launch_mount.py b/launch_mount.py
 new file mode 100644
-index 0000000..a6bdcf3
+index 0000000..20c9143
 --- /dev/null
 +++ b/launch_mount.py
-@@ -0,0 +1,236 @@
+@@ -0,0 +1,279 @@
 +#!/usr/bin/env python3
 +"""Validate a mount/rider pair and launch the gamepad stack once.
 +
 +--check and --help do not launch ROS, install anything, or change files.
-+Normal mode starts the standard stack with every policy controller inactive.
++Contract-4 board-aware policies support --check only; hardware launch is disabled.
++For supported contracts, normal mode starts the stack with all controllers inactive.
 +Square starts mounting; a fresh L1 press after readiness confirms the rider.
 +"""
 +
@@ -704,6 +845,16 @@ index 0000000..a6bdcf3
 +
 +REPO = Path(__file__).resolve().parent
 +STUDENT = "neural_controller_student"
++BOARD_AWARE_LAUNCH_REFUSAL = (
++  "Board-aware contract 4 is check-only: no implemented, qualified ROS observation provider "
++  "supplies synchronized deck_body pose in the full root_link_body frame, foot kinematics, "
++  "and geometry-qualified load-bearing support flags. Use --check; hardware launch is disabled."
++)
++
++
++def is_board_aware_policy(policy: dict) -> bool:
++  """Catch declared board actors and malformed metadata mixtures before ROS calls."""
++  return policy.get("contract_version") == 4 or "board_aware_mount" in policy
 +
 +
 +def load_config(path: Path) -> dict:
@@ -794,6 +945,31 @@ index 0000000..a6bdcf3
 +          + "actual ROS cadence and physical startup remain unqualified. Phase advances per inference; no resampling.")
 +
 +
++def board_aware_timing_report(base: dict, mount: dict) -> str | None:
++  if mount.get("contract_version") != 4:
++    return None
++  try:
++    rate = float(base["controller_manager"]["ros__parameters"]["update_rate"])
++    repeat = base[STUDENT]["ros__parameters"]["repeat_action"]
++  except (KeyError, TypeError, ValueError) as exc:
++    raise ValueError("board-aware mounting requires update_rate and repeat_action in the selected config") from exc
++  if type(repeat) is not int or not math.isfinite(rate) or rate <= 0 or repeat <= 0:
++    raise ValueError("board-aware mounting requires a positive controller rate and repeat_action")
++  nominal = rate / repeat
++  period = mount["board_aware_mount"]["sample_period_s"]
++  expected = 1.0 / period
++  if abs(nominal - expected) > 1e-6:
++    raise ValueError(
++      f"board_aware_mount.sample_period_s={period:g} requires {expected:g} Hz inference, "
++      f"but selected config declares update_rate={rate:g} / repeat_action={repeat} = {nominal:g} Hz. "
++      "Supply an explicitly reviewed compatible base config; no rate is changed automatically."
++    )
++  return (
++    f"Board-aware timing: policy {expected:g} Hz; configured nominal inference {nominal:g} Hz. "
++    "Nominal rates match; this read-only comparison does not enable hardware execution."
++  )
++
++
 +def require_reference_support(prefix: Path) -> None:
 +  try:
 +    compiled = (prefix / "lib/libneural_controller.so").read_bytes()
@@ -868,6 +1044,8 @@ index 0000000..a6bdcf3
 +  try:
 +    mount_path, rider_path = args.mount.resolve(strict=True), args.rider.resolve(strict=True)
 +    mount, rider = read_policy(mount_path), read_policy(rider_path)
++    if not args.check and any(is_board_aware_policy(policy) for policy in (mount, rider)):
++      raise ValueError(BOARD_AWARE_LAUNCH_REFUSAL)
 +    # Check mode deliberately needs neither ROS nor the robot filesystem.
 +    prefix = None if args.check else installed_prefix()
 +    base_path = args.base_config or (
@@ -875,7 +1053,8 @@ index 0000000..a6bdcf3
 +    )
 +    base = load_config(base_path)
 +    validate_mount_pair(mount, rider, base[STUDENT]["ros__parameters"]["joint_names"])
-+    timing = reference_timing_report(base, mount)
++    board_aware = mount.get("contract_version") == 4
++    timing = board_aware_timing_report(base, mount) if board_aware else reference_timing_report(base, mount)
 +    print(f"Validated mount: {mount_path}\nValidated rider: {rider_path}\nBase config: {base_path}")
 +    print("Contract validation does not qualify mounting behavior or confirm deck contact.")
 +    if timing:
@@ -884,7 +1063,11 @@ index 0000000..a6bdcf3
 +        require_reference_support(prefix)
 +    if not mount["mount_skill"]["hardware_qualified"]:
 +      print("Mount metadata: hardware_qualified=false (provisional).")
-+    print("Handoff: " + ("automatic estimated readiness (experimental)" if args.auto_handoff else "fresh L1 after estimated readiness"))
++    if board_aware:
++      print("Board-aware history: native 67-value frames x 4, oldest_first; JSON history is not reversed.")
++      print(BOARD_AWARE_LAUNCH_REFUSAL)
++    else:
++      print("Handoff: " + ("automatic estimated readiness (experimental)" if args.auto_handoff else "fresh L1 after estimated readiness"))
 +    if args.check:
 +      print("Check complete. No ROS processes started and no files changed.")
 +      return 0
@@ -915,10 +1098,10 @@ index 0000000..a6bdcf3
 +  raise SystemExit(main())
 diff --git a/mount_policy_validation.py b/mount_policy_validation.py
 new file mode 100644
-index 0000000..874b8e0
+index 0000000..941c270
 --- /dev/null
 +++ b/mount_policy_validation.py
-@@ -0,0 +1,353 @@
+@@ -0,0 +1,482 @@
 +"""Read-only prelaunch mirror of src/mount_policy_contract.hpp.
 +
 +Passing this contract makes the two policies' observations and actuator targets
@@ -1006,14 +1189,15 @@ index 0000000..874b8e0
 +        raise ValueError(f"{path}: {error}") from error
 +
 +
-+def _dense_network(policy: dict, role: str) -> None:
++def _dense_network(policy: dict, role: str, input_size: int = 960,
++                   float32_weights: bool = False) -> None:
 +    shape = policy["in_shape"]
 +    _require(isinstance(shape, list) and len(shape) == 2 and shape[0] is None,
-+             f"{role}.in_shape must be [null, 960]")
-+    _integer(shape[1], 960, f"{role}.in_shape[1]")
++             f"{role}.in_shape must be [null, {input_size}]")
++    _integer(shape[1], input_size, f"{role}.in_shape[1]")
 +    layers = policy["layers"]
 +    _require(isinstance(layers, list) and bool(layers), f"{role}.layers must not be empty")
-+    previous = 960
++    previous = input_size
 +    for index, layer in enumerate(layers):
 +        where = f"{role}.layers[{index}]"
 +        _require(isinstance(layer, dict), f"{where} must be an object")
@@ -1037,9 +1221,13 @@ index 0000000..874b8e0
 +            _require(isinstance(row, list) and len(row) == width,
 +                     f"{where} weight row does not match its output shape")
 +            for value in row:
-+                _number(value, f"{where} weight")
++                numeric = _number(value, f"{where} weight")
++                if float32_weights:
++                    _require(abs(numeric) <= _FLOAT32_MAX, f"{where} weight must remain finite as float32")
 +        for value in bias:
-+            _number(value, f"{where} bias")
++            numeric = _number(value, f"{where} bias")
++            if float32_weights:
++                _require(abs(numeric) <= _FLOAT32_MAX, f"{where} bias must remain finite as float32")
 +        previous = width
 +    _require(previous == 12, f"{role} network must produce twelve actions")
 +    _require(layers[-1]["activation"] == "", f"{role} final layer must have a linear output")
@@ -1057,6 +1245,64 @@ index 0000000..874b8e0
 +    for position in ("front", "back") for side in ("r", "l") for joint in (1, 2, 3)
 +]
 +_FLOAT32_MAX = 3.4028234663852886e38
++
++_BOARD_COMPONENTS = [
++    ("body_angular_velocity", 3), ("projected_gravity", 3),
++    ("joint_position_relative_home", 12), ("joint_velocity", 12),
++    ("previous_issued_action", 12), ("deck_position_body", 3),
++    ("deck_rotation_columns", 6), ("foot_positions_body", 12), ("support_flags", 4),
++]
++
++
++def board_aware_mount_metadata() -> dict:
++    """Pure-stdlib mirror of the version-1 simulator observation/action schema."""
++    offset = 0
++    components = []
++    for name, size in _BOARD_COMPONENTS:
++        scale = 0.25 if name == "body_angular_velocity" else 1.0
++        if name == "joint_velocity":
++            scale = 0.05
++        components.append({"name": name, "offset": offset, "size": size, "scale": scale})
++        offset += size
++    return {
++        "version": 1,
++        "frame_size": 67,
++        "history_length": 4,
++        "frame_order": "oldest_first",
++        "history_reset": "repeat_first",
++        "sample_period_s": 0.02,
++        "frame_clip": [-100.0, 100.0],
++        "components": components,
++        "joint_names": _MOUNT_JOINT_NAMES.copy(),
++        "foot_site_names": [f"leg_{position}_{side}_3_foot_site"
++                            for position in ("front", "back") for side in ("r", "l")],
++        "support_order": ["front_left_deck", "back_left_deck", "front_right_ground", "back_right_ground"],
++        "robot_frame": "root_link_body",
++        "board_frame": "deck_body",
++        "rotation_encoding": "first_two_columns_column_major",
++        "quaternion_order": "wxyz",
++        "joint_position_source": "simulator_unbiased_joint_position",
++        "board_pose_source": "simulator_deck_body_pose",
++        "foot_position_source": "simulator_link_kinematics",
++        "support_source": "simulator_load_bearing_and_surface_geometry",
++        "action_type": "direct_joint_position_home_offset",
++        "action_scale": 0.75,
++        "action_feedback": "issued_clipped_target_before_encoder_bias_and_motor_delay",
++        "reset_action_feedback": "zero_home_command",
++        "hardware_qualified": False,
++    }
++
++
++def _exact_json(actual: Any, expected: Any) -> bool:
++    if type(actual) is not type(expected):
++        return False
++    if isinstance(expected, dict):
++        return actual.keys() == expected.keys() and all(
++            _exact_json(actual[key], value) for key, value in expected.items())
++    if isinstance(expected, list):
++        return len(actual) == len(expected) and all(
++            _exact_json(first, second) for first, second in zip(actual, expected))
++    return actual == expected
 +
 +
 +def _float32(value: float, where: str) -> float:
@@ -1108,9 +1354,73 @@ index 0000000..874b8e0
 +             "mount_reference.target_table_sha256 does not match the little-endian float32 target table")
 +
 +
++def _board_policy_contract(policy: dict, joint_names: list[str]) -> dict:
++    """Validate the simulation-only board-aware actor without adapting its inputs."""
++    skill = policy["mount_skill"]
++    _require(isinstance(skill, dict), "board-aware mount must declare mount_skill metadata")
++    _integer(skill["schema_version"], 3, "mount_skill.schema_version")
++    _require(skill["stage"] == "floor_free",
++             "board-aware mount_skill.stage must be floor_free; partial/fixed stages cannot launch")
++    _require(skill["entry"] == "manually_aligned_floor_stand",
++             "mount_skill.entry must be manually_aligned_floor_stand")
++    _require(skill["hardware_qualified"] is False,
++             "board-aware mount_skill.hardware_qualified must be false")
++    _require(skill["full_floor_start"] is True and skill["fixed_board"] is False,
++             "board-aware mount needs full_floor_start=true and fixed_board=false")
++    offset = skill["board_center_offset_m"]
++    _require(isinstance(offset, list) and len(offset) == 2,
++             "mount_skill.board_center_offset_m must contain two coordinates")
++    _require(all(_same(_number(value, "mount_skill.board_center_offset_m"), expected)
++                 for value, expected in zip(offset, [-0.01, 0.23])),
++             "board-aware mount needs the measured [-0.01, 0.23] m board offset")
++    _require(_same(_number(skill["deck_top_m"], "mount_skill.deck_top_m"), 0.103),
++             "mount_skill.deck_top_m must match the measured 0.103 m board")
++    _require(policy["use_imu"] is True and policy["control_orientation"] is False,
++             "board-aware mount requires use_imu=true and control_orientation=false")
++    _require(not any(key in policy for key in (
++        "command_clip", "heading_hold", "gait_reference", "mount_reference", "motion", "trick", "jump_slot")),
++        "board-aware mount cannot mix command filters, references or trick state")
++    _integer(policy["observation_history"], 4, "mount.observation_history")
++    _integer(policy["single_observation_size"], 67, "mount.single_observation_size")
++    spec = {"frame_order": "oldest_first", "history": 4,
++            "components": [{"name": name, "size": size} for name, size in _BOARD_COMPONENTS]}
++    _require(_exact_json(policy["obs_spec"], spec),
++             "board-aware mount needs the native oldest_first 67 x 4 observation specification")
++    _require(_exact_json(policy["board_aware_mount"], board_aware_mount_metadata()),
++             "board_aware_mount must match the exact version-1 observation/action metadata")
++    _require(type(joint_names) is list and joint_names == _MOUNT_JOINT_NAMES,
++             "board-aware mount requires canonical controller joint names")
++
++    defaults = _vector12(policy["default_joint_pos"], "mount.default_joint_pos")
++    scales = _vector12(policy["action_scale"], "mount.action_scale", allow_scalar=True)
++    lower = _vector12(policy["joint_lower_limits"], "mount.joint_lower_limits")
++    upper = _vector12(policy["joint_upper_limits"], "mount.joint_upper_limits")
++    kp, kd = _number(policy["kp"], "mount.kp"), _number(policy["kd"], "mount.kd")
++    _require(kp > 0 and kd >= 0, "mount gains must be kp > 0 and kd >= 0")
++    for default, expected, scale, low, high in zip(defaults, _MOUNT_HOME, scales, lower, upper):
++        _require(_float32(default, "mount default pose") == _float32(expected, "HOME default pose"),
++                 "board-aware mount default pose must equal canonical float32 HOME")
++        _require(scale == 0.75, "board-aware mount action scales must be exactly 0.75")
++        _require(low <= default <= high, "mount default pose must be inside joint limits")
++        _require(_float32(low, "lower joint limit") < _float32(high, "upper joint limit"),
++                 "board-aware joint limits must remain ordered as float32")
++
++    _dense_network(policy, "mount", input_size=268, float32_weights=True)
++    layers = policy["layers"]
++    _require(len(layers) == 4, "board-aware actor must have hidden widths 512, 256, 128 and twelve outputs")
++    for layer, width, activation in zip(layers, [512, 256, 128, 12], ["elu", "elu", "elu", ""]):
++        _require(layer["shape"][1] == width and layer["activation"] == activation,
++                 "board-aware actor must be 268 -> 512 ELU -> 256 ELU -> 128 ELU -> 12 linear")
++    return {"kp": kp, "kd": kd, "lower": lower, "upper": upper, "referenced": False, "board_aware": True}
++
++
 +def _policy_contract(policy: dict, joint_names: list[str], role: str, mounting: bool) -> dict:
 +    _require(isinstance(policy, dict), f"{role} policy must be an object")
 +    version = policy["contract_version"]
++    if mounting and type(version) is int and version == 4:
++        return _board_policy_contract(policy, joint_names)
++    _require("board_aware_mount" not in policy,
++             "board_aware_mount is only permitted in mount contract 4")
 +    _require(type(version) is int and version in ((2, 3) if mounting else (2,)),
 +             f"{role}.contract_version must be {'2 or 3' if mounting else '2'}")
 +    referenced = mounting and version == 3
@@ -1180,7 +1490,8 @@ index 0000000..874b8e0
 +
 +    _command_contract(policy, role, mounting)
 +    _dense_network(policy, role)
-+    return {"kp": kp, "kd": kd, "lower": lower, "upper": upper, "referenced": referenced}
++    return {"kp": kp, "kd": kd, "lower": lower, "upper": upper,
++            "referenced": referenced, "board_aware": False}
 +
 +
 +def _zero_gait_reference(policy: dict, joint_names: list[str], role: str,
@@ -1262,9 +1573,10 @@ index 0000000..874b8e0
 +                {**part, "name": "gait_reference"} if index == len(_COMPONENTS) - 1 else part
 +                for index, part in enumerate(source_spec["components"])
 +            ]}
-+        _require(_json_equal(source_spec, rider["obs_spec"]),
-+                 "observation specifications must match except the contract-3 reference component name"
-+                 if source["referenced"] else "observation specifications must match exactly")
++        if not source["board_aware"]:
++            _require(_json_equal(source_spec, rider["obs_spec"]),
++                     "observation specifications must match except the contract-3 reference component name"
++                     if source["referenced"] else "observation specifications must match exactly")
 +        _require(_same(source["kp"], target["kp"]) and _same(source["kd"], target["kd"]),
 +                 "mount and rider gains must match")
 +        _require(all(_same(a, b) for a, b in zip(source["lower"], target["lower"]))
@@ -1273,7 +1585,7 @@ index 0000000..874b8e0
 +    except (KeyError, IndexError, TypeError, ValueError, OverflowError, RecursionError) as error:
 +        raise ValueError(f"invalid mount/rider policy pair: {error}") from error
 diff --git a/src/CMakeLists.txt b/src/CMakeLists.txt
-index bb7794a..bcfe655 100644
+index bb7794a..0f21c85 100644
 --- a/src/CMakeLists.txt
 +++ b/src/CMakeLists.txt
 @@ -6,6 +6,10 @@ if(CMAKE_COMPILER_IS_GNUCXX OR CMAKE_CXX_COMPILER_ID MATCHES "Clang")
@@ -1293,7 +1605,7 @@ index bb7794a..bcfe655 100644
    endif()
 +
 +  # Pure host tests: no robot, ROS executor, or controller activation.
-+  foreach(mount_test mount_handoff mount_policy_contract mount_reference)
++  foreach(mount_test mount_handoff mount_policy_contract mount_reference mount_board_aware board_aware_policy_contract)
 +    if(EXISTS ${CMAKE_CURRENT_SOURCE_DIR}/test/test_${mount_test}.cpp)
 +      add_executable(test_${mount_test} test/test_${mount_test}.cpp)
 +      set_target_properties(test_${mount_test} PROPERTIES
@@ -1311,6 +1623,432 @@ index bb7794a..bcfe655 100644
  endif()
  
  ament_package()
+diff --git a/src/mount_board_aware.hpp b/src/mount_board_aware.hpp
+new file mode 100644
+index 0000000..5fed7e0
+--- /dev/null
++++ b/src/mount_board_aware.hpp
+@@ -0,0 +1,420 @@
++#pragma once
++
++#include "mount_handoff.hpp"
++#include "mount_reference.hpp"
++
++#include <array>
++#include <cmath>
++#include <limits>
++#include <stdexcept>
++#include <string>
++#include <utility>
++#include <vector>
++
++namespace neural_controller {
++
++constexpr std::size_t kBoardAwareFrameSize = 67;
++constexpr std::size_t kBoardAwareHistoryLength = 4;
++constexpr double kBoardAwareMaximumAge = 0.1;
++constexpr double kBoardAwareRotationTolerance = 1e-3;
++constexpr double kBoardAwareSamplePeriod = 0.02;
++constexpr double kBoardAwareSampleTolerance = 1e-6;
++using BoardAwareJoints = std::array<float, 12>;
++using BoardAwareFrame = std::array<float, kBoardAwareFrameSize>;
++using BoardAwareHistory = std::array<float, kBoardAwareFrameSize * kBoardAwareHistoryLength>;
++
++// Sources must share the monotonic clock used by prepare(). Stamps describe
++// measurement time, not callback arrival. Geometry is in the full robot root
++// body frame: the moving DECK body's link origin/axes, not the board axle root.
++// Support flags have mount_metrics semantics (load plus surface geometry),
++// ordered LF deck, LB deck, RF ground, RB ground. They are not contact guesses.
++struct BoardAwareInput {
++  std::array<float, 3> angular_velocity_body{};
++  std::array<float, 3> projected_gravity_body{};
++  // Supply float32(q - HOME) + sensor noise directly. Reconstructing absolute
++  // noisy q and subtracting HOME again would change rounding.
++  BoardAwareJoints joint_position_relative_home{};
++  BoardAwareJoints joint_velocity{};
++  std::array<float, 3> deck_position_body{};
++  std::array<float, 6> deck_rotation_columns{};  // X column, then Y column
++  BoardAwareJoints foot_positions_body{};      // FR, FL, BR, BL; xyz each
++  std::array<float, 4> support_flags{};
++  std::array<float, 3> requested_commands{};
++  double board_stamp_s = std::numeric_limits<double>::quiet_NaN();
++  double contact_stamp_s = std::numeric_limits<double>::quiet_NaN();
++  bool board_valid = false;
++  bool contact_valid = false;
++  // Independent guard measurements, never inferred from noisy actor features.
++  MountProprioception proprio;
++};
++
++namespace board_aware_detail {
++template <std::size_t N>
++inline bool finite(const std::array<float, N> &values) {
++  return std::all_of(values.begin(), values.end(), [](float v) { return std::isfinite(v); });
++}
++inline bool timestamp_fresh(double now, double stamp) {
++  return std::isfinite(now) && std::isfinite(stamp) && stamp <= now &&
++         now - stamp <= kBoardAwareMaximumAge;
++}
++inline bool rotation_valid(const std::array<float, 6> &columns) {
++  if (!finite(columns)) return false;
++  double first = 0, second = 0, dot = 0;
++  for (std::size_t i = 0; i < 3; ++i) {
++    first += static_cast<double>(columns[i]) * columns[i];
++    second += static_cast<double>(columns[i + 3]) * columns[i + 3];
++    dot += static_cast<double>(columns[i]) * columns[i + 3];
++  }
++  return std::abs(std::sqrt(first) - 1.0) <= kBoardAwareRotationTolerance &&
++         std::abs(std::sqrt(second) - 1.0) <= kBoardAwareRotationTolerance &&
++         std::abs(dot) <= kBoardAwareRotationTolerance;
++}
++inline bool proprio_valid(const BoardAwareInput &input) {
++  if (!finite(input.angular_velocity_body) || !finite(input.projected_gravity_body) ||
++      !finite(input.joint_position_relative_home) || !finite(input.joint_velocity) ||
++      !finite(input.requested_commands) || !input.proprio.fresh()) return false;
++  double norm_squared = 0;
++  for (float v : input.projected_gravity_body) norm_squared += static_cast<double>(v) * v;
++  return norm_squared >= .81 && norm_squared <= 1.21;
++}
++inline bool geometry_valid(const BoardAwareInput &input) {
++  return finite(input.deck_position_body) && finite(input.foot_positions_body) &&
++         rotation_valid(input.deck_rotation_columns) &&
++         std::all_of(input.support_flags.begin(), input.support_flags.end(),
++                     [](float v) { return v == 0.0f || v == 1.0f; });
++}
++inline std::array<double, 12> doubles(const BoardAwareJoints &values) {
++  std::array<double, 12> result{};
++  std::copy(values.begin(), values.end(), result.begin());
++  return result;
++}
++template <typename Container>
++inline void clip_frame(Container &values) {
++  for (float &value : values) value = std::clamp(value, -100.0f, 100.0f);
++}
++}  // namespace board_aware_detail
++
++inline bool board_aware_sources_fresh(const BoardAwareInput &input, double now) {
++  return input.board_valid && input.contact_valid &&
++         board_aware_detail::timestamp_fresh(now, input.board_stamp_s) &&
++         board_aware_detail::timestamp_fresh(now, input.contact_stamp_s) &&
++         board_aware_detail::geometry_valid(input);
++}
++
++inline bool board_aware_all_supports(const BoardAwareInput &input) {
++  return std::all_of(input.support_flags.begin(), input.support_flags.end(),
++                     [](float value) { return value == 1.0f; });
++}
++
++inline BoardAwareFrame make_board_aware_frame(const BoardAwareInput &input,
++                                             const BoardAwareJoints &previous_issued_action) {
++  using namespace board_aware_detail;
++  if (!proprio_valid(input) || !geometry_valid(input) || !finite(previous_issued_action))
++    throw std::invalid_argument("invalid board-aware frame inputs");
++  BoardAwareFrame frame{};
++  for (std::size_t i = 0; i < 3; ++i) {
++    frame[i] = mount_reference_detail::multiply(input.angular_velocity_body[i], .25f);
++    frame[3 + i] = input.projected_gravity_body[i];
++    frame[42 + i] = input.deck_position_body[i];
++  }
++  for (std::size_t i = 0; i < 12; ++i) {
++    frame[6 + i] = input.joint_position_relative_home[i];
++    frame[18 + i] = mount_reference_detail::multiply(input.joint_velocity[i], .05f);
++    frame[30 + i] = previous_issued_action[i];
++    frame[51 + i] = input.foot_positions_body[i];
++  }
++  std::copy(input.deck_rotation_columns.begin(), input.deck_rotation_columns.end(), frame.begin() + 45);
++  std::copy(input.support_flags.begin(), input.support_flags.end(), frame.begin() + 63);
++  clip_frame(frame);
++  return frame;
++}
++
++inline BoardAwareJoints compose_board_aware_target(const BoardAwareJoints &action,
++    const std::array<double, 12> &home, const std::array<double, 12> &lower,
++    const std::array<double, 12> &upper) {
++  using namespace mount_reference_detail;
++  BoardAwareJoints target{};
++  for (std::size_t j = 0; j < 12; ++j) {
++    require(std::isfinite(action[j]), "board-aware action must be finite");
++    const float lo = finite_float(lower[j], "lower"), hi = finite_float(upper[j], "upper");
++    require(lo < hi, "board-aware limits must be ordered");
++    target[j] = std::clamp(add(finite_float(home[j], "HOME"), multiply(.75f, action[j])), lo, hi);
++  }
++  return target;
++}
++
++inline BoardAwareJoints board_aware_effective_action(const BoardAwareJoints &issued_target,
++                                                     const std::array<double, 12> &home) {
++  // Feedback describes issued clipped/faded target BEFORE bias compensation
++  // and native motor delay. It is not the realized/delayed actuator command.
++  return mount_reference_effective_action(issued_target, home);
++}
++
++struct BoardAwareMapping {
++  std::array<double, 12> home{}, lower{}, upper{}, rider_default{}, rider_scale{};
++  void validate() const {
++    using namespace mount_reference_detail;
++    for (std::size_t j = 0; j < 12; ++j) {
++      const auto lo = finite_float(lower[j], "lower"), hi = finite_float(upper[j], "upper");
++      const auto h = finite_float(home[j], "HOME"), r = finite_float(rider_default[j], "rider default");
++      const auto scale = finite_float(rider_scale[j], "rider scale");
++      require(lo < hi && h >= lo && h <= hi && r >= lo && r <= hi && scale > 0,
++              "invalid board-aware policy mapping");
++    }
++  }
++};
++
++struct BoardAwareControlConfig {
++  double hold_s = 2.0;
++  double fade_s = 2.0;
++  MountHandoffConfig handoff;
++  void validate() const {
++    handoff.validate();
++    if (!std::isfinite(hold_s) || hold_s <= 0 || !std::isfinite(fade_s) || fade_s <= 0 ||
++        handoff.auto_handoff || fade_s + handoff.stable_dwell_s + handoff.blend_s >= handoff.timeout_s)
++      throw std::invalid_argument("invalid board-aware control timing or automatic handoff");
++  }
++};
++
++enum class BoardAwarePolicy { HOLD = 0, MOUNT = 1, RIDER = 2, FAULT = 3 };
++
++// Host control state only: no ROS transport, motor writes, estimator, or damping.
++// This profile is NEUTRAL ONLY: it rejects nonzero requested motion rather than
++// impersonating the legacy command clipping/heading filter. prepare() must run
++// at 50 Hz (+/-1 microsecond numerical tolerance), beginning at activation.
++// prepare -> complete(output) -> write ALL commands -> commit_applied(). Faults
++// revoke target/command authority; the caller owns its separate stop/damping path.
++// Shadow rider history updates during measured hold, unlike mount history, which
++// is repeated from the first post-hold frame. No state resets occur at transfer.
++class BoardAwareControl {
++ public:
++  explicit BoardAwareControl(BoardAwareMapping mapping, BoardAwareControlConfig config = {})
++      : mapping_(std::move(mapping)), config_(config), guard_(config.handoff) {
++    mapping_.validate();
++    config_.validate();
++  }
++
++  void activate(double now, const BoardAwareJoints &measured_target, const BoardAwareInput &input) {
++    if (active_) abort("explicit deactivate required before reactivation");
++    // An unsuccessful activation is still an attempt: invalid/stale sources
++    // latch a fault until the caller explicitly deactivates this lifecycle.
++    active_ = true;
++    if (!std::isfinite(now) || !board_aware_detail::proprio_valid(input) ||
++        !board_aware_sources_fresh(input, now)) abort("invalid or stale activation input");
++    for (std::size_t j = 0; j < 12; ++j)
++      if (!std::isfinite(measured_target[j]) || measured_target[j] < static_cast<float>(mapping_.lower[j]) ||
++          measured_target[j] > static_cast<float>(mapping_.upper[j])) abort("invalid measured hold target");
++    fault_.clear();
++    square_time_ = now;
++    inference_time_ = last_prepare_time_ = std::numeric_limits<double>::quiet_NaN();
++    held_ = applied_ = measured_target;
++    policy_ = BoardAwarePolicy::HOLD;
++    guard_ = MountHandoff(config_.handoff);
++    rider_active_ = prepared_ = completed_ = mount_initialized_ = false;
++    shadow_.clear();
++    prepared_shadow_.clear();
++    mount_history_.fill(0);
++    prepared_mount_.fill(0);
++    fade_ = blend_ = 0;
++    switched_ = false;
++  }
++
++  void deactivate() {
++    active_ = prepared_ = completed_ = false;
++    policy_ = BoardAwarePolicy::FAULT;
++    fault_ = "not activated";
++  }
++
++  BoardAwarePolicy prepare(double now, const BoardAwareInput &input, bool confirm_button,
++                           bool sticks_neutral, bool emergency_stop = false) {
++    try {
++    if (emergency_stop) abort("emergency stop");
++    if (!active_ || !fault_.empty()) abort(fault_.empty() ? "not activated" : fault_);
++    if (prepared_ || completed_) abort("previous command was not committed");
++    if (!std::isfinite(now) || now < square_time_ ||
++        (std::isfinite(last_prepare_time_) && now <= last_prepare_time_)) abort("invalid or reversed clock");
++    const double expected = std::isfinite(last_prepare_time_) ? last_prepare_time_ + kBoardAwareSamplePeriod : square_time_;
++    if (std::abs(now - expected) > kBoardAwareSampleTolerance) abort("board-aware control requires continuous 50 Hz samples");
++    if (!board_aware_detail::proprio_valid(input)) abort("invalid or stale proprioception/joystick");
++    if (std::any_of(input.requested_commands.begin(), input.requested_commands.end(),
++                    [](float value) { return value != 0.0f; })) abort("board-aware host profile permits neutral commands only");
++    // Board sensing is mandatory through transfer. Once RIDING, the legacy
++    // rider needs only its proprioception/joystick; camera loss is not a new
++    // implicit emergency stop for that policy.
++    if ((!rider_active_ || guard_.stage() != MountStage::RIDING) &&
++        !board_aware_sources_fresh(input, now)) abort("invalid or stale board/contact source");
++    last_prepare_time_ = now;
++    prepared_time_ = now;
++    switched_ = false;
++    if (now - square_time_ < config_.hold_s) {
++      policy_ = BoardAwarePolicy::HOLD;
++      fade_ = blend_ = 0;
++    } else {
++      if (!std::isfinite(inference_time_)) {
++        inference_time_ = now;
++        guard_.activate(now);
++      }
++      fade_ = static_cast<float>(std::clamp((now - inference_time_) / config_.fade_s, 0.0, 1.0));
++      // Geometry-qualified supports are necessary for this new contract's
++      // readiness and blend. They do not establish full alignment/placement;
++      // the operator-confirmation protocol still owns that separate check.
++      const auto stage = guard_.tick(now, fade_ >= 1.0f && input.proprio.stable() &&
++                                     board_aware_all_supports(input),
++                                     true, confirm_button, sticks_neutral, false);
++      if (stage == MountStage::FAULT) abort(guard_.fault_reason());
++      switched_ = stage == MountStage::BLENDING && !rider_active_;
++      policy_ = rider_active_ || switched_ ? BoardAwarePolicy::RIDER : BoardAwarePolicy::MOUNT;
++      blend_ = policy_ == BoardAwarePolicy::RIDER ? guard_.blend_fraction(now) : static_cast<double>(fade_);
++    }
++
++    // Stage observations until command acknowledgment. Neither histories nor
++    // previous target are committed if inference or issuing the command fails.
++    auto frame = shadow_frame(input);
++    if (shadow_.empty()) {
++      prepared_shadow_.resize(20 * 48);
++      for (std::size_t i = 0; i < 20; ++i)
++        std::copy(frame.begin(), frame.end(), prepared_shadow_.begin() + i * 48);
++    } else {
++      prepared_shadow_ = shadow_;
++      std::copy_backward(shadow_.begin(), shadow_.end() - 48, prepared_shadow_.end());
++      std::copy(frame.begin(), frame.end(), prepared_shadow_.begin());
++    }
++    if (switched_) {
++      latched_ = applied_;
++      std::array<double, 12> source_scale{};
++      source_scale.fill(.75);
++      remap_mount_history(prepared_shadow_, 48, 12, 24, mapping_.home, source_scale,
++                          mapping_.rider_default, mapping_.rider_scale, mapping_.lower, mapping_.upper);
++      clear_mount_reference_history(prepared_shadow_);
++      rider_active_ = true;
++    }
++    board_aware_detail::clip_frame(prepared_shadow_);
++    if (policy_ == BoardAwarePolicy::MOUNT) {
++      const auto mount_frame = make_board_aware_frame(input, board_aware_effective_action(applied_, mapping_.home));
++      if (!mount_initialized_) {
++        for (std::size_t i = 0; i < 4; ++i)
++          std::copy(mount_frame.begin(), mount_frame.end(), prepared_mount_.begin() + i * 67);
++      } else {
++        std::copy(mount_history_.begin() + 67, mount_history_.end(), prepared_mount_.begin());
++        std::copy(mount_frame.begin(), mount_frame.end(), prepared_mount_.begin() + 3 * 67);
++      }
++    }
++    prepared_ = true;
++    return policy_;
++    } catch (const std::exception &error) {
++      // Pure arithmetic/history helpers can throw too. Such failures revoke
++      // command authority just like freshness and state-machine faults.
++      if (fault_.empty()) fail(error.what());
++      throw;
++    }
++  }
++
++  BoardAwareJoints complete(const BoardAwareJoints &network_output) {
++    if (!prepared_ || completed_ || !fault_.empty()) abort("complete requires one prepared command");
++    try {
++      if (policy_ == BoardAwarePolicy::HOLD) {
++        pending_ = held_;
++      } else {
++        std::array<double, 12> target{};
++        if (policy_ == BoardAwarePolicy::MOUNT) {
++          target = board_aware_detail::doubles(compose_board_aware_target(
++              network_output, mapping_.home, mapping_.lower, mapping_.upper));
++        } else {
++          for (std::size_t j = 0; j < 12; ++j) {
++            if (!std::isfinite(network_output[j])) abort("nonfinite rider action");
++            // Match legacy controller float metadata locals promoted to double.
++            target[j] = std::clamp(static_cast<double>(static_cast<float>(mapping_.rider_default[j])) +
++                static_cast<double>(static_cast<float>(mapping_.rider_scale[j])) * network_output[j],
++                static_cast<double>(static_cast<float>(mapping_.lower[j])),
++                static_cast<double>(static_cast<float>(mapping_.upper[j])));
++          }
++        }
++        const auto result = blend_mount_targets(board_aware_detail::doubles(
++            policy_ == BoardAwarePolicy::MOUNT ? held_ : latched_), target, blend_);
++        for (std::size_t j = 0; j < 12; ++j) pending_[j] = static_cast<float>(result[j]);
++      }
++      (void)board_aware_effective_action(pending_, mapping_.home);
++      if (switched_ && pending_ != latched_) abort("discontinuous first rider target");
++      completed_ = true;
++      return pending_;
++    } catch (const std::exception &error) {
++      if (fault_.empty()) fail(error.what());
++      throw;
++    }
++  }
++
++  void commit_applied() {
++    if (!prepared_ || !completed_ || !fault_.empty()) abort("no completed command to acknowledge");
++    applied_ = pending_;
++    shadow_ = prepared_shadow_;
++    if (policy_ == BoardAwarePolicy::MOUNT) {
++      mount_history_ = prepared_mount_;
++      mount_initialized_ = true;
++    }
++    prepared_ = completed_ = false;
++  }
++
++  void fail(const std::string &reason) {
++    fault_ = reason.empty() ? "external command failure" : reason;
++    policy_ = BoardAwarePolicy::FAULT;
++    prepared_ = completed_ = false;
++  }
++  MountStage stage() const {
++    if (!active_ || !fault_.empty()) return MountStage::FAULT;
++    return std::isfinite(inference_time_) ? guard_.stage() : MountStage::MOUNTING;
++  }
++  BoardAwarePolicy policy() const { return policy_; }
++  bool commands_armed() const { return active_ && fault_.empty() && guard_.commands_armed(); }
++  bool target_ready() const { return completed_ && fault_.empty(); }
++  const std::string &fault_reason() const { return fault_; }
++  const BoardAwareJoints &applied_target() const { return applied_; }
++  const BoardAwareJoints &pending_target() const {
++    if (!target_ready()) throw std::logic_error("no command target authority");
++    return pending_;
++  }
++  const BoardAwareHistory &mount_history() const { return prepared_ ? prepared_mount_ : mount_history_; }
++  const std::vector<float> &rider_history() const { return prepared_ ? prepared_shadow_ : shadow_; }
++  float fade_fraction() const { return fade_; }
++  double blend_fraction() const { return blend_; }
++  bool switched_this_step() const { return switched_; }
++  double first_inference_time() const { return inference_time_; }
++
++ private:
++  [[noreturn]] void abort(const std::string &reason) {
++    fail(reason);
++    throw std::runtime_error("board-aware control: " + fault_);
++  }
++  std::array<float, 48> shadow_frame(const BoardAwareInput &input) const {
++    std::array<float, 48> frame{};
++    std::copy(input.angular_velocity_body.begin(), input.angular_velocity_body.end(), frame.begin());
++    std::copy(input.projected_gravity_body.begin(), input.projected_gravity_body.end(), frame.begin() + 3);
++    if (commands_armed()) std::copy(input.requested_commands.begin(), input.requested_commands.end(), frame.begin() + 6);
++    frame[11] = 1.0f;
++    const auto previous = board_aware_effective_action(applied_, mapping_.home);
++    for (std::size_t j = 0; j < 12; ++j) {
++      frame[12 + j] = rider_active_ ? static_cast<float>(input.joint_position_relative_home[j] +
++          (mapping_.home[j] - mapping_.rider_default[j])) : input.joint_position_relative_home[j];
++      frame[24 + j] = rider_active_ ? static_cast<float>((applied_[j] - mapping_.rider_default[j]) /
++          mapping_.rider_scale[j]) : previous[j];
++    }
++    return frame;
++  }
++
++  BoardAwareMapping mapping_;
++  BoardAwareControlConfig config_;
++  MountHandoff guard_;
++  BoardAwarePolicy policy_ = BoardAwarePolicy::FAULT;
++  bool active_ = false, prepared_ = false, completed_ = false;
++  bool rider_active_ = false, mount_initialized_ = false, switched_ = false;
++  double square_time_ = 0, prepared_time_ = 0;
++  double inference_time_ = std::numeric_limits<double>::quiet_NaN();
++  double last_prepare_time_ = std::numeric_limits<double>::quiet_NaN();
++  float fade_ = 0;
++  double blend_ = 0;
++  std::string fault_ = "not activated";
++  BoardAwareJoints held_{}, applied_{}, pending_{}, latched_{};
++  BoardAwareHistory mount_history_{}, prepared_mount_{};
++  std::vector<float> shadow_, prepared_shadow_;
++};
++
++}  // namespace neural_controller
 diff --git a/src/mount_handoff.hpp b/src/mount_handoff.hpp
 new file mode 100644
 index 0000000..a1ea45c
@@ -1571,14 +2309,15 @@ index 0000000..a1ea45c
 +}  // namespace neural_controller
 diff --git a/src/mount_policy_contract.hpp b/src/mount_policy_contract.hpp
 new file mode 100644
-index 0000000..c1bf720
+index 0000000..0e6af17
 --- /dev/null
 +++ b/src/mount_policy_contract.hpp
-@@ -0,0 +1,343 @@
+@@ -0,0 +1,525 @@
 +#pragma once
 +
 +#include <array>
 +#include <cmath>
++#include <limits>
 +#include <stdexcept>
 +#include <string>
 +#include <vector>
@@ -1588,15 +2327,17 @@ index 0000000..c1bf720
 +
 +namespace neural_controller {
 +
-+// Both networks use a 48 x 20 frame. Legacy mounts consume zero reference
-+// offsets. Contract-3 mounts instead consume the versioned one-shot reference
-+// and produce residual actions; that distinction must never be inferred from
-+// weights or silently accepted by a legacy reader.
++// Riders use a 48 x 20 frame. Legacy mounts share that frame; contract-3 mounts
++// replace its zero reference with a one-shot reference and residual actions.
++// Contract-4 mounts use their own 67 x 4 oldest-first board-aware observation.
++// These meanings must never be inferred from weights or accepted by a legacy
++// reader. A board-aware contract validates artifacts, not hardware sensing.
 +struct MountPolicyContract {
 +  std::array<double, 12> mount_default{}, mount_scale{}, rider_default{}, rider_scale{};
 +  std::array<double, 12> lower{}, upper{};
 +  bool uses_mount_reference = false;
 +  MountReference mount_reference;
++  bool uses_board_aware = false;
 +};
 +
 +namespace mount_contract_detail {
@@ -1679,7 +2420,180 @@ index 0000000..c1bf720
 +  double kp = 0.0, kd = 0.0;
 +  bool uses_mount_reference = false;
 +  MountReference mount_reference;
++  bool uses_board_aware = false;
 +};
++
++// Match Python's exact metadata validator: bool, integer and float are distinct
++// types, arrays are ordered, and objects must have precisely the expected keys.
++// JSON parsers distinguish signed/unsigned integers; Python does not.
++template <typename Json>
++inline bool typed_equal(const Json &actual, const Json &expected) {
++  if (expected.is_number_integer())
++    return actual.is_number_integer() && actual == expected;
++  if (expected.is_number_float())
++    return actual.is_number_float() && actual == expected;
++  if (actual.type() != expected.type()) return false;
++  if (expected.is_object()) {
++    if (actual.size() != expected.size()) return false;
++    for (auto it = expected.begin(); it != expected.end(); ++it)
++      if (!actual.contains(it.key()) || !typed_equal(actual.at(it.key()), it.value())) return false;
++    return true;
++  }
++  if (expected.is_array()) {
++    if (actual.size() != expected.size()) return false;
++    for (std::size_t i = 0; i < expected.size(); ++i)
++      if (!typed_equal(actual.at(i), expected.at(i))) return false;
++    return true;
++  }
++  return actual == expected;
++}
++
++template <typename Json>
++inline Json board_aware_metadata() {
++  Json components = Json::array();
++  const std::array<const char *, 9> names{
++      "body_angular_velocity", "projected_gravity", "joint_position_relative_home",
++      "joint_velocity", "previous_issued_action", "deck_position_body",
++      "deck_rotation_columns", "foot_positions_body", "support_flags"};
++  constexpr std::array<int, 9> sizes{3, 3, 12, 12, 12, 3, 6, 12, 4};
++  int offset = 0;
++  for (std::size_t i = 0; i < names.size(); ++i) {
++    const double scale = i == 0 ? 0.25 : (i == 3 ? 0.05 : 1.0);
++    components.push_back({{"name", names[i]}, {"offset", offset}, {"size", sizes[i]}, {"scale", scale}});
++    offset += sizes[i];
++  }
++  return {
++      {"version", 1}, {"frame_size", 67}, {"history_length", 4},
++      {"frame_order", "oldest_first"}, {"history_reset", "repeat_first"},
++      {"sample_period_s", 0.02}, {"frame_clip", {-100.0, 100.0}}, {"components", components},
++      {"joint_names", mount_reference_joint_names()},
++      {"foot_site_names", {"leg_front_r_3_foot_site", "leg_front_l_3_foot_site",
++                           "leg_back_r_3_foot_site", "leg_back_l_3_foot_site"}},
++      {"support_order", {"front_left_deck", "back_left_deck", "front_right_ground", "back_right_ground"}},
++      {"robot_frame", "root_link_body"}, {"board_frame", "deck_body"},
++      {"rotation_encoding", "first_two_columns_column_major"}, {"quaternion_order", "wxyz"},
++      {"joint_position_source", "simulator_unbiased_joint_position"},
++      {"board_pose_source", "simulator_deck_body_pose"},
++      {"foot_position_source", "simulator_link_kinematics"},
++      {"support_source", "simulator_load_bearing_and_surface_geometry"},
++      {"action_type", "direct_joint_position_home_offset"}, {"action_scale", 0.75},
++      {"action_feedback", "issued_clipped_target_before_encoder_bias_and_motor_delay"},
++      {"reset_action_feedback", "zero_home_command"}, {"hardware_qualified", false}};
++}
++
++template <typename Json>
++inline void board_aware_network(const Json &policy) {
++  const auto &input = policy.at("in_shape");
++  require(input.is_array() && input.size() == 2 && input.at(0).is_null() &&
++              input.at(1).is_number_integer() && input.at(1) == 268,
++          "board-aware in_shape must be [null, 268]");
++  const auto &layers = policy.at("layers");
++  constexpr std::array<int, 4> widths{512, 256, 128, 12};
++  require(layers.is_array() && layers.size() == widths.size(),
++          "board-aware network must have four dense layers (512, 256, 128, 12)");
++  std::size_t previous = 268;
++  for (std::size_t k = 0; k < widths.size(); ++k) {
++    const auto &layer = layers.at(k);
++    require(layer.at("type") == "dense" && layer.at("activation") == (k == 3 ? "" : "elu"),
++            "board-aware network requires three ELU hidden layers and a linear output");
++    const auto &shape = layer.at("shape");
++    require(shape.is_array() && shape.size() == 2 && shape.at(0).is_null() &&
++                shape.at(1).is_number_integer() && shape.at(1) == widths[k],
++            "board-aware network layer width must match 512, 256, 128, 12");
++    const auto &weights = layer.at("weights");
++    require(weights.is_array() && weights.size() == 2,
++            "board-aware dense layer needs a matrix and bias vector");
++    const auto &matrix = weights.at(0), &bias = weights.at(1);
++    const auto width = static_cast<std::size_t>(widths[k]);
++    require(matrix.is_array() && matrix.size() == previous && bias.is_array() && bias.size() == width,
++            "board-aware matrix and bias shapes must match the layer dimensions");
++    auto finite_weight = [&](const Json &value) {
++      const double weight = number(value, "board-aware network weight or bias");
++      require(std::abs(weight) <= std::numeric_limits<float>::max(),
++              "board-aware network weights and biases must be finite float32");
++    };
++    for (const auto &row : matrix) {
++      require(row.is_array() && row.size() == width, "board-aware weight row has the wrong width");
++      for (const auto &value : row) finite_weight(value);
++    }
++    for (const auto &value : bias) finite_weight(value);
++    previous = width;
++  }
++}
++
++template <typename Json>
++inline Policy read_board_aware_policy(const Json &policy,
++                                     const std::vector<std::string> &joint_names) {
++  require(policy.contains("board_aware_mount"), "contract 4 requires board_aware_mount metadata");
++  const Json expected = board_aware_metadata<Json>();
++  require(typed_equal(policy.at("board_aware_mount"), expected),
++          "board_aware_mount metadata must exactly match version 1, including keys and numeric types");
++  require(joint_names.size() == 12, "board-aware controller must declare twelve joints");
++  for (std::size_t i = 0; i < 12; ++i)
++    require(joint_names[i] == mount_reference_joint_names()[i],
++            "board-aware joint order must match canonical Pupper order");
++  for (const auto *key : {"command_clip", "heading_hold", "gait_reference", "mount_reference",
++                         "motion", "trick", "jump_slot"})
++    require(!policy.contains(key), std::string("board-aware policy cannot contain ") + key);
++  require(policy.at("use_imu").is_boolean() && policy.at("use_imu").template get<bool>(),
++          "board-aware policy must use the IMU");
++  require(policy.at("control_orientation").is_boolean() &&
++              !policy.at("control_orientation").template get<bool>(),
++          "board-aware policy must disable orientation commands");
++  require(policy.at("single_observation_size").is_number_integer() && policy.at("single_observation_size") == 67 &&
++              policy.at("observation_history").is_number_integer() && policy.at("observation_history") == 4,
++          "board-aware policy requires an integer 67-value frame and four-frame history");
++  Json components = Json::array();
++  for (const auto &component : expected.at("components"))
++    components.push_back({{"name", component.at("name")}, {"size", component.at("size")}});
++  const Json expected_spec{{"frame_order", "oldest_first"}, {"history", 4}, {"components", components}};
++  require(typed_equal(policy.at("obs_spec"), expected_spec),
++          "board-aware obs_spec must declare the exact 67 x 4 oldest-first frame");
++
++  const auto &skill = policy.at("mount_skill");
++  require(skill.is_object() && skill.at("schema_version").is_number_integer() && skill.at("schema_version") == 3,
++          "contract 4 requires mount_skill schema 3");
++  require(skill.at("stage") == "floor_free" && skill.at("entry") == "manually_aligned_floor_stand",
++          "board-aware deployment requires the full floor_free mounting stage and aligned floor entry");
++  require(skill.at("hardware_qualified").is_boolean() && !skill.at("hardware_qualified").template get<bool>() &&
++              skill.at("full_floor_start").is_boolean() && skill.at("full_floor_start").template get<bool>() &&
++              skill.at("fixed_board").is_boolean() && !skill.at("fixed_board").template get<bool>(),
++          "board-aware mount must declare unqualified hardware, full floor start and a free board");
++  const auto &offset = skill.at("board_center_offset_m");
++  require(offset.is_array() && offset.size() == 2 &&
++              same(number(offset.at(0), "board offset x"), -0.01) &&
++              same(number(offset.at(1), "board offset y"), 0.23),
++          "board-aware mount must declare its [-0.01, 0.23] m nominal board offset");
++  require(same(number(skill.at("deck_top_m"), "deck top"), 0.103),
++          "board-aware mount must declare the 0.103 m nominal deck top");
++
++  Policy result;
++  result.defaults = vector12(policy.at("default_joint_pos"), "board-aware default_joint_pos");
++  result.scale = vector12(policy.at("action_scale"), "board-aware action_scale", true);
++  result.lower = vector12(policy.at("joint_lower_limits"), "board-aware joint_lower_limits");
++  result.upper = vector12(policy.at("joint_upper_limits"), "board-aware joint_upper_limits");
++  constexpr std::array<double, 12> home{
++      0.26, 0.0, -0.52, -0.26, 0.0, 0.52,
++      0.26, 0.0, -0.52, -0.26, 0.0, 0.52};
++  for (std::size_t i = 0; i < 12; ++i) {
++    require(static_cast<float>(result.defaults[i]) == static_cast<float>(home[i]) &&
++                result.scale[i] == 0.75,
++            "board-aware action coordinates must use exact float32 HOME and exactly 0.75 scale");
++    require(std::abs(result.lower[i]) <= std::numeric_limits<float>::max() &&
++                std::abs(result.upper[i]) <= std::numeric_limits<float>::max() &&
++                static_cast<float>(result.lower[i]) < static_cast<float>(result.upper[i]),
++            "board-aware joint limits must remain finite and ordered in float32");
++    require(result.defaults[i] >= result.lower[i] && result.defaults[i] <= result.upper[i],
++            "board-aware HOME must be inside its joint limits");
++  }
++  result.kp = number(policy.at("kp"), "board-aware kp");
++  result.kd = number(policy.at("kd"), "board-aware kd");
++  require(result.kp > 0.0 && result.kd >= 0.0,
++          "board-aware gains must be kp > 0 and kd >= 0");
++  board_aware_network(policy);
++  result.uses_board_aware = true;
++  return result;
++}
 +
 +template <typename Json>
 +inline Policy read_policy(const Json &policy, const std::vector<std::string> &joint_names,
@@ -1690,6 +2604,10 @@ index 0000000..c1bf720
 +  // Compare JSON integers directly: narrowing first could alias an oversized
 +  // version (for example 2^32 + 3) to the supported contract number.
 +  const auto &contract_version = policy.at("contract_version");
++  if (mounting && contract_version == 4)
++    return read_board_aware_policy(policy, joint_names);
++  require(!policy.contains("board_aware_mount"),
++          "board-aware metadata is only valid in a contract-4 mounting policy");
 +  const bool reference_mode = mounting && contract_version == 3;
 +  if (mounting) {
 +    require(policy.contains("mount_skill") && policy.at("mount_skill").is_object(),
@@ -1902,16 +2820,18 @@ index 0000000..c1bf720
 +  try {
 +    const auto m = read_policy(mount, joint_names, "mount", true);
 +    const auto r = read_policy(rider, joint_names, "rider", false);
-+    Json normalized_mount_spec = mount.at("obs_spec");
-+    if (m.uses_mount_reference) normalized_mount_spec["components"][6]["name"] = "gait_reference";
-+    require(normalized_mount_spec == rider.at("obs_spec"),
-+            "observation specifications must match apart from the versioned reference component");
++    if (!m.uses_board_aware) {
++      Json normalized_mount_spec = mount.at("obs_spec");
++      if (m.uses_mount_reference) normalized_mount_spec["components"][6]["name"] = "gait_reference";
++      require(normalized_mount_spec == rider.at("obs_spec"),
++              "observation specifications must match apart from the versioned reference component");
++    }
 +    require(same(m.kp, r.kp) && same(m.kd, r.kd), "mount and rider gains must match");
 +    for (std::size_t i = 0; i < 12; ++i)
 +      require(same(m.lower[i], r.lower[i]) && same(m.upper[i], r.upper[i]),
 +              "mount and rider joint limits must match");
 +    return {m.defaults, m.scale, r.defaults, r.scale, r.lower, r.upper,
-+            m.uses_mount_reference, m.mount_reference};
++            m.uses_mount_reference, m.mount_reference, m.uses_board_aware};
 +  } catch (const std::exception &error) {
 +    throw std::runtime_error(std::string("invalid mount/rider policy pair: ") + error.what());
 +  }
@@ -2215,13 +3135,19 @@ index 0000000..03dc9f2
 +
 +}  // namespace neural_controller
 diff --git a/src/neural_controller.cpp b/src/neural_controller.cpp
-index 1975d30..944d03d 100644
+index 1975d30..3a8484c 100644
 --- a/src/neural_controller.cpp
 +++ b/src/neural_controller.cpp
-@@ -81,6 +81,12 @@ controller_interface::CallbackReturn NeuralController::on_init() {
+@@ -81,6 +81,18 @@ controller_interface::CallbackReturn NeuralController::on_init() {
      nlohmann::json j;
      std::ifstream json_file(params_.model_path);
      json_file >> j;
++    if ((j.contains("contract_version") && j.at("contract_version") == 4) ||
++        j.contains("board_aware_mount")) {
++      throw std::runtime_error(
++          "Board-aware contract 4 is host-simulation only: this ROS controller has no "
++          "synchronized board pose/contact provider. It cannot run as a primary policy.");
++    }
 +    // The primary model is a rider/ordinary gait. Residual mount outputs are
 +    // meaningful only with the dedicated mount reference composition below.
 +    if (j.value("contract_version", 0) == 3 || j.contains("mount_reference")) {
@@ -2231,7 +3157,7 @@ index 1975d30..944d03d 100644
  
      auto set_param_from_json_vector = [&](const std::string &key, auto &param) {
        if (j.find(key) != j.end()) {
-@@ -148,6 +154,10 @@ controller_interface::CallbackReturn NeuralController::on_init() {
+@@ -148,6 +160,10 @@ controller_interface::CallbackReturn NeuralController::on_init() {
      if (j.find("obs_spec") != j.end()) {
        // Throws (and is caught below) on an unknown component or a bad size.
        obs_layout_ = parse_obs_spec(j["obs_spec"], kActionSize);
@@ -2242,7 +3168,7 @@ index 1975d30..944d03d 100644
        if (j["obs_spec"].contains("history") &&
            static_cast<long>(j["obs_spec"]["history"]) != params_.observation_history) {
          RCLCPP_ERROR(get_node()->get_logger(),
-@@ -295,6 +305,58 @@ controller_interface::CallbackReturn NeuralController::on_init() {
+@@ -295,6 +311,63 @@ controller_interface::CallbackReturn NeuralController::on_init() {
        return controller_interface::CallbackReturn::ERROR;
      }
  
@@ -2281,6 +3207,11 @@ index 1975d30..944d03d 100644
 +      std::ifstream mount_file(params_.mount_model_path);
 +      mount_file >> mount_json;
 +      mount_contract_ = validate_mount_policy_pair(mount_json, j, params_.joint_names);
++      if (mount_contract_.uses_board_aware) {
++        throw std::runtime_error(
++            "Board-aware contract 4 is host-simulation only: this ROS controller has no "
++            "synchronized board pose/contact provider. Use the separate host controller bridge.");
++      }
 +      if (mount_contract_.uses_mount_reference) {
 +        RCLCPP_WARN(get_node()->get_logger(),
 +                    "Mount reference contract 3 enabled: 50 Hz table, one sample per inference. "
@@ -2301,7 +3232,7 @@ index 1975d30..944d03d 100644
    } catch (const std::exception &e) {
      fprintf(stderr, "Exception thrown during init stage with message: %s \n", e.what());
      return controller_interface::CallbackReturn::ERROR;
-@@ -341,6 +403,23 @@ controller_interface::InterfaceConfiguration NeuralController::state_interface_c
+@@ -341,6 +414,23 @@ controller_interface::InterfaceConfiguration NeuralController::state_interface_c
  
  controller_interface::CallbackReturn NeuralController::on_activate(
      const rclcpp_lifecycle::State & /*previous_state*/) {
@@ -2325,7 +3256,7 @@ index 1975d30..944d03d 100644
    // Clear command buffers to ignore pre-activation commands
    rt_cmd_vel_ptr_ =
        realtime_tools::RealtimeBuffer<std::shared_ptr<geometry_msgs::msg::Twist>>(nullptr);
-@@ -402,12 +481,28 @@ controller_interface::CallbackReturn NeuralController::on_activate(
+@@ -402,12 +492,28 @@ controller_interface::CallbackReturn NeuralController::on_activate(
    for (int i = 0; i < kActionSize; i++) {
      init_joint_pos_.at(i) =
          state_interfaces_map_.at(params_.joint_names.at(i)).at("position").get().get_value();
@@ -2354,7 +3285,7 @@ index 1975d30..944d03d 100644
    repeat_action_counter_ = -1;
  
    cmd_x_vel_ = 0.0;
-@@ -447,6 +542,7 @@ controller_interface::CallbackReturn NeuralController::on_activate(
+@@ -447,6 +553,7 @@ controller_interface::CallbackReturn NeuralController::on_activate(
        "/cmd_vel", rclcpp::SystemDefaultsQoS(),
        [this](const geometry_msgs::msg::Twist::SharedPtr msg) {
          rt_cmd_vel_ptr_.writeFromNonRT(msg);
@@ -2362,7 +3293,7 @@ index 1975d30..944d03d 100644
        });
  
    cmd_pose_subscriber_ = get_node()->create_subscription<geometry_msgs::msg::Pose>(
-@@ -489,11 +585,12 @@ controller_interface::CallbackReturn NeuralController::on_activate(
+@@ -489,11 +596,12 @@ controller_interface::CallbackReturn NeuralController::on_activate(
              });
      RCLCPP_INFO(get_node()->get_logger(), "Accepting reference tricks on ~/reference_trick");
    }
@@ -2376,7 +3307,7 @@ index 1975d30..944d03d 100644
            // Local copy: on_deactivate resets chord_client_ from another thread.
            auto client = chord_client_;
            if (client == nullptr) {
-@@ -612,17 +709,102 @@ controller_interface::CallbackReturn NeuralController::on_deactivate(
+@@ -612,17 +720,102 @@ controller_interface::CallbackReturn NeuralController::on_deactivate(
    return controller_interface::CallbackReturn::SUCCESS;
  }
  
@@ -2479,7 +3410,7 @@ index 1975d30..944d03d 100644
        command_interfaces_map_.at(params_.joint_names.at(i))
            .at("position")
            .get()
-@@ -642,6 +824,12 @@ controller_interface::return_type NeuralController::update(const rclcpp::Time &t
+@@ -642,6 +835,12 @@ controller_interface::return_type NeuralController::update(const rclcpp::Time &t
    // After the init_duration has passed, fade in the policy actions
    double time_since_fade_in = (time - init_time_).seconds() - params_.init_duration;
    float fade_in_multiplier = std::min(time_since_fade_in / params_.fade_in_duration, 1.0);
@@ -2492,7 +3423,7 @@ index 1975d30..944d03d 100644
  
    // Only get a new action from the policy when repeat_action_counter_ is 0
    repeat_action_counter_ += 1;
-@@ -657,6 +845,13 @@ controller_interface::return_type NeuralController::update(const rclcpp::Time &t
+@@ -657,6 +856,13 @@ controller_interface::return_type NeuralController::update(const rclcpp::Time &t
      cmd_y_vel_ = cmd_vel->get()->linear.y;
      cmd_yaw_vel_ = cmd_vel->get()->angular.z;
    }
@@ -2506,7 +3437,7 @@ index 1975d30..944d03d 100644
  
    // Clamp the teleop command to the policy's declared bounds. The filtered
    // command -- not the raw joystick -- is what the observation and the gait
-@@ -673,16 +868,28 @@ controller_interface::return_type NeuralController::update(const rclcpp::Time &t
+@@ -673,16 +879,28 @@ controller_interface::return_type NeuralController::update(const rclcpp::Time &t
      cmd_vx = std::max(cmd_vx, -params_.max_vx_backward);
    }
    double cmd_yaw = cmd_yaw_raw;
@@ -2536,7 +3467,7 @@ index 1975d30..944d03d 100644
  
    // Game mode (jump-slot policies): walk-speed cap unless the run button
    // (circle) is held, and a rising edge on the trigger button (X) schedules a
-@@ -797,15 +1004,7 @@ controller_interface::return_type NeuralController::update(const rclcpp::Time &t
+@@ -797,15 +1015,7 @@ controller_interface::return_type NeuralController::update(const rclcpp::Time &t
    // If an emergency stop has been triggered, set all commands to 0, set damping, and return
    // TODO: use deactivate instead?
    if (estop_active_) {
@@ -2553,7 +3484,7 @@ index 1975d30..944d03d 100644
      return controller_interface::return_type::OK;
    }
  
-@@ -870,6 +1069,16 @@ controller_interface::return_type NeuralController::update(const rclcpp::Time &t
+@@ -870,6 +1080,16 @@ controller_interface::return_type NeuralController::update(const rclcpp::Time &t
        }
      }
  
@@ -2570,7 +3501,7 @@ index 1975d30..944d03d 100644
      // Calculate the projected gravity vector
      tf2::Quaternion q(orientation_x, orientation_y, orientation_z, orientation_w);
      tf2::Matrix3x3 m(q);
-@@ -879,6 +1088,7 @@ controller_interface::return_type NeuralController::update(const rclcpp::Time &t
+@@ -879,6 +1099,7 @@ controller_interface::return_type NeuralController::update(const rclcpp::Time &t
      // If the maximum body angle is exceeded, trigger an emergency stop
      if (-projected_gravity_vector[2] < cos(params_.max_body_angle)) {
        estop_active_ = true;
@@ -2578,7 +3509,7 @@ index 1975d30..944d03d 100644
        RCLCPP_INFO(get_node()->get_logger(), "Emergency stop triggered");
        return controller_interface::return_type::OK;
      }
-@@ -982,7 +1192,7 @@ controller_interface::return_type NeuralController::update(const rclcpp::Time &t
+@@ -982,7 +1203,7 @@ controller_interface::return_type NeuralController::update(const rclcpp::Time &t
      // Reference motion the gait policy tracks. This has to be written into the
      // newest frame *before* inference (unlike the previous action, which the
      // policy-output loop below writes into the next frame after the rotate).
@@ -2587,7 +3518,7 @@ index 1975d30..944d03d 100644
        // The phase clock is time_since_fade_in: seconds since the policy took over,
        // in double. Wall clock rather than a step count, because the controller runs
        // at 52 Hz against a policy trained at 50 Hz and it is the physical cadence of
-@@ -1023,6 +1233,104 @@ controller_interface::return_type NeuralController::update(const rclcpp::Time &t
+@@ -1023,6 +1244,104 @@ controller_interface::return_type NeuralController::update(const rclcpp::Time &t
                                        observation_.data() + obs_layout_.gait_reference);
        }
      }
@@ -2692,7 +3623,7 @@ index 1975d30..944d03d 100644
    } catch (const std::out_of_range &e) {
      RCLCPP_ERROR(get_node()->get_logger(), "Failed to read states from hardware interface - std::out_of_range exception: %s", e.what());
      
-@@ -1069,6 +1377,16 @@ controller_interface::return_type NeuralController::update(const rclcpp::Time &t
+@@ -1069,6 +1388,16 @@ controller_interface::return_type NeuralController::update(const rclcpp::Time &t
      }
      RCLCPP_ERROR(get_node()->get_logger(), "========================");
      
@@ -2709,7 +3640,7 @@ index 1975d30..944d03d 100644
      return controller_interface::return_type::ERROR;
    }
  
-@@ -1113,6 +1431,16 @@ controller_interface::return_type NeuralController::update(const rclcpp::Time &t
+@@ -1113,6 +1442,16 @@ controller_interface::return_type NeuralController::update(const rclcpp::Time &t
  
    // Process the actions
    const float *policy_output = model_->getOutputs();
@@ -2726,7 +3657,7 @@ index 1975d30..944d03d 100644
  
    // Publish the policy output
    if (rt_policy_output_publisher_->trylock()) {
-@@ -1124,6 +1452,17 @@ controller_interface::return_type NeuralController::update(const rclcpp::Time &t
+@@ -1124,6 +1463,17 @@ controller_interface::return_type NeuralController::update(const rclcpp::Time &t
      rt_policy_output_publisher_->unlockAndPublish();
    }
  
@@ -2744,7 +3675,7 @@ index 1975d30..944d03d 100644
    for (int i = 0; i < kActionSize; i++) {
      float action = policy_output[i];
      float action_scale = params_.action_scales.at(i);
-@@ -1132,7 +1471,7 @@ controller_interface::return_type NeuralController::update(const rclcpp::Time &t
+@@ -1132,7 +1482,7 @@ controller_interface::return_type NeuralController::update(const rclcpp::Time &t
      float upper_limit = params_.joint_upper_limits.at(i);
  
      // Copy policy_output to the observation vector
@@ -2753,7 +3684,7 @@ index 1975d30..944d03d 100644
        observation_.at(obs_layout_.last_action + i) = fade_in_multiplier * action;
      }
      // Scale and de-normalize to get the action vector
-@@ -1142,6 +1481,22 @@ controller_interface::return_type NeuralController::update(const rclcpp::Time &t
+@@ -1142,6 +1492,22 @@ controller_interface::return_type NeuralController::update(const rclcpp::Time &t
      } else {
        action_.at(i) = fade_in_multiplier * action * action_scale;
      }
@@ -2776,7 +3707,7 @@ index 1975d30..944d03d 100644
  
      if (std::isnan(action_.at(i))) {
        RCLCPP_ERROR(get_node()->get_logger(), "action_[%d] is NaN", i);
-@@ -1166,6 +1521,14 @@ controller_interface::return_type NeuralController::update(const rclcpp::Time &t
+@@ -1166,6 +1532,14 @@ controller_interface::return_type NeuralController::update(const rclcpp::Time &t
    }
  
    // Publish the scaled and final position command
@@ -2791,7 +3722,7 @@ index 1975d30..944d03d 100644
    if (rt_position_command_publisher_->trylock()) {
      rt_position_command_publisher_->msg_.data.resize(kActionSize, 0.0);
      for (int i = 0; i < kActionSize; i++) {
-@@ -1198,4 +1561,4 @@ controller_interface::return_type NeuralController::update(const rclcpp::Time &t
+@@ -1198,4 +1572,4 @@ controller_interface::return_type NeuralController::update(const rclcpp::Time &t
  
  #include "pluginlib/class_list_macros.hpp"
  PLUGINLIB_EXPORT_CLASS(neural_controller::NeuralController,
@@ -14370,7 +15301,7 @@ index 0000000..c97a5e8
 +  ]
 +}
 diff --git a/test/run_host_test.sh b/test/run_host_test.sh
-index 8d0ea3b..4c5d829 100755
+index 8d0ea3b..c94ef58 100755
 --- a/test/run_host_test.sh
 +++ b/test/run_host_test.sh
 @@ -22,6 +22,8 @@ trap 'rm -rf "$BUILD"' EXIT
@@ -14378,15 +15309,15 @@ index 8d0ea3b..4c5d829 100755
  cp "$REPO/src/gait_reference.hpp" "$REPO/src/gait_reference_json.hpp" \
    "$REPO/src/command_filter.hpp" "$REPO/src/obs_spec.hpp" "$REPO/src/trick_motion.hpp" \
 +  "$REPO/src/mount_handoff.hpp" "$REPO/src/mount_policy_contract.hpp" \
-+  "$REPO/src/mount_reference.hpp" \
++  "$REPO/src/mount_reference.hpp" "$REPO/src/mount_board_aware.hpp" \
    "$BUILD/include/neural_controller/"
  
  g++ -std=c++17 -O2 -Wall -Wextra \
-@@ -38,6 +40,16 @@ g++ -std=c++17 -O2 -Wall -Wextra \
+@@ -38,6 +40,18 @@ g++ -std=c++17 -O2 -Wall -Wextra \
    -DTRICK_GOLDEN_JSON="\"$HERE/trick_golden.json\"" \
    -o "$BUILD/test_trick_motion" "$HERE/test_trick_motion.cpp"
  
-+for mount_test in mount_handoff mount_policy_contract mount_reference; do
++for mount_test in mount_handoff mount_policy_contract mount_reference mount_board_aware board_aware_policy_contract; do
 +  g++ -std=c++17 -O2 -Wall -Wextra \
 +    -I "$BUILD/include" -I "$JSON_INCLUDE_DIR" \
 +    -DMOUNT_REFERENCE_GOLDEN_JSON="\"$HERE/mount_reference_golden.json\"" \
@@ -14399,12 +15330,247 @@ index 8d0ea3b..4c5d829 100755
 +"$BUILD/test_mount_handoff"
 +"$BUILD/test_mount_policy_contract"
 +"$BUILD/test_mount_reference"
++"$BUILD/test_mount_board_aware"
++"$BUILD/test_board_aware_policy_contract"
+diff --git a/test/test_board_aware_policy_contract.cpp b/test/test_board_aware_policy_contract.cpp
+new file mode 100644
+index 0000000..e5ae2cc
+--- /dev/null
++++ b/test/test_board_aware_policy_contract.cpp
+@@ -0,0 +1,227 @@
++// Artifact-interface checks only. Synthetic zero weights are not a trained
++// mounting policy; no robot, physics or inference is run by these tests.
++#include <cstdio>
++#include <fstream>
++#include <limits>
++#include <string>
++#include <vector>
++
++#include "json.hpp"
++#include "neural_controller/mount_policy_contract.hpp"
++
++using Json = nlohmann::json;
++using neural_controller::validate_mount_policy_pair;
++
++namespace {
++int checks = 0, failures = 0;
++const std::vector<std::string> names{
++    "leg_front_r_1", "leg_front_r_2", "leg_front_r_3", "leg_front_l_1", "leg_front_l_2", "leg_front_l_3",
++    "leg_back_r_1", "leg_back_r_2", "leg_back_r_3", "leg_back_l_1", "leg_back_l_2", "leg_back_l_3"};
++const std::vector<double> home{0.26, 0.0, -0.52, -0.26, 0.0, 0.52,
++                               0.26, 0.0, -0.52, -0.26, 0.0, 0.52};
++
++void check(bool ok, const char *label) {
++  ++checks;
++  if (!ok) { ++failures; std::fprintf(stderr, "FAIL: %s\n", label); }
++}
++
++template <typename Change>
++void rejects(const char *label, Change change, const Json &mount, const Json &rider) {
++  auto m = mount, r = rider;
++  change(m, r);
++  try { (void)validate_mount_policy_pair(m, r, names); check(false, label); }
++  catch (const std::exception &) { check(true, label); }
++}
++
++Json metadata_fixture() {
++  // Independent fixed values from board_aware_mount_metadata(), rather than
++  // asking the C++ validator to construct the value it will accept.
++  auto metadata = Json::parse(R"JSON({
++    "version":1,"frame_size":67,"history_length":4,
++    "frame_order":"oldest_first","history_reset":"repeat_first",
++    "sample_period_s":0.02,"frame_clip":[-100.0,100.0],
++    "components":[
++      {"name":"body_angular_velocity","offset":0,"size":3,"scale":0.25},
++      {"name":"projected_gravity","offset":3,"size":3,"scale":1.0},
++      {"name":"joint_position_relative_home","offset":6,"size":12,"scale":1.0},
++      {"name":"joint_velocity","offset":18,"size":12,"scale":0.05},
++      {"name":"previous_issued_action","offset":30,"size":12,"scale":1.0},
++      {"name":"deck_position_body","offset":42,"size":3,"scale":1.0},
++      {"name":"deck_rotation_columns","offset":45,"size":6,"scale":1.0},
++      {"name":"foot_positions_body","offset":51,"size":12,"scale":1.0},
++      {"name":"support_flags","offset":63,"size":4,"scale":1.0}
++    ],
++    "foot_site_names":["leg_front_r_3_foot_site","leg_front_l_3_foot_site","leg_back_r_3_foot_site","leg_back_l_3_foot_site"],
++    "support_order":["front_left_deck","back_left_deck","front_right_ground","back_right_ground"],
++    "robot_frame":"root_link_body","board_frame":"deck_body",
++    "rotation_encoding":"first_two_columns_column_major","quaternion_order":"wxyz",
++    "joint_position_source":"simulator_unbiased_joint_position",
++    "board_pose_source":"simulator_deck_body_pose",
++    "foot_position_source":"simulator_link_kinematics",
++    "support_source":"simulator_load_bearing_and_surface_geometry",
++    "action_type":"direct_joint_position_home_offset","action_scale":0.75,
++    "action_feedback":"issued_clipped_target_before_encoder_bias_and_motor_delay",
++    "reset_action_feedback":"zero_home_command","hardware_qualified":false
++  })JSON");
++  metadata["joint_names"] = names;
++  return metadata;
++}
++
++Json dense_layer(int input, int output, const char *activation) {
++  return {{"type", "dense"}, {"activation", activation}, {"shape", {nullptr, output}},
++          {"weights", {std::vector<std::vector<double>>(input, std::vector<double>(output, 0.0)),
++                       std::vector<double>(output, 0.0)}}};
++}
++
++Json rider_fixture() {
++  const auto zero = std::vector<double>(12, 0.0);
++  const auto lower = std::vector<double>(12, -2.0), upper = std::vector<double>(12, 2.0);
++  Json components = Json::array();
++  for (const auto &part : std::vector<std::pair<std::string, int>>{
++           {"base_ang_vel", 3}, {"projected_gravity", 3}, {"command", 3}, {"desired_world_z", 3},
++           {"joint_pos_rel", 12}, {"last_action", 12}, {"gait_reference", 12}})
++    components.push_back({{"name", part.first}, {"size", part.second}});
++  return {
++      {"contract_version", 2}, {"use_imu", true}, {"control_orientation", true},
++      {"single_observation_size", 48}, {"observation_history", 20},
++      {"obs_spec", {{"frame_order", "newest_first"}, {"history", 20}, {"components", components}}},
++      {"default_joint_pos", zero}, {"action_scale", 0.75}, {"kp", 5.5}, {"kd", 0.25},
++      {"joint_lower_limits", lower}, {"joint_upper_limits", upper},
++      {"in_shape", {nullptr, 960}}, {"layers", {dense_layer(960, 12, "")}},
++      {"command_clip", {{"vx", {0.0, 0.3}}, {"vy", {0.0, 0.0}}, {"wz", {-0.6, 0.6}}}},
++      {"heading_hold", {{"kp", 1.0}, {"clip", 0.1}, {"yaw_threshold", 0.1}, {"walk_threshold", 0.05}}},
++      {"gait_reference", {{"joint_names", names}, {"clamp_lower", lower}, {"clamp_upper", upper},
++                           {"n_samples", 1}, {"reference_index", 36}, {"frequency", 1.0}, {"blend_speed", 0.1},
++                           {"gallop_speed", 1000.0}, {"gallop_freq_mult", 1.0}, {"dir_threshold", 0.05},
++                           {"trot_table", {zero}}, {"gallop_table", {zero}}}}};
++}
++
++Json board_mount_from(const Json &rider) {
++  Json mount = rider;
++  for (const auto *key : {"command_clip", "heading_hold", "gait_reference"}) mount.erase(key);
++  mount["contract_version"] = 4;
++  mount["control_orientation"] = false;
++  mount["single_observation_size"] = 67;
++  mount["observation_history"] = 4;
++  mount["default_joint_pos"] = home;
++  mount["board_aware_mount"] = metadata_fixture();
++  Json components = Json::array();
++  for (const auto &component : mount["board_aware_mount"]["components"])
++    components.push_back({{"name", component["name"]}, {"size", component["size"]}});
++  mount["obs_spec"] = {{"frame_order", "oldest_first"}, {"history", 4}, {"components", components}};
++  mount["in_shape"] = {nullptr, 268};
++  mount["layers"] = {dense_layer(268, 512, "elu"), dense_layer(512, 256, "elu"),
++                      dense_layer(256, 128, "elu"), dense_layer(128, 12, "")};
++  mount["mount_skill"] = {{"schema_version", 3}, {"stage", "floor_free"},
++                          {"entry", "manually_aligned_floor_stand"}, {"hardware_qualified", false},
++                          {"full_floor_start", true}, {"fixed_board", false},
++                          {"board_center_offset_m", {-0.01, 0.23}}, {"deck_top_m", 0.103}};
++  return mount;
++}
++}  // namespace
++
++int main(int argc, char **argv) {
++  const auto rider = rider_fixture(), mount = board_mount_from(rider);
++  try {
++    const auto contract = validate_mount_policy_pair(mount, rider, names);
++    check(contract.uses_board_aware && !contract.uses_mount_reference,
++          "board-aware mode is distinct from both legacy and reference modes");
++    check(contract.mount_default[0] == 0.26 && contract.mount_scale[0] == 0.75,
++          "native 268-input mount pairs with 960-input rider using HOME direct actions");
++  } catch (const std::exception &e) {
++    std::fprintf(stderr, "%s\n", e.what()); check(false, "valid board-aware pair");
++  }
++  for (const auto *key : {"command_clip", "heading_hold", "gait_reference", "mount_reference", "motion", "trick", "jump_slot"})
++    rejects((std::string("board-aware rejects ") + key).c_str(), [key](Json &m, Json &) { m[key] = Json::object(); }, mount, rider);
++  rejects("legacy contract cannot carry board-aware signals", [](Json &m, Json &) { m["contract_version"] = 2; }, mount, rider);
++  rejects("reference contract cannot carry board-aware signals", [](Json &m, Json &) { m["contract_version"] = 3; }, mount, rider);
++  rejects("unknown board-aware contract", [](Json &m, Json &) { m["contract_version"] = 5; }, mount, rider);
++  rejects("oversized contract number", [](Json &m, Json &) { m["contract_version"] = 4294967300ULL; }, mount, rider);
++  rejects("legacy rider rejects board-aware metadata", [&mount](Json &, Json &r) { r["board_aware_mount"] = mount["board_aware_mount"]; }, mount, rider);
++  rejects("rider cannot be board-aware contract", [](Json &, Json &r) { r["contract_version"] = 4; }, mount, rider);
++  rejects("missing board-aware metadata", [](Json &m, Json &) { m.erase("board_aware_mount"); }, mount, rider);
++  rejects("metadata missing a field", [](Json &m, Json &) { m["board_aware_mount"].erase("support_source"); }, mount, rider);
++  rejects("metadata extra field", [](Json &m, Json &) { m["board_aware_mount"]["phase"] = 0.0; }, mount, rider);
++  rejects("metadata version type is exact", [](Json &m, Json &) { m["board_aware_mount"]["version"] = 1.0; }, mount, rider);
++  rejects("metadata float scales cannot be integers", [](Json &m, Json &) { m["board_aware_mount"]["components"][1]["scale"] = 1; }, mount, rider);
++  rejects("metadata clipping types are exact", [](Json &m, Json &) { m["board_aware_mount"]["frame_clip"] = {-100, 100}; }, mount, rider);
++  rejects("metadata component offset mismatch", [](Json &m, Json &) { m["board_aware_mount"]["components"][8]["offset"] = 62; }, mount, rider);
++  rejects("metadata component scale mismatch", [](Json &m, Json &) { m["board_aware_mount"]["components"][3]["scale"] = 1.0; }, mount, rider);
++  rejects("metadata reference feature cannot replace board pose", [](Json &m, Json &) { m["board_aware_mount"]["components"][5]["name"] = "mount_reference"; }, mount, rider);
++  rejects("metadata cannot claim sensed hardware board pose", [](Json &m, Json &) { m["board_aware_mount"]["board_pose_source"] = "camera"; }, mount, rider);
++  rejects("metadata rotation convention cannot change", [](Json &m, Json &) { m["board_aware_mount"]["rotation_encoding"] = "first_two_rows"; }, mount, rider);
++  rejects("metadata quaternion order cannot change", [](Json &m, Json &) { m["board_aware_mount"]["quaternion_order"] = "xyzw"; }, mount, rider);
++  rejects("metadata support order cannot change", [](Json &m, Json &) {
++    std::swap(m["board_aware_mount"]["support_order"][0], m["board_aware_mount"]["support_order"][1]); }, mount, rider);
++  rejects("metadata joint order cannot change", [](Json &m, Json &) {
++    std::swap(m["board_aware_mount"]["joint_names"][0], m["board_aware_mount"]["joint_names"][1]); }, mount, rider);
++  rejects("metadata action feedback cannot name delayed targets", [](Json &m, Json &) { m["board_aware_mount"]["action_feedback"] = "delayed_motor_target"; }, mount, rider);
++  rejects("metadata cannot claim hardware qualification", [](Json &m, Json &) { m["board_aware_mount"]["hardware_qualified"] = true; }, mount, rider);
++  rejects("skill schema must be three", [](Json &m, Json &) { m["mount_skill"]["schema_version"] = 2; }, mount, rider);
++  rejects("skill schema is integer", [](Json &m, Json &) { m["mount_skill"]["schema_version"] = 3.0; }, mount, rider);
++  rejects("skill schema cannot alias oversized integer", [](Json &m, Json &) { m["mount_skill"]["schema_version"] = 4294967299ULL; }, mount, rider);
++  rejects("partial stage cannot deploy", [](Json &m, Json &) { m["mount_skill"]["stage"] = "one_foot"; }, mount, rider);
++  rejects("legacy mount stage cannot deploy as floor_free", [](Json &m, Json &) { m["mount_skill"]["stage"] = "mount"; }, mount, rider);
++  rejects("partial curriculum entry cannot deploy", [](Json &m, Json &) { m["mount_skill"]["entry"] = "curriculum_partial_start"; }, mount, rider);
++  rejects("fixed board is not floor_free", [](Json &m, Json &) { m["mount_skill"]["fixed_board"] = true; }, mount, rider);
++  rejects("full floor start is mandatory", [](Json &m, Json &) { m["mount_skill"]["full_floor_start"] = false; }, mount, rider);
++  rejects("skill flags cannot be integer booleans", [](Json &m, Json &) { m["mount_skill"]["full_floor_start"] = 1; }, mount, rider);
++  rejects("nominal board offset mismatch", [](Json &m, Json &) { m["mount_skill"]["board_center_offset_m"][1] = 0.14; }, mount, rider);
++  rejects("nominal deck height mismatch", [](Json &m, Json &) { m["mount_skill"]["deck_top_m"] = 0.08; }, mount, rider);
++  rejects("commands cannot enable orientation control", [](Json &m, Json &) { m["control_orientation"] = true; }, mount, rider);
++  rejects("IMU cannot be disabled", [](Json &m, Json &) { m["use_imu"] = false; }, mount, rider);
++  rejects("top frame size must be 67", [](Json &m, Json &) { m["single_observation_size"] = 48; }, mount, rider);
++  rejects("top history must be 4", [](Json &m, Json &) { m["observation_history"] = 20; }, mount, rider);
++  rejects("frame size must be integer", [](Json &m, Json &) { m["single_observation_size"] = 67.0; }, mount, rider);
++  rejects("history cannot alias oversized integer", [](Json &m, Json &) { m["observation_history"] = 4294967300ULL; }, mount, rider);
++  rejects("frame history must be oldest first", [](Json &m, Json &) { m["obs_spec"]["frame_order"] = "newest_first"; }, mount, rider);
++  rejects("frame component sizes cannot be floats", [](Json &m, Json &) { m["obs_spec"]["components"][0]["size"] = 3.0; }, mount, rider);
++  rejects("frame metadata cannot contain extra fields", [](Json &m, Json &) { m["obs_spec"]["reference_index"] = 36; }, mount, rider);
++  rejects("network input must be 268", [](Json &m, Json &) { m["in_shape"][1] = 960; }, mount, rider);
++  rejects("network input cannot alias oversized integer", [](Json &m, Json &) { m["in_shape"][1] = 4294967564ULL; }, mount, rider);
++  rejects("network hidden width is fixed", [](Json &m, Json &) { m["layers"][0]["shape"][1] = 256; }, mount, rider);
++  rejects("network hidden activation is ELU", [](Json &m, Json &) { m["layers"][1]["activation"] = "relu"; }, mount, rider);
++  rejects("network output is linear", [](Json &m, Json &) { m["layers"][3]["activation"] = "elu"; }, mount, rider);
++  rejects("network must be feedforward", [](Json &m, Json &) { m["layers"][0]["type"] = "lstm"; }, mount, rider);
++  rejects("network must have four layers", [](Json &m, Json &) { m["layers"].erase(0); }, mount, rider);
++  rejects("network matrix row count must match", [](Json &m, Json &) { m["layers"][0]["weights"][0].erase(0); }, mount, rider);
++  rejects("network bias width must match", [](Json &m, Json &) { m["layers"][2]["weights"][1].erase(0); }, mount, rider);
++  rejects("network NaN is rejected", [](Json &m, Json &) { m["layers"][0]["weights"][0][0][0] = std::numeric_limits<double>::quiet_NaN(); }, mount, rider);
++  rejects("network float32 overflow is rejected", [](Json &m, Json &) { m["layers"][0]["weights"][0][0][0] = 1e100; }, mount, rider);
++  rejects("network boolean weights are rejected", [](Json &m, Json &) { m["layers"][0]["weights"][0][0][0] = true; }, mount, rider);
++  rejects("HOME coordinates cannot change", [](Json &m, Json &) { m["default_joint_pos"][0] = 0.3; }, mount, rider);
++  rejects("HOME must match float32 even within former tolerance", [](Json &m, Json &) {
++    m["default_joint_pos"][0] = 0.26 + 5e-7; }, mount, rider);
++  rejects("scale must be exactly 0.75", [](Json &m, Json &) { m["action_scale"] = 0.7500009; }, mount, rider);
++  rejects("joint limits must stay finite as float32", [](Json &m, Json &) { m["joint_upper_limits"][0] = 1e100; }, mount, rider);
++  rejects("gains must match rider", [](Json &m, Json &) { m["kp"] = 6.0; }, mount, rider);
++  rejects("limits must match rider", [](Json &m, Json &) { m["joint_upper_limits"][0] = 2.1; }, mount, rider);
++  try {
++    Json exported = mount;
++    for (std::size_t i = 0; i < home.size(); ++i)
++      exported["default_joint_pos"][i] = static_cast<double>(static_cast<float>(home[i]));
++    (void)validate_mount_policy_pair(exported, rider, names);
++    check(true, "canonical float32 HOME JSON remains accepted");
++  } catch (const std::exception &) { check(false, "canonical float32 HOME JSON remains accepted"); }
++  try {
++    Json annotated = mount;
++    annotated["mount_skill"]["training_provenance"] = "synthetic test fixture";
++    (void)validate_mount_policy_pair(annotated, rider, names);
++    check(true, "skill provenance remains allowed while the sensor contract stays exact");
++  } catch (const std::exception &) { check(false, "skill provenance remains allowed while the sensor contract stays exact"); }
++  if (argc > 1) {
++    try {
++      std::ifstream stream(argv[1]); Json real; stream >> real;
++      Json candidate = board_mount_from(real);
++      if (argc > 2) { std::ifstream mount_stream(argv[2]); mount_stream >> candidate; }
++      const auto contract = validate_mount_policy_pair(candidate, real, names);
++      check(contract.uses_board_aware, "actual rider pairs with the board-aware mount contract");
++      std::printf("Validated board-aware pair with rider: %s (no motion tested)\n", argv[1]);
++    } catch (const std::exception &e) {
++      std::fprintf(stderr, "Actual artifact contract failed: %s\n", e.what());
++      check(false, "actual artifact contract");
++    }
++  }
++  std::printf("Board-aware policy contract: %d checks, %d failures\n", checks, failures);
++  return failures ? 1 : 0;
++}
 diff --git a/test/test_launch_mount.py b/test/test_launch_mount.py
 new file mode 100644
-index 0000000..f5d6a7c
+index 0000000..2db2575
 --- /dev/null
 +++ b/test/test_launch_mount.py
-@@ -0,0 +1,214 @@
+@@ -0,0 +1,312 @@
 +"""Launcher tests use fake ROS processes; no robot, ROS, or motion is involved."""
 +
 +import contextlib
@@ -14502,6 +15668,104 @@ index 0000000..f5d6a7c
 +    self.mount.write_text(json.dumps({"contract_version": 3, "mount_reference": {}}))
 +    with self.assertRaisesRegex(SystemExit, "paired launcher"):
 +      download_policy.validate(self.mount)
++
++  def test_board_aware_timing_is_checked_without_changing_config(self):
++    base = launcher.load_config(self.config)
++    original = json.dumps(base, sort_keys=True)
++    policy = {"contract_version": 4, "board_aware_mount": {"sample_period_s": 0.02}}
++    with self.assertRaisesRegex(ValueError, "board_aware_mount.sample_period_s=0.02 requires 50 Hz.*520.*10 = 52 Hz"):
++      launcher.board_aware_timing_report(base, policy)
++    self.assertEqual(original, json.dumps(base, sort_keys=True))
++    self.assertIsNone(launcher.board_aware_timing_report(base, {"contract_version": 3}))
++    base["controller_manager"]["ros__parameters"]["update_rate"] = 500
++    self.assertIn("Nominal rates match", launcher.board_aware_timing_report(base, policy))
++    for repeat in (0, 1.5, True):
++      base[launcher.STUDENT]["ros__parameters"]["repeat_action"] = repeat
++      with self.subTest(repeat=repeat), self.assertRaisesRegex(ValueError, "positive controller rate"):
++        launcher.board_aware_timing_report(base, policy)
++
++  def test_board_aware_check_remains_read_only_with_native_history(self):
++    self.mount.write_text(json.dumps({"contract_version": 4,
++      "board_aware_mount": {"sample_period_s": 0.02, "frame_order": "oldest_first"},
++      "mount_skill": {"hardware_qualified": False}}))
++    import yaml
++    base = launcher.load_config(self.config)
++    base["controller_manager"]["ros__parameters"]["update_rate"] = 500
++    self.config.write_text(yaml.safe_dump(base))
++    before = {p.name: p.read_bytes() for p in self.root.iterdir()}
++    output = io.StringIO()
++    with contextlib.redirect_stdout(output), mock.patch.object(launcher, "validate_mount_pair") as validate, mock.patch.object(launcher, "installed_prefix") as prefix, mock.patch.object(launcher, "require_reference_support") as support, mock.patch.object(launcher, "require_stack_stopped") as stopped, mock.patch.object(launcher.tempfile, "TemporaryDirectory") as scratch, mock.patch.object(launcher.subprocess, "run") as process, mock.patch.object(launcher.subprocess, "Popen") as child, mock.patch.object(launcher, "run_launch") as run:
++      self.assertEqual(launcher.main([*self.args, "--check", "--auto-handoff"]), 0)
++      validate.assert_called_once()
++      self.assertEqual(validate.call_args.args[0]["board_aware_mount"]["frame_order"], "oldest_first")
++      for call in (prefix, support, stopped, scratch, process, child, run, self.lock_mock):
++        call.assert_not_called()
++    self.assertEqual(before, {p.name: p.read_bytes() for p in self.root.iterdir()})
++    self.assertIn("67-value frames x 4, oldest_first", output.getvalue())
++    self.assertIn("JSON history is not reversed", output.getvalue())
++    self.assertIn("hardware launch is disabled", output.getvalue())
++    self.assertNotIn("automatic estimated readiness", output.getvalue())
++
++  def test_board_aware_check_refuses_default_timing_without_side_effects(self):
++    self.mount.write_text(json.dumps({"contract_version": 4,
++      "board_aware_mount": {"sample_period_s": 0.02},
++      "mount_skill": {"hardware_qualified": False}}))
++    before = {p.name: p.read_bytes() for p in self.root.iterdir()}
++    with mock.patch.object(launcher, "validate_mount_pair"), mock.patch.object(launcher, "installed_prefix") as prefix, mock.patch.object(launcher.tempfile, "TemporaryDirectory") as scratch, mock.patch.object(launcher.subprocess, "run") as process, mock.patch.object(launcher, "run_launch") as run:
++      self.assertEqual(launcher.main([*self.args, "--check"]), 1)
++      for call in (prefix, scratch, process, run, self.lock_mock):
++        call.assert_not_called()
++    self.assertEqual(before, {p.name: p.read_bytes() for p in self.root.iterdir()})
++
++  def test_board_aware_check_uses_real_validator_without_side_effects(self):
++    from test_mount_policy_validation import board_mount_fixture, rider_fixture
++    import yaml
++    rider = rider_fixture()
++    self.mount.write_text(json.dumps(board_mount_fixture(rider), allow_nan=False))
++    self.rider.write_text(json.dumps(rider, allow_nan=False))
++    base = launcher.load_config(self.config)
++    base["controller_manager"]["ros__parameters"]["update_rate"] = 500
++    base[launcher.STUDENT]["ros__parameters"]["repeat_action"] = 10
++    self.config.write_text(yaml.safe_dump(base))
++    before = {p.name: p.read_bytes() for p in self.root.iterdir()}
++    with mock.patch.object(launcher, "installed_prefix") as prefix, mock.patch.object(launcher, "require_reference_support") as support, mock.patch.object(launcher, "require_stack_stopped") as stopped, mock.patch.object(launcher.tempfile, "TemporaryDirectory") as scratch, mock.patch.object(launcher.subprocess, "run") as process, mock.patch.object(launcher.subprocess, "Popen") as child, mock.patch.object(launcher, "run_launch") as run:
++      self.assertEqual(launcher.main([*self.args, "--check"]), 0)
++      for call in (prefix, support, stopped, scratch, process, child, run, self.lock_mock):
++        call.assert_not_called()
++    self.assertEqual(before, {p.name: p.read_bytes() for p in self.root.iterdir()})
++
++  def test_board_aware_launch_is_refused_before_ros_even_for_mixed_metadata(self):
++    cases = [
++      ({"contract_version": 4}, {}),
++      ({"contract_version": 4, "mount_skill": {"hardware_qualified": True}}, {}),
++      ({"contract_version": 3, "board_aware_mount": None}, {}),
++      ({}, {"contract_version": 4}),
++      ({}, {"contract_version": 2, "board_aware_mount": {}}),
++    ]
++    for mount, rider in cases:
++      for extra in ([], ["--auto-handoff"]):
++        with self.subTest(mount=mount, rider=rider, extra=extra):
++          self.mount.write_text(json.dumps(mount))
++          self.rider.write_text(json.dumps(rider))
++          before = {p.name: p.read_bytes() for p in self.root.iterdir()}
++          error = io.StringIO()
++          with contextlib.redirect_stderr(error), mock.patch.object(launcher, "validate_mount_pair") as validate, mock.patch.object(launcher, "load_config") as config, mock.patch.object(launcher, "installed_prefix") as prefix, mock.patch.object(launcher, "require_stack_stopped") as stopped, mock.patch.object(launcher.tempfile, "TemporaryDirectory") as scratch, mock.patch.object(launcher.subprocess, "run") as process, mock.patch.object(launcher.subprocess, "Popen") as child, mock.patch.object(launcher, "run_launch") as run:
++            self.assertEqual(launcher.main([*self.args, *extra]), 1)
++            for call in (validate, config, prefix, stopped, scratch, process, child, run, self.lock_mock):
++              call.assert_not_called()
++          self.assertEqual(before, {p.name: p.read_bytes() for p in self.root.iterdir()})
++          self.assertIn("no implemented, qualified ROS observation provider", error.getvalue())
++          self.assertIn("geometry-qualified load-bearing support flags", error.getvalue())
++
++  def test_board_aware_cannot_replace_standalone_student_policy(self):
++    for policy in ({"contract_version": 4}, {"contract_version": 2, "board_aware_mount": {}},
++                   {"contract_version": 4, "mount_skill": {"hardware_qualified": True}}):
++      with self.subTest(policy=policy):
++        original = json.dumps(policy)
++        self.mount.write_text(original)
++        with self.assertRaisesRegex(SystemExit, "read-only paired validation only"):
++          download_policy.validate(self.mount)
++        self.assertEqual(self.mount.read_text(), original)
 +
 +  def test_help_does_not_inspect_ros_or_create_files(self):
 +    with mock.patch.object(launcher, "installed_prefix") as prefix, mock.patch.object(launcher.tempfile, "TemporaryDirectory") as scratch:
@@ -14619,6 +15883,596 @@ index 0000000..f5d6a7c
 +
 +if __name__ == "__main__":
 +  unittest.main()
+diff --git a/test/test_mount_board_aware.cpp b/test/test_mount_board_aware.cpp
+new file mode 100644
+index 0000000..80abce8
+--- /dev/null
++++ b/test/test_mount_board_aware.cpp
+@@ -0,0 +1,584 @@
++// Keep executable test checks active in Release builds.
++#ifdef NDEBUG
++#undef NDEBUG
++#endif
++
++#include "neural_controller/mount_board_aware.hpp"
++
++#include <cassert>
++#include <cstring>
++#include <functional>
++#include <iostream>
++#include <limits>
++
++using namespace neural_controller;
++
++namespace {
++BoardAwareMapping mapping() {
++  BoardAwareMapping m;
++  for (std::size_t j = 0; j < 12; ++j) {
++    m.home[j] = (static_cast<double>(j) - 6) / 32;
++    m.lower[j] = -2.;
++    m.upper[j] = 2.;
++    m.rider_default[j] = m.home[j] + .25;
++    m.rider_scale[j] = .5 + .25 * (j % 3);
++  }
++  return m;
++}
++
++BoardAwareJoints held() {
++  BoardAwareJoints q;
++  const auto m = mapping();
++  for (std::size_t j = 0; j < 12; ++j) q[j] = static_cast<float>(m.home[j] + .125);
++  return q;
++}
++
++BoardAwareInput input(double now, float marker = .125f) {
++  BoardAwareInput value;
++  value.angular_velocity_body = {marker, -.25f, .375f};
++  value.projected_gravity_body = {0.f, 0.f, -1.f};
++  for (std::size_t j = 0; j < 12; ++j) {
++    value.joint_position_relative_home[j] = marker + static_cast<float>(j) / 128;
++    value.joint_velocity[j] = static_cast<float>(j + 1) / 8;
++    value.foot_positions_body[j] = static_cast<float>(j + 1) / 16;
++  }
++  value.deck_position_body = {.4f, -.2f, .05f};
++  value.deck_rotation_columns = {0.f, 1.f, 0.f, -1.f, 0.f, 0.f};
++  value.support_flags = {1.f, 1.f, 1.f, 1.f};
++  value.requested_commands = {0.f, 0.f, 0.f};
++  value.board_stamp_s = value.contact_stamp_s = now;
++  value.board_valid = value.contact_valid = true;
++  value.proprio = {.1, .1, .1, .1, 0., 0.};
++  return value;
++}
++
++void near(float observed, double expected, double tolerance = 1e-6) {
++  assert(std::isfinite(observed));
++  assert(std::abs(static_cast<double>(observed) - expected) <= tolerance);
++}
++
++template <std::size_t N>
++void bits_equal(const std::array<float, N> &a, const std::array<float, N> &b) {
++  assert(std::memcmp(a.data(), b.data(), N * sizeof(float)) == 0);
++}
++
++template <typename F>
++void rejects(F fn) {
++  bool rejected = false;
++  try { fn(); } catch (const std::exception &) { rejected = true; }
++  assert(rejected);
++}
++
++template <typename F>
++void faults(BoardAwareControl &control, F fn) {
++  const auto prior = control.applied_target();
++  rejects(fn);
++  assert(control.stage() == MountStage::FAULT);
++  assert(control.policy() == BoardAwarePolicy::FAULT);
++  assert(!control.target_ready() && !control.commands_armed());
++  assert(!control.fault_reason().empty());
++  bits_equal(control.applied_target(), prior);
++  rejects([&] { (void)control.pending_target(); });
++}
++
++// Fill explicitly requested intervals with actual 50 Hz controller calls.
++// Direct prepare() calls below still exercise invalid cadence and phase faults.
++class TestControl : public BoardAwareControl {
++ public:
++  using BoardAwareControl::BoardAwareControl;
++  double next_time = 0.;
++  bool last_confirm = false;
++  void activate(double now, const BoardAwareJoints &q, const BoardAwareInput &sensor) {
++    BoardAwareControl::activate(now, q, sensor);
++    next_time = now;
++    last_confirm = false;
++  }
++  BoardAwarePolicy prepare(double now, const BoardAwareInput &sensor, bool confirm,
++                           bool neutral, bool emergency = false) {
++    const auto result = BoardAwareControl::prepare(now, sensor, confirm, neutral, emergency);
++    next_time = now + .02;
++    last_confirm = confirm;
++    return result;
++  }
++};
++
++BoardAwareJoints step(TestControl &control, double now,
++                     BoardAwareJoints action = {}, bool confirm = false,
++                     bool neutral = true, float marker = .125f) {
++  while (control.next_time < now - 1e-8) {
++    const double intermediate = control.next_time;
++    control.prepare(intermediate, input(intermediate, marker), control.last_confirm, neutral);
++    control.complete(action);
++    control.commit_applied();
++  }
++  control.prepare(now, input(now, marker), confirm, neutral);
++  const auto previous = control.applied_target();
++  const auto result = control.complete(action);
++  assert(control.target_ready());
++  bits_equal(control.applied_target(), previous);
++  bits_equal(control.pending_target(), result);
++  control.commit_applied();
++  assert(!control.target_ready());
++  bits_equal(control.applied_target(), result);
++  return result;
++}
++
++void ready(TestControl &control) {
++  control.activate(0., held(), input(0.));
++  step(control, 0.);
++  step(control, 2.);
++  step(control, 4.);
++  step(control, 5.);
++  assert(control.stage() == MountStage::READY);
++}
++
++void riding(TestControl &control) {
++  ready(control);
++  step(control, 5.1, {}, true);
++  assert(control.stage() == MountStage::BLENDING);
++  step(control, 5.62);
++  assert(control.stage() == MountStage::RIDING);
++}
++
++void test_frame_layout_and_clipping() {
++  auto sensor = input(0.);
++  sensor.support_flags = {1.f, 0.f, 1.f, 0.f};  // distinguish support-order slots
++  sensor.joint_position_relative_home[2] = .001234567f;  // copied noise must not be reconstructed
++  BoardAwareJoints previous;
++  for (std::size_t j = 0; j < 12; ++j) previous[j] = static_cast<float>(j) / 32;
++  auto frame = make_board_aware_frame(sensor, previous);
++  assert(frame.size() == 67);
++  for (std::size_t j = 0; j < 3; ++j) {
++    assert(frame[j] == sensor.angular_velocity_body[j] * .25f);
++    assert(frame[3 + j] == sensor.projected_gravity_body[j]);
++    assert(frame[42 + j] == sensor.deck_position_body[j]);
++  }
++  for (std::size_t j = 0; j < 12; ++j) {
++    assert(frame[6 + j] == sensor.joint_position_relative_home[j]);
++    assert(frame[18 + j] == sensor.joint_velocity[j] * .05f);
++    assert(frame[30 + j] == previous[j]);
++    assert(frame[51 + j] == sensor.foot_positions_body[j]);
++  }
++  for (std::size_t j = 0; j < 6; ++j) assert(frame[45 + j] == sensor.deck_rotation_columns[j]);
++  for (std::size_t j = 0; j < 4; ++j) assert(frame[63 + j] == sensor.support_flags[j]);
++  sensor.angular_velocity_body[0] = 800.f;
++  sensor.joint_velocity[0] = -4000.f;
++  sensor.joint_position_relative_home[0] = 300.f;
++  sensor.deck_position_body[0] = -300.f;
++  sensor.foot_positions_body[0] = 300.f;
++  previous[0] = -300.f;
++  frame = make_board_aware_frame(sensor, previous);
++  assert(frame[0] == 100.f && frame[6] == 100.f && frame[18] == -100.f);
++  assert(frame[30] == -100.f && frame[42] == -100.f && frame[51] == 100.f);
++}
++
++void test_float32_direct_targets_and_feedback() {
++  const auto m = mapping();
++  BoardAwareJoints action{{8.f, -8.f, .2f, .1f, .08f, .06f, .15f, -.04f, -.09f, -.1f, -.18f, -.2f}};
++  // Independent NumPy float32 multiply/add/subtract/divide goldens. Five target
++  // coordinates differ if a double or fused equation rounds only once.
++  BoardAwareJoints expected{{2.f, -2.f, .025000005960464478f, -.01874999701976776f,
++      -.0025000013411045074f, .013749998062849045f, .11250000447034836f,
++      .0012500006705522537f, -.005000002682209015f, .01874999701976776f,
++      -.01000000536441803f, .0062499940395355225f}};
++  const BoardAwareJoints feedback{{2.9166667461395264f, -2.4583332538604736f,
++      .20000000298023224f, .10000000149011612f, .07999999821186066f,
++      .05999999865889549f, .15000000596046448f, -.03999999910593033f,
++      -.09000000357627869f, -.10000000149011612f, -.18000000715255737f,
++      -.20000000298023224f}};
++  const auto target = compose_board_aware_target(action, m.home, m.lower, m.upper);
++  bits_equal(target, expected);
++  bits_equal(board_aware_effective_action(target, m.home), feedback);
++  action[0] = std::numeric_limits<float>::infinity();
++  rejects([&] { (void)compose_board_aware_target(action, m.home, m.lower, m.upper); });
++  expected[0] = std::numeric_limits<float>::quiet_NaN();
++  rejects([&] { (void)board_aware_effective_action(expected, m.home); });
++}
++
++void test_mount_history_oldest_first_and_first_fade() {
++  TestControl control(mapping());
++  control.activate(0., held(), input(0.));
++  step(control, 0., {}, false, true, .1f);
++  step(control, 1.98, {}, false, true, .2f);
++  control.prepare(2., input(2., .3f), false, true);
++  assert(control.policy() == BoardAwarePolicy::MOUNT && control.fade_fraction() == 0.f);
++  const auto seed = control.mount_history();
++  for (std::size_t frame = 0; frame < 4; ++frame)
++    for (std::size_t component = 0; component < 67; ++component)
++      assert(seed[frame * 67 + component] == seed[component]);
++  assert(seed[6] == .3f);  // first inference, not a hold-time frame
++  BoardAwareJoints output;
++  output.fill(.5f);
++  bits_equal(control.complete(output), held());
++  control.commit_applied();
++  assert(control.first_inference_time() == 2.);
++  step(control, 2.02, output, false, true, .4f);
++  auto history = control.mount_history();
++  assert(history[6] == .3f && history[67 + 6] == .3f && history[134 + 6] == .3f && history[201 + 6] == .4f);
++  step(control, 2.04, output, false, true, .5f);
++  history = control.mount_history();
++  assert(history[6] == .3f && history[67 + 6] == .3f && history[134 + 6] == .4f && history[201 + 6] == .5f);
++  const auto applied = step(control, 3., output, false, true, .6f);
++  assert(control.fade_fraction() == .5f);
++  const auto m = mapping();
++  for (std::size_t j = 0; j < 12; ++j)
++    near(applied[j], m.home[j] + .25);  // half held HOME+.125, half target HOME+.375
++  control.prepare(3.02, input(3.02, .7f), false, true);
++  history = control.mount_history();
++  for (std::size_t j = 0; j < 12; ++j) near(history[201 + 30 + j], 1. / 3.);
++  control.complete(output);
++  control.commit_applied();
++}
++
++void test_shadow_history_during_hold() {
++  TestControl control(mapping());
++  control.activate(0., held(), input(0.));
++  step(control, 0., {}, false, true, .125f);
++  const auto first = control.rider_history();
++  assert(first.size() == 960 && first[0] == .125f);  // raw angular velocity, not *.25
++  for (std::size_t frame = 0; frame < 20; ++frame)
++    for (std::size_t component = 0; component < 48; ++component)
++      assert(first[frame * 48 + component] == first[component]);
++  for (int tick = 1; tick <= 22; ++tick)
++    step(control, tick * .02, {}, false, true, static_cast<float>(tick) / 64);
++  const auto history = control.rider_history();
++  assert(control.policy() == BoardAwarePolicy::HOLD);
++  for (std::size_t frame = 0; frame < 20; ++frame) {
++    const auto base = frame * 48;
++    assert(history[base] == static_cast<float>(22 - frame) / 64);
++    assert(history[base + 12] == static_cast<float>(22 - frame) / 64);
++    assert(history[base + 6] == 0.f && history[base + 7] == 0.f && history[base + 8] == 0.f);
++    assert(history[base + 9] == 0.f && history[base + 10] == 0.f && history[base + 11] == 1.f);
++    for (std::size_t j = 0; j < 12; ++j) {
++      near(history[base + 24 + j], 1. / 6.);
++      assert(history[base + 36 + j] == 0.f);
++    }
++  }
++}
++
++void test_transfer_remaps_every_shadow_frame_and_latches_target() {
++  const auto m = mapping();
++  TestControl control(m);
++  ready(control);
++  for (int i = 1; i <= 20; ++i) step(control, 5. + i * .02, {}, false, true, static_cast<float>(i) / 32);
++  const auto before = control.rider_history();
++  const auto last_mount_target = control.applied_target();
++  auto sensor = input(5.42, .75f);
++  assert(control.prepare(5.42, sensor, true, true) == BoardAwarePolicy::RIDER);
++  assert(control.switched_this_step() && control.blend_fraction() == 0.);
++  const auto after = control.rider_history();
++  for (std::size_t frame = 0; frame < 20; ++frame) {
++    const auto base = frame * 48;
++    for (std::size_t j = 0; j < 12; ++j) {
++      const double q_rel = frame == 0 ? sensor.joint_position_relative_home[j] : before[(frame - 1) * 48 + 12 + j];
++      const double old_previous = frame == 0 ? (last_mount_target[j] - m.home[j]) / .75 : before[(frame - 1) * 48 + 24 + j];
++      near(after[base + 12 + j], q_rel + m.home[j] - m.rider_default[j]);
++      near(after[base + 24 + j], (std::clamp(m.home[j] + .75 * old_previous, m.lower[j], m.upper[j]) - m.rider_default[j]) / m.rider_scale[j]);
++      assert(after[base + 36 + j] == 0.f);
++    }
++    assert(after[base] == (frame == 0 ? .75f : before[(frame - 1) * 48]));
++    assert(after[base + 6] == 0.f && after[base + 7] == 0.f && after[base + 8] == 0.f);
++  }
++  BoardAwareJoints large;
++  large.fill(1.5f);
++  bits_equal(control.complete(large), last_mount_target);
++  control.commit_applied();
++  const auto half = step(control, 5.68, large);
++  for (std::size_t j = 0; j < 12; ++j) {
++    const double target = std::clamp(static_cast<double>(static_cast<float>(m.rider_default[j])) +
++        static_cast<double>(static_cast<float>(m.rider_scale[j])) * 1.5, m.lower[j], m.upper[j]);
++    near(half[j], .48 * last_mount_target[j] + .52 * target);
++  }
++}
++
++void test_held_and_early_confirmation() {
++  TestControl held_control(mapping());
++  held_control.activate(0., held(), input(0.));
++  for (double now : {0., 2., 4., 5., 5.1}) step(held_control, now, {}, true);
++  assert(held_control.stage() == MountStage::READY);
++  step(held_control, 5.2);
++  step(held_control, 5.3, {}, true);
++  assert(held_control.stage() == MountStage::BLENDING);
++
++  TestControl early(mapping());
++  early.activate(0., held(), input(0.));
++  step(early, 2.);
++  step(early, 4.);
++  step(early, 5., {}, true);  // first READY tick cannot consume its new edge
++  assert(early.stage() == MountStage::READY);
++  step(early, 5.1, {}, true);
++  assert(early.stage() == MountStage::READY);
++  step(early, 5.2);
++  step(early, 5.3, {}, true);
++  assert(early.stage() == MountStage::BLENDING);
++}
++
++void test_original_deadline_and_post_riding_neutral() {
++  TestControl timeout(mapping());
++  ready(timeout);
++  step(timeout, 16.6, {}, true);
++  assert(timeout.stage() == MountStage::BLENDING);
++  step(timeout, 16.98);
++  faults(timeout, [&] { timeout.prepare(17., input(17.), false, true); });
++  assert(timeout.fault_reason().find("timeout") != std::string::npos);
++
++  TestControl control(mapping());
++  riding(control);
++  assert(!control.commands_armed());
++  step(control, 5.64);
++  step(control, 5.92);
++  assert(!control.commands_armed());
++  step(control, 5.96);
++  assert(control.commands_armed());
++  const auto h = control.rider_history();
++  assert(h[6] == 0.f && h[7] == 0.f && h[8] == 0.f);
++  // Neither elapsed wall time nor an unacknowledged target permits commands
++  // during mounting; only the guard's post-RIDING neutral dwell does so.
++}
++
++void test_source_freshness_and_geometry_rejections() {
++  auto sensor = input(1.);
++  sensor.board_stamp_s = sensor.contact_stamp_s = .9;
++  assert(board_aware_sources_fresh(sensor, 1.));
++  sensor.board_stamp_s = .89999;
++  assert(!board_aware_sources_fresh(sensor, 1.));
++  const std::vector<std::function<void(BoardAwareInput &)>> corrupt{
++      [](auto &v) { v.board_valid = false; },
++      [](auto &v) { v.contact_valid = false; },
++      [](auto &v) { v.board_stamp_s -= .1001; },
++      [](auto &v) { v.contact_stamp_s -= .1001; },
++      [](auto &v) { v.board_stamp_s += .000001; },
++      [](auto &v) { v.contact_stamp_s += .000001; },
++      [](auto &v) { v.board_stamp_s = std::numeric_limits<double>::quiet_NaN(); },
++      [](auto &v) { v.contact_stamp_s = std::numeric_limits<double>::infinity(); },
++      [](auto &v) { v.deck_position_body[1] = std::numeric_limits<float>::quiet_NaN(); },
++      [](auto &v) { v.foot_positions_body[7] = std::numeric_limits<float>::infinity(); },
++      [](auto &v) { v.deck_rotation_columns.fill(0.f); },
++      [](auto &v) { v.deck_rotation_columns = {1.f, 0.f, 0.f, 1.f, 0.f, 0.f}; },
++      [](auto &v) { v.deck_rotation_columns[1] = 1.01f; },
++      [](auto &v) { v.support_flags[2] = .5f; },
++      [](auto &v) { v.support_flags[2] = std::numeric_limits<float>::quiet_NaN(); }};
++  for (const auto &change : corrupt) {
++    TestControl control(mapping());
++    control.activate(0., held(), input(0.));
++    step(control, 0.);
++    auto bad = input(.02);
++    change(bad);
++    faults(control, [&] { control.prepare(.02, bad, false, true); });
++    TestControl activation(mapping());
++    auto invalid_initial = input(0.);
++    change(invalid_initial);
++    faults(activation, [&] { activation.activate(0., held(), invalid_initial); });
++    rejects([&] { activation.activate(1., held(), input(1.)); });
++    activation.deactivate();
++    activation.activate(1., held(), input(1.));
++    bits_equal(step(activation, 1.), held());
++  }
++}
++
++void test_proprioception_faults_during_hold_and_after_riding() {
++  const std::vector<std::function<void(BoardAwareInput &)>> corrupt{
++      [](auto &v) { v.proprio.imu_age_s = .10001; },
++      [](auto &v) { v.proprio.joy_age_s = .25001; },
++      [](auto &v) { v.proprio.imu_age_s = -.001; },
++      [](auto &v) { v.angular_velocity_body[0] = std::numeric_limits<float>::quiet_NaN(); },
++      [](auto &v) { v.joint_position_relative_home[3] = std::numeric_limits<float>::quiet_NaN(); },
++      [](auto &v) { v.joint_velocity[2] = std::numeric_limits<float>::infinity(); },
++      [](auto &v) { v.requested_commands[0] = std::numeric_limits<float>::quiet_NaN(); },
++      [](auto &v) { v.projected_gravity_body.fill(0.f); }};
++  for (const auto &change : corrupt) {
++    TestControl hold_control(mapping());
++    hold_control.activate(0., held(), input(0.));
++    step(hold_control, 0.);
++    auto bad = input(.02);
++    change(bad);
++    faults(hold_control, [&] { hold_control.prepare(.02, bad, false, true); });
++    TestControl rider(mapping());
++    riding(rider);
++    bad = input(5.64);
++    change(bad);
++    faults(rider, [&] { rider.prepare(5.64, bad, false, true); });
++  }
++  TestControl rider(mapping());
++  riding(rider);
++  auto unavailable = input(5.64);
++  unavailable.board_valid = unavailable.contact_valid = false;
++  unavailable.board_stamp_s = unavailable.contact_stamp_s = std::numeric_limits<double>::quiet_NaN();
++  unavailable.deck_rotation_columns.fill(0.f);
++  assert(rider.prepare(5.64, unavailable, false, true) == BoardAwarePolicy::RIDER);
++  rider.complete({});
++  rider.commit_applied();
++}
++
++void test_fault_authority_and_phase_protocol() {
++  const std::vector<std::function<void(BoardAwareControl &)>> misuse{
++      [](auto &c) { c.complete({}); },
++      [](auto &c) { c.commit_applied(); },
++      [](auto &c) { c.prepare(0., input(0.), false, true); c.prepare(.1, input(.1), false, true); },
++      [](auto &c) { c.prepare(0., input(0.), false, true); c.commit_applied(); },
++      [](auto &c) { c.prepare(0., input(0.), false, true); c.complete({}); c.complete({}); },
++      [](auto &c) { c.prepare(0., input(0.), false, true); c.complete({}); c.prepare(.1, input(.1), false, true); }};
++  for (const auto &operation : misuse) {
++    TestControl control(mapping());
++    control.activate(0., held(), input(0.));
++    faults(control, [&] { operation(control); });
++    rejects([&] { control.commit_applied(); });
++    rejects([&] { control.activate(1., held(), input(1.)); });
++    control.deactivate();
++    control.activate(1., held(), input(1.));
++    bits_equal(step(control, 1.), held());
++  }
++  TestControl write_failure(mapping());
++  write_failure.activate(0., held(), input(0.));
++  step(write_failure, 1.98);
++  write_failure.prepare(2., input(2.), false, true);
++  write_failure.complete({});
++  assert(write_failure.target_ready());
++  write_failure.fail("command write failed");
++  assert(!write_failure.target_ready() && write_failure.stage() == MountStage::FAULT);
++  rejects([&] { write_failure.commit_applied(); });
++  bits_equal(write_failure.applied_target(), held());
++}
++
++void test_nonfinite_output_clocks_estop_and_blend_stability() {
++  TestControl output_control(mapping());
++  output_control.activate(0., held(), input(0.));
++  step(output_control, 1.98);
++  const auto committed_history = output_control.rider_history();
++  output_control.prepare(2., input(2.), false, true);
++  BoardAwareJoints bad{};
++  bad[1] = std::numeric_limits<float>::quiet_NaN();
++  faults(output_control, [&] { output_control.complete(bad); });
++  assert(output_control.rider_history() == committed_history);
++  for (double invalid : {0., -.1, std::numeric_limits<double>::quiet_NaN(), std::numeric_limits<double>::infinity()}) {
++    TestControl control(mapping());
++    control.activate(0., held(), input(0.));
++    step(control, 0.);
++    faults(control, [&] { control.prepare(invalid, input(invalid), false, true); });
++  }
++  TestControl emergency(mapping());
++  emergency.activate(0., held(), input(0.));
++  faults(emergency, [&] { emergency.prepare(0., input(0.), false, true, true); });
++  assert(emergency.fault_reason().find("emergency") != std::string::npos);
++  TestControl blend(mapping());
++  ready(blend);
++  step(blend, 5.1, {}, true);
++  auto unstable = input(5.12);
++  unstable.proprio.tilt_rad = .36;
++  faults(blend, [&] { blend.prepare(5.12, unstable, false, true); });
++}
++
++void test_mapping_and_timing_validation() {
++  auto bad = mapping();
++  bad.rider_scale[0] = 0.;
++  rejects([&] { TestControl control(bad); });
++  bad = mapping();
++  bad.lower[0] = bad.upper[0];
++  rejects([&] { TestControl control(bad); });
++  BoardAwareControlConfig config;
++  config.handoff.auto_handoff = true;
++  rejects([&] { TestControl control(mapping(), config); });
++  config = {};
++  config.fade_s = 14.;
++  rejects([&] { TestControl control(mapping(), config); });
++}
++
++void test_exact_cadence_and_neutral_only_profile() {
++  TestControl late_first(mapping());
++  late_first.activate(0., held(), input(0.));
++  faults(late_first, [&] { late_first.prepare(.02, input(.02), false, true); });
++  for (double gap : {.01, .04, .020002}) {
++    TestControl control(mapping());
++    control.activate(0., held(), input(0.));
++    step(control, 0.);
++    faults(control, [&] { control.prepare(gap, input(gap), false, true); });
++  }
++  for (bool after_riding : {false, true}) {
++    TestControl control(mapping());
++    if (after_riding) riding(control);
++    else { control.activate(0., held(), input(0.)); step(control, 0.); }
++    const double now = after_riding ? 5.64 : .02;
++    auto nonneutral = input(now);
++    nonneutral.requested_commands[0] = .00001f;
++    faults(control, [&] { control.prepare(now, nonneutral, false, true); });
++  }
++}
++
++void test_each_missing_support_prevents_readiness() {
++  for (std::size_t missing = 0; missing < 4; ++missing) {
++    TestControl control(mapping());
++    auto sensor = input(0.);
++    sensor.support_flags[missing] = 0.f;
++    control.activate(0., held(), sensor);
++    for (int tick = 0; tick <= 450; ++tick) {
++      const double now = tick * .02;
++      sensor = input(now);
++      sensor.support_flags[missing] = 0.f;
++      assert(sensor.proprio.stable());
++      control.prepare(now, sensor, false, true);
++      assert(control.stage() == MountStage::MOUNTING);
++      assert(!control.commands_armed());
++      control.complete({});
++      control.commit_applied();
++    }
++    assert(control.fade_fraction() == 1.f);
++    assert(control.policy() == BoardAwarePolicy::MOUNT);
++  }
++}
++
++void test_support_loss_restarts_ready_dwell() {
++  for (std::size_t missing = 0; missing < 4; ++missing) {
++    TestControl control(mapping());
++    ready(control);
++    auto sensor = input(5.02);
++    sensor.support_flags[missing] = 0.f;
++    control.prepare(5.02, sensor, false, true);
++    assert(control.stage() == MountStage::MOUNTING);
++    control.complete({});
++    control.commit_applied();
++    // All support returns at5.04. Prior stable time must not count toward the
++    // new uninterrupted one-second dwell, even when proprioception never fell.
++    for (int tick = 252; tick <= 301; ++tick) {
++      const double now = tick * .02;
++      step(control, now);
++      assert(control.stage() == MountStage::MOUNTING);
++    }
++    step(control, 6.04);
++    assert(control.stage() == MountStage::READY);
++  }
++}
++
++void test_each_support_loss_during_blend_faults() {
++  for (std::size_t missing = 0; missing < 4; ++missing) {
++    TestControl control(mapping());
++    ready(control);
++    step(control, 5.1, {}, true);
++    assert(control.stage() == MountStage::BLENDING);
++    auto sensor = input(5.12);
++    sensor.support_flags[missing] = 0.f;
++    faults(control, [&] { control.prepare(5.12, sensor, false, true); });
++    assert(control.fault_reason().find("stability lost during rider blend") != std::string::npos);
++    rejects([&] { control.commit_applied(); });
++  }
++}
++}  // namespace
++
++int main() {
++  test_frame_layout_and_clipping();
++  test_float32_direct_targets_and_feedback();
++  test_mount_history_oldest_first_and_first_fade();
++  test_shadow_history_during_hold();
++  test_transfer_remaps_every_shadow_frame_and_latches_target();
++  test_held_and_early_confirmation();
++  test_original_deadline_and_post_riding_neutral();
++  test_source_freshness_and_geometry_rejections();
++  test_proprioception_faults_during_hold_and_after_riding();
++  test_fault_authority_and_phase_protocol();
++  test_nonfinite_output_clocks_estop_and_blend_stability();
++  test_mapping_and_timing_validation();
++  test_exact_cadence_and_neutral_only_profile();
++  test_each_missing_support_prevents_readiness();
++  test_support_loss_restarts_ready_dwell();
++  test_each_support_loss_during_blend_faults();
++  std::cout << "Board-aware helper: 16 test groups passed\n";
++}
 diff --git a/test/test_mount_handoff.cpp b/test/test_mount_handoff.cpp
 new file mode 100644
 index 0000000..ec9a791
@@ -15063,10 +16917,10 @@ index 0000000..6b1b0af
 +}
 diff --git a/test/test_mount_policy_validation.py b/test/test_mount_policy_validation.py
 new file mode 100644
-index 0000000..bcc37c5
+index 0000000..7569dda
 --- /dev/null
 +++ b/test/test_mount_policy_validation.py
-@@ -0,0 +1,393 @@
+@@ -0,0 +1,586 @@
 +"""Pure desk tests for prelaunch policy validation; no ROS or generated policies."""
 +
 +from __future__ import annotations
@@ -15082,7 +16936,7 @@ index 0000000..bcc37c5
 +
 +sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 +from download_policy import EXPECTED_JOINT_NAMES
-+from mount_policy_validation import read_policy, validate_mount_pair
++from mount_policy_validation import board_aware_mount_metadata, read_policy, validate_mount_pair
 +
 +
 +def rider_fixture() -> dict:
@@ -15155,6 +17009,32 @@ index 0000000..bcc37c5
 +        ).hexdigest(),
 +        "joint_targets": table,
 +    }
++    return mount
++
++
++def board_mount_fixture(rider: dict) -> dict:
++    mount = mount_fixture(rider)
++    for key in ("gait_reference", "command_clip", "heading_hold"):
++        del mount[key]
++    metadata = board_aware_mount_metadata()
++    mount.update(
++        contract_version=4, observation_history=4, single_observation_size=67,
++        control_orientation=False, board_aware_mount=metadata,
++        default_joint_pos=[0.26, 0.0, -0.52, -0.26, 0.0, 0.52] * 2,
++        action_scale=0.75, in_shape=[None, 268],
++        obs_spec={"frame_order": "oldest_first", "history": 4,
++                  "components": [{"name": part["name"], "size": part["size"]}
++                                 for part in metadata["components"]]},
++    )
++    mount["mount_skill"].update(schema_version=3, stage="floor_free", full_floor_start=True, fixed_board=False)
++    mount["layers"] = []
++    previous = 268
++    for width, activation in zip([512, 256, 128, 12], ["elu", "elu", "elu", ""]):
++        mount["layers"].append({
++            "type": "dense", "activation": activation, "shape": [None, width],
++            "weights": [[[0.0] * width for _ in range(previous)], [0.0] * width],
++        })
++        previous = width
 +    return mount
 +
 +
@@ -15456,6 +17336,173 @@ index 0000000..bcc37c5
 +        self.mount["obs_spec"]["components"][-1]["offset"] = 36
 +        self.rider["obs_spec"]["components"][-1]["offset"] = 36
 +        validate_mount_pair(self.mount, self.rider, EXPECTED_JOINT_NAMES)
++
++
++class BoardAwareMountPolicyValidationTest(unittest.TestCase):
++    def setUp(self):
++        self.rider = rider_fixture()
++        self.mount = board_mount_fixture(self.rider)
++
++    def rejects(self, change):
++        mount, rider = copy.deepcopy(self.mount), copy.deepcopy(self.rider)
++        change(mount, rider)
++        with self.assertRaises(ValueError):
++            validate_mount_pair(mount, rider, EXPECTED_JOINT_NAMES)
++
++    def test_native_board_pair_is_accepted_without_reversing_history_or_weights(self):
++        before = copy.deepcopy(self.mount)
++        self.assertIsNone(validate_mount_pair(self.mount, self.rider, EXPECTED_JOINT_NAMES))
++        self.assertEqual(self.mount, before)
++        self.mount["action_scale"] = [0.75] * 12
++        self.mount["default_joint_pos"] = [
++            struct.unpack("<f", struct.pack("<f", value))[0]
++            for value in self.mount["default_joint_pos"]
++        ]
++        self.mount["mount_skill"]["training_provenance"] = "preserved"
++        validate_mount_pair(self.mount, self.rider, EXPECTED_JOINT_NAMES)
++        self.assertEqual(self.mount["obs_spec"]["frame_order"], "oldest_first")
++        self.assertEqual(self.rider["obs_spec"]["frame_order"], "newest_first")
++
++    def test_partial_stage_and_mixed_contracts_rejected(self):
++        for stage in ("settle_fixed", "one_foot_fixed", "floor_fixed", "mount"):
++            with self.subTest(stage=stage):
++                self.rejects(lambda m, r: m["mount_skill"].update(stage=stage))
++        mutations = [
++            lambda m, r: m.update(contract_version=4.0),
++            lambda m, r: m.update(contract_version=3),
++            lambda m, r: m.update(contract_version=2),
++            lambda m, r: m["mount_skill"].update(schema_version=2),
++            lambda m, r: m["mount_skill"].update(schema_version=3.0),
++            lambda m, r: m["mount_skill"].update(entry="curriculum_partial_start"),
++            lambda m, r: m["mount_skill"].update(full_floor_start=False),
++            lambda m, r: m["mount_skill"].update(full_floor_start=1),
++            lambda m, r: m["mount_skill"].update(fixed_board=True),
++            lambda m, r: m["mount_skill"].update(fixed_board=0),
++            lambda m, r: m["mount_skill"].update(hardware_qualified=True),
++            lambda m, r: m["mount_skill"].update(hardware_qualified=0),
++            lambda m, r: m["mount_skill"].update(board_center_offset_m=[0.0, 0.23]),
++            lambda m, r: m["mount_skill"].update(deck_top_m=0.1),
++            lambda m, r: r.update(contract_version=4),
++            lambda m, r: r.update(board_aware_mount=copy.deepcopy(m["board_aware_mount"])),
++        ]
++        for change in mutations:
++            with self.subTest(change=change):
++                self.rejects(change)
++        for make_mount in (mount_fixture, reference_mount_fixture):
++            mount = make_mount(self.rider)
++            mount["board_aware_mount"] = board_aware_mount_metadata()
++            with self.assertRaises(ValueError):
++                validate_mount_pair(mount, self.rider, EXPECTED_JOINT_NAMES)
++
++    def test_no_command_filters_reference_or_trick_state(self):
++        for key in ("command_clip", "heading_hold", "gait_reference", "mount_reference", "motion", "trick", "jump_slot"):
++            with self.subTest(key=key):
++                self.rejects(lambda m, r: m.__setitem__(key, {}))
++        self.rejects(lambda m, r: m.update(use_imu=False))
++        self.rejects(lambda m, r: m.update(control_orientation=True))
++        self.rejects(lambda m, r: m.update(control_orientation=0))
++
++    def test_metadata_must_match_all_fields_and_exact_json_types(self):
++        for key in self.mount["board_aware_mount"]:
++            with self.subTest(missing=key):
++                self.rejects(lambda m, r: m["board_aware_mount"].pop(key))
++        changes = [
++            lambda b: b.update(extra="not in schema"),
++            lambda b: b.update(version=1.0),
++            lambda b: b.update(frame_size=67.0),
++            lambda b: b.update(history_length=True),
++            lambda b: b.update(frame_order="newest_first"),
++            lambda b: b.update(history_reset="zero"),
++            lambda b: b.update(sample_period_s=0.01),
++            lambda b: b.update(frame_clip=[-100, 100]),
++            lambda b: b.update(board_pose_source="camera"),
++            lambda b: b.update(support_source="binary_contact"),
++            lambda b: b.update(joint_position_source="biased_encoder"),
++            lambda b: b.update(rotation_encoding="first_two_rows_row_major"),
++            lambda b: b.update(action_type="reference_residual"),
++            lambda b: b.update(action_feedback="raw_action"),
++            lambda b: b.update(reset_action_feedback="measured_pose"),
++            lambda b: b.update(hardware_qualified=True),
++            lambda b: b["components"][0].update(scale=1.0),
++            lambda b: b["components"][1].update(scale=1),
++            lambda b: b["components"][0].update(size=3.0),
++            lambda b: b["components"][2].update(offset=7),
++            lambda b: b["support_order"].reverse(),
++            lambda b: b["foot_site_names"].reverse(),
++            lambda b: b["joint_names"].reverse(),
++        ]
++        for change in changes:
++            with self.subTest(change=change):
++                self.rejects(lambda m, r: change(m["board_aware_mount"]))
++
++    def test_native_observations_have_exact_dimensions_order_and_names(self):
++        mutations = [
++            lambda m, r: m.update(observation_history=20),
++            lambda m, r: m.update(single_observation_size=48),
++            lambda m, r: m.update(single_observation_size=67.0),
++            lambda m, r: m["obs_spec"].update(history=4.0),
++            lambda m, r: m["obs_spec"].update(history=2**32 + 4),
++            lambda m, r: m["obs_spec"].update(frame_order="newest_first"),
++            lambda m, r: m["obs_spec"]["components"][0].update(size=3.0),
++            lambda m, r: m["obs_spec"]["components"][0].update(size=3.1),
++            lambda m, r: m["obs_spec"]["components"][0].update(size=2**32 + 3),
++            lambda m, r: m["obs_spec"]["components"][0].update(name="command"),
++            lambda m, r: m["obs_spec"]["components"].reverse(),
++            lambda m, r: m["obs_spec"].update(extra="different layout"),
++        ]
++        for change in mutations:
++            with self.subTest(change=change):
++                self.rejects(change)
++
++    def test_exact_actor_architecture_and_finite_float32_network(self):
++        mutations = [
++            lambda m, r: m.update(in_shape=[None, 960]),
++            lambda m, r: m.update(in_shape=[None, 268.0]),
++            lambda m, r: m["layers"][0].update(activation="relu"),
++            lambda m, r: m["layers"][-1].update(activation="elu"),
++            lambda m, r: m["layers"][0].update(type="lstm"),
++            lambda m, r: m["layers"][0].update(shape=[None, 511]),
++            lambda m, r: m["layers"][0]["weights"][0].pop(),
++            lambda m, r: m["layers"][-1]["weights"][1].pop(),
++            lambda m, r: m["layers"][0]["weights"][0][0].__setitem__(0, 1e40),
++            lambda m, r: m["layers"][0]["weights"][0][0].__setitem__(0, float("nan")),
++            lambda m, r: m["layers"][0]["weights"][1].__setitem__(0, 1e40),
++        ]
++        for change in mutations:
++            with self.subTest(change=change):
++                self.rejects(change)
++        # A valid smaller dense network is still the wrong board-aware architecture.
++        self.mount["layers"] = [{"type": "dense", "activation": "", "shape": [None, 12],
++                                 "weights": [[[0.0] * 12 for _ in range(268)], [0.0] * 12]}]
++        with self.assertRaisesRegex(ValueError, "hidden widths"):
++            validate_mount_pair(self.mount, self.rider, EXPECTED_JOINT_NAMES)
++
++    def test_home_direct_action_and_actuator_pair_continuity(self):
++        mutations = [
++            lambda m, r: m["default_joint_pos"].__setitem__(0, 0.27),
++            lambda m, r: m["default_joint_pos"].__setitem__(0, 0.26 + 5e-7),
++            lambda m, r: m.update(action_scale=0.7500009),
++            lambda m, r: m.update(action_scale=[0.75] * 11 + [0.5]),
++            lambda m, r: m["joint_lower_limits"].__setitem__(0, -1e40),
++            lambda m, r: m["joint_lower_limits"].__setitem__(0, -2.1),
++            lambda m, r: m.update(kp=6),
++            lambda m, r: r.update(kd=0.5),
++            lambda m, r: r["gait_reference"]["trot_table"][0].__setitem__(0, 0.1),
++        ]
++        for change in mutations:
++            with self.subTest(change=change):
++                self.rejects(change)
++        with self.assertRaisesRegex(ValueError, "canonical controller joint names"):
++            validate_mount_pair(self.mount, self.rider, list(reversed(EXPECTED_JOINT_NAMES)))
++
++    def test_metadata_constructor_returns_independent_canonical_blocks(self):
++        first = board_aware_mount_metadata()
++        second = board_aware_mount_metadata()
++        self.assertEqual([part["offset"] for part in first["components"]], [0, 3, 6, 18, 30, 42, 45, 51, 63])
++        self.assertEqual([part["scale"] for part in first["components"]], [0.25, 1.0, 1.0, 0.05, 1.0, 1.0, 1.0, 1.0, 1.0])
++        first["components"][0]["scale"] = 10.0
++        first["joint_names"].reverse()
++        self.assertEqual(second, board_aware_mount_metadata())
 +
 +
 +if __name__ == "__main__":
