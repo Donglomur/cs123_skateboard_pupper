@@ -897,6 +897,91 @@ Checkpoints at 500 and 1000 against v10 on the 60 s flat ride (resets and mean
 slide), the audit rows `wheel_drag_x6` and `deck_grip_0.4`, and steering at
 sticks +0.5 and -0.5. Stop it if the x6 row or the steering degrades.
 
+## Task 14: a caster board in sim (asset only)
+
+Asked for by Ethan on 2026-12-01: the team is looking at replacing the four
+skateboard wheels with 2 inch swivel plate casters (Everbilt 49477, soft
+rubber, 90 lb) so the board steers better, knowing it will ride straight
+less willingly. This task builds the caster board in sim. The training task
+and the feasibility rides are Task 15.
+
+The product page could not be read (the shop blocks automated fetches), so the
+caster's dimensions below are typical values for a 2 inch light-duty swivel
+plate caster, NOT measurements. Each is a parameter; Ethan is asked to measure
+the real part.
+
+**Files:**
+- Modify: `src/mjlab/asset_zoo/robots/mini_cruiser/skateboard_constants.py`
+- Test: `tests/test_pupper_skateboard.py`
+
+**Interfaces, produces:**
+- New `SkateboardParams` fields (defaults leave today's board unchanged):
+  - `running_gear: Literal["trucks", "casters"] = "trucks"`
+  - `caster_wheel_radius: float = 0.0254` (2 inch wheel)
+  - `caster_mount_height: float = 0.064` (floor to the top of the plate, which
+    bolts to the underside of the deck; assumed)
+  - `caster_trail: float = 0.025` (horizontal distance from the swivel axis
+    back to the wheel axle; assumed)
+  - `caster_x: float = 0.17` and `caster_y: float = 0.045` (swivel axes at
+    plus and minus these from the deck centre: near the old truck positions,
+    inside the deck's width)
+  - `caster_rear_swivel: bool = True` (False locks the two rear casters
+    straight, like a shopping cart)
+  - `caster_swivel_damping: float = 0.002`, `caster_swivel_frictionloss: float = 0.005`
+  - `caster_mass: float = 0.09` (each, assumed), `real_deck_thickness: float = 0.012`
+  - `caster_wheel_friction: tuple[float, float, float] = (1.0, 0.005, 0.0001)`
+- `CASTER_PARAMS = SkateboardParams(running_gear="casters", ...)` with
+  `wheel_radius` and `deck_top_height` set consistently (deck top =
+  `caster_mount_height + real_deck_thickness` = 0.076).
+- With `running_gear="casters"` the spec has the same body, joint and geom
+  NAMES the tasks address by name today, so every task term keeps working:
+  `board` (free joint `board_free`), `deck` with joint `deck_roll` and geom
+  `deck_collision`, site `deck_site`, wheel bodies and joints
+  `wheel_{f,r}{l,r}` / `wheel_{f,r}{l,r}_spin` and geoms
+  `wheel_{f,r}{l,r}_collision`. Differences:
+  - no trucks, no steer equalities; `deck_roll` stays as a joint but is rigid
+    in effect (range 0 with `limited=True`, or a very high stiffness: pick
+    whichever keeps the solver stable and say which), because casters bolt
+    straight to the deck;
+  - each wheel hangs from a swivel body `caster_{f,r}{l,r}` with a hinge
+    `caster_{f,r}{l,r}_swivel` about z at `(±caster_x, ±caster_y)`, and the
+    wheel's axle sits `caster_trail` behind the swivel axis at the swivel's
+    zero angle (wheel trailing for forward motion); a locked rear caster has
+    no swivel joint;
+  - the wheel is a sphere of `caster_wheel_radius` (as today's wheels are),
+    spinning about the caster's local y;
+  - the board's mass is the trucks board's mass less the trucks and wheels it
+    loses plus four casters: state the number used and how it was got (the
+    stock board is 1.523 kg whole; with no measurement, assume trucks and
+    wheels are 0.9 kg of it and say so).
+- `get_skateboard_cfg(CASTER_PARAMS)` works and rests the board on its wheels
+  at the right height.
+
+- [ ] **Step 1: failing tests** (plain MuJoCo on the compiled spec, CPU, no RL
+  env; follow the style of the existing tests in this file):
+  1. Names: the caster spec has every name listed above and no `truck_*`
+     joints or steer equalities; the default spec is byte-for-byte what it was
+     (compare `spec.to_xml()` of the default params before and after your
+     change by keeping the old function reachable in the test, or compare
+     against a stored hash you compute from the unmodified code first).
+  2. Rest: dropped from its init pose and settled for 1 s, the deck top is at
+     0.076 m within 2 mm and all four wheels touch the floor.
+  3. Free in every direction: with all four swivelling, a 2 N force for 1 s
+     along +x, along +y and along the diagonal each moves the board at least
+     0.15 m in the pushed direction (compare with the trucks board, which
+     moves along x but under 0.02 m for the +y push).
+  4. Casters trail: after the +y push the four swivel angles are within 0.3
+     rad of ±pi/2 (wheels turned to roll sideways).
+  5. Locked rear: with `caster_rear_swivel=False` the same +y push at the
+     deck centre moves the rear axle line under 0.03 m sideways (the board
+     pivots about its rear instead of sliding).
+  6. Yaw freedom: a 0.2 N*m torque about z for 1 s turns the all-swivel board
+     by at least 0.5 rad and the trucks board by under 0.05 rad.
+- [ ] **Step 2:** run them; they fail on the missing fields.
+- [ ] **Step 3:** implement.
+- [ ] **Step 4:** run `FORCE_CPU=1 uv run pytest tests/test_pupper_skateboard.py`; all pass, old tests unchanged.
+- [ ] **Step 5:** commit: `feat: add a caster board (swivel plate casters) to the skateboard model`
+
 ## Accounting
 
 - **Skipped:** tight turns (board limit); ramp transitions in sim (gravity
