@@ -768,6 +768,81 @@ Checkpoints at 500 and 1000 iterations against v10 and v16 on the 60 s flat
 ride (must stay at v10's level: at most 2 resets in 16) and 20 s at +3 and -3
 degrees (must approach v16's). Stop and change it if the flat ride degrades.
 
+## Task 11: steering for the backward ride ("Back-Carve")
+
+Asked for by Ethan on 2026-12-01 after Back v2 passed (W&B run `phnnrxd3`,
+final checkpoint 34995: 20 s at -0.2 m/s, 0 resets in 48, -0.21 to -0.22 m/s,
+heading change under 1 degree, worst sideways drift 8 to 14 cm; at -0.3 m/s
+2 of 16 reset). Back v2 rides straight only.
+
+**Sign convention (decided):** the yaw command keeps the meaning it has
+everywhere else in this stack: a positive command asks the board for a positive
+yaw rate about world z (counter-clockwise seen from above), whichever way the
+board is rolling. The robot's heading hold emits corrections in that same
+sense, so nothing on the robot changes. Rolling backward, the deck must lean
+the other way to get the same yaw; the policy has to learn that, and the
+rewards already measure the board's yaw rate, not the lean.
+
+**Files:**
+- Modify: `src/mjlab/tasks/pupper_skate/mdp/commands.py` (the
+  `yaw_min_speed` gate), `src/mjlab/tasks/pupper_skate/pupper_skate_split_env_cfg.py`,
+  `src/mjlab/tasks/pupper_skate/config/__init__.py`,
+  `skateboard/tools/make_notebook.py` and the regenerated notebook
+- Test: `tests/test_pupper_skate_split.py`, `tests/test_skate_notebook.py`
+
+**Interfaces, produces:**
+- `pupper_skate_split_back_carve_env_cfg(play: bool = False) -> ManagerBasedRlEnvCfg`:
+  the Back config (`pupper_skate_split_back_env_cfg`) with the steer task's
+  carve settings put back: `rel_straight_envs = STEER_STRAIGHT_SHARE` and the
+  yaw range `(-top, top)` with `top = STEER_CARVE_COMMAND_RANGE[1]`, exactly as
+  the steer config sets them. Everything else is the Back config's (speed
+  range, `board_progress`, rewards, terminations, events).
+- Task id `Mjlab-SkateSplit-Steer-Back-Carve-Pupper-v3` (it contains
+  `-Steer-Back-`, so the notebook already gives it the Back weight table; add
+  the task-list line and table row, and a test that its table equals the Back
+  task's).
+- `SteerVelocityCommand._resample_command`: the `yaw_min_speed` gate compares
+  the size of the speed command, so a backward command of 0.1 m/s or more
+  keeps its carve. For every speed command at or above 0 the result is
+  bit-for-bit what it was.
+
+Before changing anything, list every place the carve path reads the speed
+command's sign or the direction of travel (`carve_yaw_target`,
+`track_board_yaw_rate`'s carve branch, `board_turn_progress`,
+`board_yaw_rate`, `track_yaw_rate`, the heading hold's release and recapture
+around a carve, `board_alignment`). Report each as "sign-free" or "needs a
+change"; change only what would stop a backward carve from being commanded or
+rewarded under the convention above, with the same bit-for-bit rule for
+forward commands and a test for each change. If a term cannot be made right
+without changing forward behaviour, stop and report.
+
+- [ ] **Step 1: failing tests.** Config (ranges, straight share, everything
+  else equal to Back; steer, Long, Slope, Grip, Ramp and Back unchanged;
+  registered; notebook). Command: in a small Back-Carve env after a resample,
+  some envs have a non-zero yaw command with a speed command of -0.1 or
+  lower, every yaw magnitude is 0 or in 0.1 to 0.6, and both signs occur
+  (fixed seed, enough envs). The gate: for speed commands 0.0, 0.05, 0.1 and
+  0.3 the resample gives exactly what the old comparison gives (compute it in
+  the test); for -0.2 the carve is kept. Export: `wz` clip `[-0.6, 0.6]`,
+  `vx` clip `[-0.3, 0.0]`.
+- [ ] **Step 2:** run them; they fail on the missing names.
+- [ ] **Step 3:** implement; register; notebook; regenerate.
+- [ ] **Step 4:** run `FORCE_CPU=1 uv run pytest tests/test_pupper_skate_split.py tests/test_skate_notebook.py`; all pass.
+- [ ] **Step 5:** commit: `feat: add the steer Back-Carve task (backward ride with carves)`
+
+**Training (controller):** resume from Back v2 (`phnnrxd3`), 2500 iterations,
+after the Ramp run. Checks at 10, 20 and 30 minutes on W&B (`board_progress`
+must stay near Back v2's level; `board_turn_progress` must rise), and
+checkpoint rides at 500 and 1000 iterations.
+
+**Pass bar (set before training):** 16 boards, x3 drag, 20 s at -0.2 m/s,
+`timed_ride.py --task Mjlab-SkateSplit-Steer-Back-Carve-Pupper-v3`:
+- stick 0, seeds 0 to 2: Back v2's bar (at most 1 reset in 48, end speed at
+  or below -0.15 m/s);
+- sticks +0.3, -0.3, +0.5, -0.5, seeds 0 and 1: the board turns the commanded
+  way at 0.4 or more of the asked rate (asked = 0.1 x stick rad/s, so 0.69
+  and 1.15 deg/s), with at most 2 resets in 32 per stick.
+
 ## Accounting
 
 - **Skipped:** tight turns (board limit); ramp transitions in sim (gravity
