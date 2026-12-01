@@ -16,6 +16,7 @@ import torch
 
 from mjlab.asset_zoo.robots.mini_cruiser.skateboard_constants import (
   SkateboardParams,
+  get_skateboard_cfg,
   get_skateboard_spec,
 )
 from mjlab.asset_zoo.robots.pupper_v3.pupper_constants import (
@@ -27,6 +28,9 @@ from mjlab.asset_zoo.robots.pupper_v3.pupper_constants import (
   SKATE_SPLIT_POSE,
 )
 from mjlab.envs.mdp.events import resolve_env_ids
+from mjlab.tasks.pupper_skate.board_reset_profile import (
+  validate_reset_profile as _validate_reset_profile,
+)
 from mjlab.tasks.pupper_skate.mdp.mount import mount_metrics
 from mjlab.tasks.pupper_skate.pupper_skate_mount_env_cfg import (
   MOUNT_GROUND_BOARD_OFFSET,
@@ -41,7 +45,7 @@ from mjlab.utils.lab_api.math import (
 )
 
 if TYPE_CHECKING:
-  from mjlab.envs import ManagerBasedRlEnv
+  from mjlab.envs import ManagerBasedRlEnv, ManagerBasedRlEnvCfg
 
 BoardMountStageName = Literal[
   "settle_fixed", "one_foot_fixed", "floor_fixed", "floor_free"
@@ -124,6 +128,7 @@ def board_mount_start_distribution(
   xy_noise: float | None = None,
   yaw_noise: float = 0.02,
   relative_yaw_noise: float | None = None,
+  reset_profile: dict | None = None,
 ) -> dict[str, Any]:
   """Resolve the exact reset mixture as JSON-compatible audit metadata."""
   stage = get_board_mount_stage(curriculum_stage)
@@ -132,6 +137,17 @@ def board_mount_start_distribution(
   for value in (xy_noise, yaw_noise, relative_yaw_noise):
     if value is not None and (not math.isfinite(value) or value < 0):
       raise ValueError("Reset noise widths must be finite and nonnegative")
+  profile = _validate_reset_profile(reset_profile)
+  if profile is not None and (
+    stage.name != "floor_free" or stage.fixed_board or easier_start_fraction != 0.0
+  ):
+    raise ValueError(
+      "Explicit reset profile requires floor_free and easier_start_fraction=0"
+    )
+  if profile is not None and (
+    xy_noise is not None or yaw_noise != 0.02 or relative_yaw_noise is not None
+  ):
+    raise ValueError("Explicit reset profile retains the original stage perturbations")
   components = []
   for reset_stage in range(stage.reset_stage + 1):
     pos, quat, joints, board_offset = board_mount_seed(reset_stage)
@@ -139,7 +155,9 @@ def board_mount_start_distribution(
       {
         "reset_stage": reset_stage,
         "probability": (
-          1.0
+          profile["probabilities"][reset_stage]
+          if profile is not None
+          else 1.0
           if stage.reset_stage == 0
           else 1.0 - easier_start_fraction
           if reset_stage == stage.reset_stage
@@ -158,14 +176,19 @@ def board_mount_start_distribution(
         else relative_yaw_noise,
       }
     )
-  return {
+  distribution = {
     **components[-1],
     "curriculum_stage": stage.name,
     "fixed_board": stage.fixed_board,
-    "full_floor_start": stage.full_floor_start and easier_start_fraction == 0.0,
+    "full_floor_start": (
+      stage.full_floor_start and easier_start_fraction == 0.0 and profile is None
+    ),
     "easier_start_fraction": easier_start_fraction,
     "components": components,
   }
+  if profile is not None:
+    distribution["reset_profile"] = profile
+  return distribution
 
 
 def _reset_seed(
@@ -231,22 +254,43 @@ def reset_board_mount_layout(
   xy_noise: float | None = None,
   yaw_noise: float = 0.02,
   relative_yaw_noise: float | None = None,
+  reset_profile: dict | None = None,
 ) -> None:
   """Reset the selected stage, optionally retaining earlier starting poses.
 
   Easier starts are sampled uniformly among earlier pose stages. They inherit
   the current stage's fixed/free model; this function never changes physics.
   Final floor evaluation must use floor_free with easier_start_fraction=0.
+  An explicit versioned profile selects the separate 80/10/10 training mixture;
+  it cannot be combined with easier_start_fraction and never changes the model.
   """
   stage = get_board_mount_stage(curriculum_stage)
   distribution = board_mount_start_distribution(
-    curriculum_stage, easier_start_fraction, xy_noise, yaw_noise, relative_yaw_noise
+    curriculum_stage,
+    easier_start_fraction,
+    xy_noise,
+    yaw_noise,
+    relative_yaw_noise,
+    reset_profile=reset_profile,
   )
   if env.scene["board"].is_fixed_base != stage.fixed_board:
     raise ValueError("Curriculum stage and board root constraint disagree")
   ids = resolve_env_ids(env, env_ids)
   chosen = torch.full((len(ids),), stage.reset_stage, device=env.device)
-  if stage.reset_stage and easier_start_fraction:
+  profile = distribution.get("reset_profile")
+  if profile is not None:
+    draws = torch.rand(len(ids), device=env.device)
+    # These are the exact cumulative probabilities of the one supported profile.
+    chosen = torch.bucketize(draws, draws.new_tensor((0.8, 0.9)), right=True)
+    if not hasattr(env, "_board_mount_reset_stage"):
+      env._board_mount_reset_stage = torch.full(  # type: ignore[attr-defined]
+        (env.num_envs,), -1, dtype=torch.int64, device=env.device
+      )
+      env._board_mount_reset_counts = torch.zeros(  # type: ignore[attr-defined]
+        3, dtype=torch.int64, device=env.device
+      )
+  elif stage.reset_stage and easier_start_fraction:
+    # Preserve the historical branch, including both draws and their ordering.
     easier = torch.rand(len(ids), device=env.device) < easier_start_fraction
     samples = torch.randint(stage.reset_stage, (len(ids),), device=env.device)
     chosen = torch.where(easier, samples, chosen)
@@ -260,6 +304,52 @@ def reset_board_mount_layout(
       component["xy_noise"],
       component["yaw_noise"],
       component["relative_yaw_noise"],
+    )
+    if profile is not None:
+      # Record only completed reset writes. Counts accumulate across ordinary
+      # episode resets; no extra random draw or state update is involved.
+      env._board_mount_reset_stage[selected] = reset_stage  # type: ignore[attr-defined]
+      env._board_mount_reset_counts[reset_stage] += selected.numel()  # type: ignore[attr-defined]
+
+
+def validate_reset_profile_configuration(
+  cfg: ManagerBasedRlEnvCfg, profile: object
+) -> None:
+  """Bind profile metadata to the live reset event without constructing a model."""
+  value = _validate_reset_profile(profile)
+  event = cfg.events.get("reset_mount")
+  installed = None if event is None else event.params.get("reset_profile")
+  if value is None:
+    if installed is not None:
+      raise ValueError("Installed reset profile requires explicit matching metadata")
+    return
+  if (
+    event is None
+    or event.func is not reset_board_mount_layout
+    or event.mode != "reset"
+    or _validate_reset_profile(installed) != value
+    or event.params.get("curriculum_stage") != "floor_free"
+    or event.params.get("easier_start_fraction", 0.0) != 0.0
+    or event.params.get("xy_noise") is not None
+    or event.params.get("yaw_noise", 0.02) != 0.02
+    or event.params.get("relative_yaw_noise") is not None
+  ):
+    raise ValueError("Reset profile metadata does not match the live reset event")
+  board = cfg.scene.entities.get("board")
+  # The registered free-board factory is a closure created by get_skateboard_cfg;
+  # compare its code rather than invoking it (which would construct a model).
+  free_factory = get_skateboard_cfg().spec_fn
+  factory = None if board is None else board.spec_fn
+  if (
+    getattr(factory, "__code__", None) is not free_factory.__code__
+    or getattr(factory, "__globals__", None) is not free_factory.__globals__
+    or tuple(
+      cell.cell_contents for cell in (getattr(factory, "__closure__", None) or ())
+    )
+    != tuple(cell.cell_contents for cell in (free_factory.__closure__ or ()))
+  ):
+    raise ValueError(
+      "Explicit reset profile requires the registered free-board factory"
     )
 
 

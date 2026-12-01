@@ -1,0 +1,215 @@
+"""Pure native lineage for the opt-in near-goal reset distribution.
+
+Changing the current reset configuration never relabels inherited PPO updates.
+Frozen probes and config-free exports retain the loaded training profile while
+leaving their current environment configuration and learned state untouched.
+"""
+
+from __future__ import annotations
+
+import copy
+import re
+
+PROFILE_KEY = "board_mount_reset_profile"
+PROFILE_NAME = "near_goal_80_10_10_v1"
+PROFILE_ANCESTRY = {
+  "checkpoint_sha256": "78436047dff1296db83db8a09003ecbd3e6ab7fbb46314ed70f40629bcf847fd",
+  "proof_sha256": "0fc5a1525e89a0c1698df94b3dec61bd06567aab7fa97b07fd24594dccbd9bd1",
+}
+
+
+def _sha(value: object, name: str) -> None:
+  if type(value) is not str or re.fullmatch(r"[0-9a-f]{64}", value) is None:
+    raise ValueError(f"{name} must be a lowercase SHA256")
+
+
+def _counts(state: dict) -> tuple[int, int]:
+  total = state["actor_updates_completed"]
+  since = state["actor_updates_since_load"]
+  if type(total) is not int or type(since) is not int or not 0 <= since <= total:
+    raise ValueError("Reset profile requires valid native PPO counts")
+  return total, since
+
+
+def validate_reset_profile_provenance(
+  value: object, training_state: dict
+) -> dict | None:
+  """Validate the exact profile and cumulative counts before a native load."""
+  if value is None:
+    return None
+  from mjlab.tasks.pupper_skate.board_reset_profile import validate_reset_profile
+
+  keys = {
+    "schema_version",
+    "configured_profile",
+    "last_ppo_profile",
+    "source_last_ppo_profile",
+    "source_checkpoint_sha256",
+    "actor_updates_since_load",
+    "profile_ppo_updates",
+    "profile_ancestry",
+  }
+  if type(value) is not dict or set(value) != keys:
+    raise ValueError("Malformed reset-profile provenance")
+  if type(value["schema_version"]) is not int or value["schema_version"] != 1:
+    raise ValueError("Unsupported reset-profile provenance version")
+  configured = validate_reset_profile(value["configured_profile"])
+  last = validate_reset_profile(value["last_ppo_profile"])
+  source = validate_reset_profile(value["source_last_ppo_profile"])
+  total, since = _counts(training_state)
+  counts = value["profile_ppo_updates"]
+  _sha(value["source_checkpoint_sha256"], "Reset profile source checkpoint")
+  if (
+    configured is None
+    or type(value["actor_updates_since_load"]) is not int
+    or value["actor_updates_since_load"] != since
+    or value["source_checkpoint_sha256"] != training_state["source_checkpoint_sha256"]
+    or type(counts) is not dict
+    or set(counts) != {"legacy_reset", PROFILE_NAME}
+    or any(type(n) is not int or n < 0 for n in counts.values())
+    or counts["legacy_reset"] != 2000
+    or sum(counts.values()) != total
+    or counts[PROFILE_NAME] < since
+    or last != (configured if counts[PROFILE_NAME] else None)
+    or source != (configured if counts[PROFILE_NAME] - since else None)
+    or type(value["profile_ancestry"]) is not dict
+    or value["profile_ancestry"] != PROFILE_ANCESTRY
+  ):
+    raise ValueError("Reset-profile provenance disagrees with native PPO ancestry")
+  return copy.deepcopy(value)
+
+
+class ResetProfileProvenance:
+  """Track one explicitly selected profile transition; never update PPO counts."""
+
+  def __init__(
+    self,
+    configured: object = None,
+    *,
+    allow_profile_migration: bool = False,
+    checkpoint_sha256: str | None = None,
+    readonly_probe: bool = False,
+  ):
+    from mjlab.tasks.pupper_skate.board_reset_profile import validate_reset_profile
+
+    self.configured = validate_reset_profile(configured)
+    if type(allow_profile_migration) is not bool or type(readonly_probe) is not bool:
+      raise ValueError("Reset-profile migration/probe selections must be boolean")
+    if checkpoint_sha256 is not None:
+      _sha(checkpoint_sha256, "Expected reset-profile checkpoint")
+    if (self.configured is not None or readonly_probe) and checkpoint_sha256 is None:
+      raise ValueError(
+        "Reset profile and frozen probe require a pinned native checkpoint"
+      )
+    if allow_profile_migration and (self.configured is None or readonly_probe):
+      raise ValueError("Profile migration requires explicit training configuration")
+    self.allow_profile_migration = allow_profile_migration
+    self.checkpoint_sha256 = checkpoint_sha256
+    self.readonly_probe = readonly_probe
+    self.loaded: dict | None = None
+    self.partial = False
+    self.load_accepted = False
+    self._pending: tuple[dict | None, bool, int, str | None] | None = None
+    self._source_total: int | None = None
+    self._source_sha: str | None = None
+
+  def prepare_load(
+    self,
+    infos: dict,
+    state: dict,
+    partial: bool,
+    *,
+    actual_sha256: str | None = None,
+  ) -> dict | None:
+    """Validate before loading weights; frozen probes require a full native load."""
+    self._pending = None
+    if type(partial) is not bool:
+      raise ValueError("Partial-load selection must be boolean")
+    if self.checkpoint_sha256 is not None and actual_sha256 != self.checkpoint_sha256:
+      raise ValueError("Reset-profile checkpoint SHA does not match pinned input")
+    if actual_sha256 is not None:
+      _sha(actual_sha256, "Loaded reset-profile checkpoint")
+    total, _ = _counts(state)
+    loaded = validate_reset_profile_provenance(infos.get(PROFILE_KEY), state)
+    if self.readonly_probe:
+      if partial:
+        raise ValueError("Frozen profile probe requires complete native state")
+    elif partial:
+      if self.configured is not None:
+        raise ValueError("Profile training cannot use actor-only initialization")
+    elif self.configured is not None:
+      if self.allow_profile_migration:
+        if (
+          loaded is not None
+          or actual_sha256 != PROFILE_ANCESTRY["checkpoint_sha256"]
+          or total != 2000
+          or type(state.get("bc_optimizer_steps_completed")) is not int
+          or state["bc_optimizer_steps_completed"] != 2000
+        ):
+          raise ValueError(
+            "Profile migration requires selected unprofiled PPO2000/BC2000 native input"
+          )
+      elif loaded is None or self.configured != loaded["configured_profile"]:
+        raise ValueError("Full resume requires the same explicit reset profile")
+    elif loaded is not None:
+      raise ValueError("Full resume requires the same explicit reset profile")
+    if loaded is not None and actual_sha256 is None:
+      raise ValueError("Profiled native load requires its actual checkpoint SHA")
+    self._pending = (copy.deepcopy(loaded), partial, total, actual_sha256)
+    return loaded
+
+  def accept_load(self, loaded: dict | None, partial: bool) -> None:
+    if (
+      self._pending is None
+      or type(partial) is not bool
+      or loaded != self._pending[0]
+      or partial != self._pending[1]
+    ):
+      raise ValueError("Reset profile must accept the validated native load")
+    self.loaded, self.partial = copy.deepcopy(loaded), partial
+    self._source_total, self._source_sha = self._pending[2:]
+    self.load_accepted = True
+    self._pending = None
+
+  def infos(self, state: dict) -> dict:
+    total, since = _counts(state)
+    readonly = self.readonly_probe or self.partial
+    if readonly and (
+      not self.load_accepted or since != 0 or total != self._source_total
+    ):
+      raise ValueError("Frozen profile/export cannot claim new PPO updates")
+    if (
+      self.load_accepted
+      and self._source_sha is not None
+      and (state["source_checkpoint_sha256"] != self._source_sha)
+    ):
+      raise ValueError("Reset-profile source SHA disagrees with accepted native input")
+    configured = (
+      (None if self.loaded is None else self.loaded["configured_profile"])
+      if readonly
+      else self.configured
+    )
+    if configured is None:
+      return {}
+    if not self.load_accepted:
+      raise ValueError(
+        "Reset-profile training requires its validated native load first"
+      )
+    source = None if self.loaded is None else self.loaded["last_ppo_profile"]
+    counts = (
+      {"legacy_reset": 2000, PROFILE_NAME: 0}
+      if self.loaded is None
+      else copy.deepcopy(self.loaded["profile_ppo_updates"])
+    )
+    counts[PROFILE_NAME] += since
+    value = {
+      "schema_version": 1,
+      "configured_profile": configured,
+      "last_ppo_profile": configured if since else source,
+      "source_last_ppo_profile": source,
+      "source_checkpoint_sha256": state["source_checkpoint_sha256"],
+      "actor_updates_since_load": since,
+      "profile_ppo_updates": counts,
+      "profile_ancestry": copy.deepcopy(PROFILE_ANCESTRY),
+    }
+    return {PROFILE_KEY: validate_reset_profile_provenance(value, state)}

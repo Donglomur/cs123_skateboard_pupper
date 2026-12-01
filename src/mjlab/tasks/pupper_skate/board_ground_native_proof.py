@@ -135,6 +135,7 @@ def native_state_proof(
   common_step_counter: object,
   native_iteration: object,
   checkpoint_sha256: object,
+  reset_profile_state: object = None,
 ) -> dict:
   """Validate the selected full-native lineage and return JSON-safe evidence.
 
@@ -166,7 +167,7 @@ def native_state_proof(
     or re.fullmatch(r"[0-9a-f]{64}", checkpoint_sha256) is None
   ):
     raise ValueError("Native checkpoint SHA must be lowercase SHA256")
-  return {
+  result = {
     "schema_version": 1,
     "scope": "in_memory_native_counter_layout_and_optimizer_finiteness_proof",
     "checkpoint_sha256": checkpoint_sha256,
@@ -175,3 +176,13 @@ def native_state_proof(
     "objective_ppo_updates": copy.deepcopy(readiness["objective_ppo_updates"]),
     "readiness_state": readiness,
   }
+  if reset_profile_state is not None:
+    from mjlab.tasks.pupper_skate.board_reset_provenance import (
+      validate_reset_profile_provenance,
+    )
+
+    profile = validate_reset_profile_provenance(reset_profile_state, state)
+    if profile is None:
+      raise ValueError("Explicit reset profile proof is missing")
+    result["reset_profile_state"] = profile
+  return result

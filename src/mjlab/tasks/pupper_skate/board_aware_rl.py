@@ -74,6 +74,11 @@ class BoardAwareMountRunnerCfg(MountRunnerCfg):
   """One explicit full-native v1 λ2 to first-event landing transition."""
   readiness_checkpoint_sha256: str | None = None
   """Expected bytes of the full native input, checked before loading parameters."""
+  board_mount_reset_profile: dict | None = None
+  allow_reset_profile_migration: bool = False
+  board_mount_frozen_probe: bool = False
+  """Full native diagnostic load with original v1 termination; cannot learn/save."""
+  board_mount_exposure_path: str | None = None
 
 
 def board_aware_mount_runner_cfg(stage: str) -> BoardAwareMountRunnerCfg:
@@ -203,9 +208,46 @@ class BoardAwareMountOnPolicyRunner(MountOnPolicyRunner):
       or raw.cfg.episode_length_s != 15.0
     ):
       raise ValueError("Board-aware mounting requires the finite 15-second task")
+    from mjlab.tasks.pupper_skate.board_aware_objective import readiness_objective
+    from mjlab.tasks.pupper_skate.board_reset_provenance import ResetProfileProvenance
+    from mjlab.tasks.pupper_skate.mdp.mount_curriculum import (
+      validate_reset_profile_configuration,
+    )
     from mjlab.tasks.pupper_skate.mdp.mount_readiness import (
       validate_readiness_configuration,
     )
+
+    self._board_frozen_probe = train_cfg.get("board_mount_frozen_probe", False)
+    if type(self._board_frozen_probe) is not bool:
+      raise ValueError("Frozen probe selection must be boolean")
+    self._board_reset_profile = ResetProfileProvenance(
+      train_cfg.get("board_mount_reset_profile"),
+      allow_profile_migration=train_cfg.get("allow_reset_profile_migration", False),
+      checkpoint_sha256=train_cfg.get("readiness_checkpoint_sha256"),
+      readonly_probe=self._board_frozen_probe,
+    )
+    validate_reset_profile_configuration(raw.cfg, self._board_reset_profile.configured)
+    self._board_exposure_path = train_cfg.get("board_mount_exposure_path")
+    self._board_exposure = None
+    if self._board_exposure_path is not None and (
+      type(self._board_exposure_path) is not str
+      or not self._board_exposure_path
+      or self._board_reset_profile.configured is None
+      or self._board_frozen_probe
+    ):
+      raise ValueError("Training exposure requires an explicit training reset profile")
+    if self._board_frozen_probe and (
+      train_cfg.get("board_mount_readiness_objective") != readiness_objective(2.0)
+      or train_cfg.get("readiness_checkpoint_sha256") is None
+      or self._board_reset_profile.configured is None
+      or train_cfg.get("allow_readiness_v1_migration", False)
+      or train_cfg.get("allow_reset_profile_migration", False)
+      or train_cfg.get("action_std") is not None
+      or train_cfg.get("learning_rate_override") is not None
+    ):
+      raise ValueError(
+        "Frozen probes require pinned full native input and unchanged v1 diagnostic objective"
+      )
 
     self._board_readiness = ReadinessObjectiveProvenance(
       train_cfg.get("board_mount_readiness_objective"),
@@ -232,6 +274,11 @@ class BoardAwareMountOnPolicyRunner(MountOnPolicyRunner):
       raise ValueError(
         "Ground landing preserves the full native distribution and learning rate"
       )
+    if (
+      self._board_reset_profile.configured is not None and not self._board_frozen_probe
+    ):
+      if self._board_readiness.configured != ground_landing_objective():
+        raise ValueError("Near-goal acquisition requires the exact v2 objective")
     if self._board_readiness.configured is not None and not train_cfg.get(
       "mount_training_contract"
     ):
@@ -288,6 +335,9 @@ class BoardAwareMountOnPolicyRunner(MountOnPolicyRunner):
       "board_aware_training_state": state,
     }
     values.update(self._board_readiness.infos(state))
+    reset_profile = getattr(self, "_board_reset_profile", None)
+    if reset_profile is not None:
+      values.update(reset_profile.infos(state))
     return values
 
   def record_supervised_initialization(
@@ -299,6 +349,8 @@ class BoardAwareMountOnPolicyRunner(MountOnPolicyRunner):
     All PPO Adam moments are deliberately preserved, despite potential staleness.
     A full native load is required; this cannot promote a partial curriculum stage.
     """
+    if getattr(self, "_board_frozen_probe", False):
+      raise RuntimeError("Frozen probes cannot record training updates")
     if self._board_partial_load:
       raise RuntimeError("Supervised initialization requires a full checkpoint load")
     state = record_supervised_provenance(
@@ -328,6 +380,8 @@ class BoardAwareMountOnPolicyRunner(MountOnPolicyRunner):
     policy.update(self.board_aware_training_infos())
 
   def save(self, path: str, infos=None) -> None:
+    if getattr(self, "_board_frozen_probe", False):
+      raise RuntimeError("Frozen probes cannot save training checkpoints")
     if self._board_partial_load:
       raise RuntimeError(
         "Cannot save a partial board-aware checkpoint as a full training state"
@@ -341,6 +395,10 @@ class BoardAwareMountOnPolicyRunner(MountOnPolicyRunner):
     board_infos = self.board_aware_training_infos()
     if READINESS_KEY in (infos or {}) and READINESS_KEY not in board_infos:
       raise ValueError("Cannot stamp an unconfigured readiness objective")
+    from mjlab.tasks.pupper_skate.board_reset_provenance import PROFILE_KEY
+
+    if PROFILE_KEY in (infos or {}) and PROFILE_KEY not in board_infos:
+      raise ValueError("Cannot stamp an unconfigured reset profile")
     values = {**(infos or {}), **training_infos, **board_infos}
     # Write native weights first, then the durable copy before optional exports.
     MjlabOnPolicyRunner.save(self, path, values)
@@ -354,11 +412,15 @@ class BoardAwareMountOnPolicyRunner(MountOnPolicyRunner):
         common_step_counter=self.env.unwrapped.common_step_counter,
         native_iteration=self.current_learning_iteration,
         checkpoint_sha256=hashlib.sha256(Path(path).read_bytes()).hexdigest(),
+        reset_profile_state=board_infos.get(PROFILE_KEY),
       )
       proof_path = Path(path).with_suffix(".proof.json")
       temporary_proof = proof_path.with_suffix(".json.tmp")
       temporary_proof.write_text(json.dumps(proof, indent=2) + "\n")
       temporary_proof.replace(proof_path)
+    exposure = getattr(self, "_board_exposure", None)
+    if exposure is not None:
+      exposure.flush()
     if self._board_archive_dir is not None:
       directory = Path(self._board_archive_dir)
       directory.mkdir(parents=True, exist_ok=True)
@@ -400,10 +462,21 @@ class BoardAwareMountOnPolicyRunner(MountOnPolicyRunner):
     partial = load_cfg is not None and not all(
       load_cfg.get(key, False) for key in ("actor", "critic", "optimizer", "iteration")
     )
+    frozen_probe = getattr(self, "_board_frozen_probe", False)
+    if frozen_probe and partial:
+      raise ValueError("Frozen probes require a complete native load")
     readiness = self._board_readiness.prepare_load(
+      infos, state, partial or frozen_probe, actual_sha256=actual_sha
+    )
+    from mjlab.tasks.pupper_skate.board_reset_provenance import ResetProfileProvenance
+
+    reset_adapter = getattr(self, "_board_reset_profile", None)
+    if reset_adapter is None:
+      reset_adapter = self._board_reset_profile = ResetProfileProvenance()
+    reset_profile = reset_adapter.prepare_load(
       infos, state, partial, actual_sha256=actual_sha
     )
-    if (
+    if frozen_probe or (
       self._board_readiness.configured is not None
       and self._board_readiness.configured["version"]
       != "physical_and_rider_readiness_v1"
@@ -430,7 +503,8 @@ class BoardAwareMountOnPolicyRunner(MountOnPolicyRunner):
     self._board_bc_steps_since_load = 0
     self._board_supervised_initialization = state["supervised_initialization"]
     self._board_partial_load = partial
-    self._board_readiness.accept_load(readiness, partial)
+    self._board_readiness.accept_load(readiness, partial or frozen_probe)
+    reset_adapter.accept_load(reset_profile, partial)
     if self._mount_learning_rate is None:
       self.alg.learning_rate = state["scheduler_learning_rate"]
     return loaded
@@ -439,6 +513,8 @@ class BoardAwareMountOnPolicyRunner(MountOnPolicyRunner):
     self, num_learning_iterations: int, init_at_random_ep_len: bool = False
   ) -> None:
     del init_at_random_ep_len
+    if getattr(self, "_board_frozen_probe", False):
+      raise RuntimeError("Frozen probes cannot learn")
     if self._board_partial_load:
       raise RuntimeError(
         "Board-aware learning requires a full training checkpoint load"
@@ -450,6 +526,24 @@ class BoardAwareMountOnPolicyRunner(MountOnPolicyRunner):
       and self._board_readiness.loaded is None
     ):
       raise RuntimeError("Ground learning requires the selected full native load first")
+    profile = getattr(self, "_board_reset_profile", None)
+    if profile is not None and profile.configured is not None:
+      if self._board_source_sha is None:
+        raise RuntimeError(
+          "Near-goal acquisition requires a full native checkpoint load"
+        )
+      if self._board_exposure_path is None:
+        raise RuntimeError(
+          "Near-goal acquisition requires bounded training exposure output"
+        )
+      from mjlab.tasks.pupper_skate.board_training_exposure import (
+        TrainingExposureObserver,
+      )
+
+      self._board_exposure = TrainingExposureObserver(
+        self.env.unwrapped, self._board_actor_updates, self._board_exposure_path
+      )
+      self._board_exposure.install()
     original = self.alg.update
 
     def counted_update():
@@ -458,6 +552,8 @@ class BoardAwareMountOnPolicyRunner(MountOnPolicyRunner):
       self._board_updates_since_load += 1
       self._board_policy_stage = self._board_stage
       self._board_last_update_method = "ppo"
+      if getattr(self, "_board_exposure", None) is not None:
+        self._board_exposure.completed_update(self._board_actor_updates)
       return result
 
     setattr(self.alg, "update", counted_update)  # noqa: B010 -- temporary method wrapper
@@ -465,6 +561,8 @@ class BoardAwareMountOnPolicyRunner(MountOnPolicyRunner):
       return super().learn(num_learning_iterations, False)
     finally:
       setattr(self.alg, "update", original)  # noqa: B010
+      if getattr(self, "_board_exposure", None) is not None:
+        self._board_exposure.close()
 
   def _export_deploy_json(self, out_dir: Path) -> None:
     from mjlab.tasks.pupper_skate.board_aware_export import (

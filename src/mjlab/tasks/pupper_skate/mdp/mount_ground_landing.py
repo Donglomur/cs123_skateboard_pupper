@@ -93,6 +93,10 @@ class GroundLandingState:
     self.norm_errors = torch.zeros(env.num_envs, 2, device=env.device)
     self.foot_xy_deck = torch.zeros_like(self.errors_xy)
     self.shaping = torch.zeros_like(self.stable_time)
+    # Expose the exact already-evaluated predicates to bounded diagnostics.
+    self.physical_stable = torch.zeros_like(self.original_eligible)
+    self.guard_ready = torch.zeros_like(self.original_eligible)
+    self.current_safe = torch.zeros_like(self.original_eligible)
     self._last_step: int | None = None
 
   def reset(self, env_ids: torch.Tensor | slice | None = None) -> None:
@@ -110,6 +114,9 @@ class GroundLandingState:
       "norm_errors",
       "foot_xy_deck",
       "shaping",
+      "physical_stable",
+      "guard_ready",
+      "current_safe",
     ):
       getattr(self, name)[selected] = 0
     # Do not invalidate the global cache: a same-tick post-reset diagnostic
@@ -128,6 +135,9 @@ class GroundLandingState:
     safe = ~current_physical_failure(env)
     stable = metrics["stable"]
     ready = mount_readiness.guard_ready(env, metrics)
+    self.physical_stable = stable.clone()
+    self.guard_ready = ready.clone()
+    self.current_safe = safe.clone()
     foot_ready = (
       stable
       & ready

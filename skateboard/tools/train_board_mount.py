@@ -44,6 +44,8 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
   parser.add_argument("--device", choices=("cpu", "cuda:0"), default="cuda:0")
   parser.add_argument("--save-interval", type=int, default=50)
   parser.add_argument("--easier-start-fraction", type=float, default=0.0)
+  parser.add_argument("--reset-profile", choices=("near_goal_80_10_10_v1",))
+  parser.add_argument("--allow-reset-profile-migration", action="store_true")
   parser.add_argument("--action-std", type=float)
   parser.add_argument("--learning-rate", type=float)
   parser.add_argument("--readiness-objective", action="store_true")
@@ -59,6 +61,18 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
   modes.add_argument("--initialize-only", action="store_true")
   parser.add_argument("--from-scratch", action="store_true")
   args = parser.parse_args(argv)
+  if args.allow_reset_profile_migration and args.reset_profile is None:
+    parser.error("--allow-reset-profile-migration requires --reset-profile")
+  if args.reset_profile is not None and (
+    args.stage != "floor_free"
+    or args.easier_start_fraction != 0.0
+    or not args.ground_landing_objective
+    or args.checkpoint is None
+    or args.checkpoint_sha256 is None
+  ):
+    parser.error(
+      "Near-goal profile requires SHA-pinned floor_free v2 training with easier-start-fraction 0"
+    )
   if args.checkpoint_sha256 is not None and (
     args.checkpoint is None
     or re.fullmatch(r"[0-9a-f]{64}", args.checkpoint_sha256) is None
@@ -283,6 +297,16 @@ def main(argv: list[str] | None = None) -> None:
   cfg.env.events["reset_mount"].params["easier_start_fraction"] = (
     args.easier_start_fraction
   )
+  profile = None
+  if args.reset_profile is not None:
+    from mjlab.tasks.pupper_skate.board_reset_profile import reset_profile
+    from mjlab.tasks.pupper_skate.mdp.mount_curriculum import (
+      validate_reset_profile_configuration,
+    )
+
+    profile = reset_profile()
+    cfg.env.events["reset_mount"].params["reset_profile"] = profile
+    validate_reset_profile_configuration(cfg.env, profile)
   agent = cfg.agent
   if not isinstance(agent, BoardAwareMountRunnerCfg):
     raise TypeError("Board-aware task requires its versioned runner")
@@ -297,6 +321,10 @@ def main(argv: list[str] | None = None) -> None:
     agent.allow_readiness_v1_migration = args.allow_readiness_v1_migration
   if args.checkpoint_sha256 is not None:
     agent.readiness_checkpoint_sha256 = args.checkpoint_sha256
+  if profile is not None:
+    agent.board_mount_reset_profile = profile
+    agent.allow_reset_profile_migration = args.allow_reset_profile_migration
+    agent.board_mount_exposure_path = str(output / "training_exposure.json")
   agent.checkpoint_archive_dir = (
     str(args.checkpoint_archive_dir) if args.checkpoint_archive_dir else None
   )
@@ -346,6 +374,13 @@ def main(argv: list[str] | None = None) -> None:
       "load_mode": "full_native_actor_critic_optimizer_iteration_normalizers",
       "optimizer_and_distribution_overrides": False,
     }
+  if profile is not None:
+    metadata["reset_profile"] = profile
+    metadata["reset_profile_migration"] = {
+      "allowed": args.allow_reset_profile_migration,
+      "checkpoint_sha256_required": args.checkpoint_sha256,
+      "training_exposure_window_updates": 100,
+    }
   write_json(output / "run.json", metadata)
   started, cpu_started = time.perf_counter(), time.process_time()
   env = None
@@ -390,6 +425,22 @@ def main(argv: list[str] | None = None) -> None:
           metadata["readiness_runtime_smoke"] = readiness_smoke_evidence(
             raw, readiness, policy_steps=10
           )
+        if profile is not None:
+          labels = raw._board_mount_reset_stage
+          counts = raw._board_mount_reset_counts
+          if (
+            labels.shape != (raw.num_envs,)
+            or not torch.isin(labels, labels.new_tensor([0, 1, 2])).all()
+          ):
+            raise RuntimeError("Invalid actual near-goal smoke reset labels")
+          if raw.scene["board"].is_fixed_base:
+            raise RuntimeError("Near-goal smoke requires the actual free board")
+          metadata["reset_profile_runtime_smoke"] = {
+            "reset_stage_per_world": labels.cpu().tolist(),
+            "reset_counts_by_stage": counts.cpu().tolist(),
+            "board_is_fixed_base": False,
+            "scope": "sampler_installation_check_not_distribution_or_behavioral_proof",
+          }
         write_json(output / "smoke.json", dict(metadata))
       else:
         checkpoint = output / "model_0.pt"
@@ -429,6 +480,14 @@ def main(argv: list[str] | None = None) -> None:
         ):
           raise RuntimeError("Final native proof does not match saved checkpoint bytes")
         metadata["final_native_state"] = proof
+        if profile is not None:
+          if proof.get("reset_profile_state", {}).get("configured_profile") != profile:
+            raise RuntimeError("Final native proof lost the selected reset profile")
+          exposure_path = output / "training_exposure.json"
+          metadata["training_exposure"] = {
+            "path": str(exposure_path),
+            "sha256": hashlib.sha256(exposure_path.read_bytes()).hexdigest(),
+          }
       run_export(
         task,
         ExportConfig(
