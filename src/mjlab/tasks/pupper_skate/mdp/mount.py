@@ -7,7 +7,8 @@ of the deck is never counted as a mounted foot.
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING
+import math
+from typing import TYPE_CHECKING, Literal, TypedDict, cast
 
 import torch
 
@@ -47,6 +48,63 @@ _RIGHT_BODIES = ("leg_front_r_3", "leg_back_r_3")
 _FOOT_RADIUS = 0.01995
 MOUNT_DECK_INSET = _FOOT_RADIUS + 0.005
 MOUNT_MIN_SUPPORT_FORCE = 1.0  # N along the supporting surface normal.
+MOUNT_JOINT_LIMIT_TOLERANCE = 1e-4  # Radians; identical to the first-episode audit.
+
+
+class MountTrainingContract(TypedDict):
+  """Training failure semantics; these do not change the deployment interface."""
+
+  schema_version: int
+  scope: Literal["training_only"]
+  task_id: str
+  termination: str
+  position_source: str
+  limits_source: str
+  tolerance_rad: float
+  predicate: str
+  time_out: bool
+  before_termination: str
+  failure_reward_weight: float
+  evaluation_config_changed: bool
+
+
+def mount_training_contract_metadata(
+  task_id: str, failure_reward_weight: float
+) -> MountTrainingContract:
+  return {
+    "schema_version": 1,
+    "scope": "training_only",
+    "task_id": task_id,
+    "termination": "mount_joint_limit_violation",
+    "position_source": "robot.data.joint_pos",
+    "limits_source": "robot.data.joint_pos_limits",
+    "tolerance_rad": MOUNT_JOINT_LIMIT_TOLERANCE,
+    "predicate": "any(q < lower - tolerance or q > upper + tolerance)",
+    "time_out": False,
+    "before_termination": "mount_success",
+    "failure_reward_weight": float(failure_reward_weight),
+    "evaluation_config_changed": False,
+  }
+
+
+def validate_mount_training_contract(value: object) -> MountTrainingContract | None:
+  """Validate saved objective provenance without applying it to evaluation."""
+  if value is None:
+    return None
+  if not isinstance(value, dict):
+    raise ValueError("Mount training contract must be a mapping")
+  fields = cast(dict[object, object], value)
+  task, weight = fields.get("task_id"), fields.get("failure_reward_weight")
+  if not isinstance(task, str) or not task or type(weight) is not float:
+    raise ValueError("Invalid mount training contract task or failure weight")
+  if not math.isfinite(weight) or weight >= 0:
+    raise ValueError("Mount training failure weight must be finite and negative")
+  expected = mount_training_contract_metadata(task, weight)
+  if fields != expected or any(
+    type(fields.get(key)) is not type(item) for key, item in expected.items()
+  ):
+    raise ValueError("Mount training contract does not match the joint-limit objective")
+  return cast(MountTrainingContract, dict(fields))
 
 
 def reset_mount_layout(
@@ -286,6 +344,23 @@ def mount_out_of_reach(
     - env.scene["robot"].data.root_link_pos_w[:, :2]
   )
   return delta.norm(dim=1) > max_distance
+
+
+def mount_joint_limit_violation(env: ManagerBasedRlEnv) -> torch.Tensor:
+  """Actual-position hard-limit crossing, with the audit's exact tolerance.
+
+  A clipped target can still produce a physical overshoot. Read the measured
+  joint position and per-world hard limits, never the action or target. This
+  predicate is installed only by the mounting training entrypoint; registered
+  evaluation configurations keep their existing first-episode evolution.
+  """
+  robot = env.scene["robot"]
+  position = robot.data.joint_pos
+  limits = robot.data.joint_pos_limits
+  return (
+    (position < limits[..., 0] - MOUNT_JOINT_LIMIT_TOLERANCE)
+    | (position > limits[..., 1] + MOUNT_JOINT_LIMIT_TOLERANCE)
+  ).any(dim=1)
 
 
 def _failed(env: ManagerBasedRlEnv) -> torch.Tensor:

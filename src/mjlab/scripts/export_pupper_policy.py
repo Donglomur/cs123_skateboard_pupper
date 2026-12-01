@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import json
 import sys
+from copy import deepcopy
 from dataclasses import asdict, dataclass
 from pathlib import Path
 
@@ -397,6 +398,23 @@ def make_slot_golden(env: ManagerBasedRlEnv, gait: dict, jump_slot: dict) -> lis
   return cases
 
 
+def _stamp_mount_training_contract(policy: dict, runner: object) -> None:
+  """Copy optional saved training provenance without changing export semantics.
+
+  The runner owns validation and distinguishes actor-only checkpoint loads from
+  active training configuration. Older runners and checkpoints need no metadata.
+  """
+  provider = getattr(runner, "mount_training_contract_infos", None)
+  if not callable(provider):
+    return
+  infos = provider()
+  if not isinstance(infos, dict):
+    raise TypeError("mount_training_contract_infos() must return a dictionary")
+  for key in ("mount_training_contract", "mount_training_contract_provenance"):
+    if key in infos:
+      policy[key] = deepcopy(infos[key])
+
+
 def run_export(task_id: str, cfg: ExportConfig) -> Path:
   # IEEE FP32, not TF32: the parity check compares a float64 re-implementation of
   # the robot's network against this process's torch forward, and TF32 matmuls
@@ -454,6 +472,7 @@ def run_export(task_id: str, cfg: ExportConfig) -> Path:
     obs_components=GAIT_OBS_COMPONENTS if is_gait else None,
     command_clip=command_clip,
   )
+  _stamp_mount_training_contract(policy, runner)
   if "mount_reference" in policy:
     from mjlab.tasks.pupper_skate.rl import reference_training_metadata
 

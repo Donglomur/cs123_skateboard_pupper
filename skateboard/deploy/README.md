@@ -22,9 +22,29 @@ there were no hard terminations, joint-limit crossings or torque saturation.
 
 This used a 1 s HOME settle, 2 s measured-position hold and 2 s fade; times start
 at first inference. It is not learned mounting improvement, sustained neutral
-alignment, ROS/hardware validation or randomized robustness. The scripted teacher
-still fails all four randomized development starts, and the learned prototypes remain unqualified. The reference-residual
-GPU pilot is **NOT RUN**. See [MOUNT.md](../MOUNT.md) and the companion
+alignment, ROS/hardware validation or randomized robustness. A separate
+canonical-stance v6 control passed ten neutral seconds with a minimum lateral
+margin of 7.512 mm and no limits or saturation. That control starts from a settled
+split stance, not a floor mount, and does not overturn the failed post-mount
+retention test. An offline coupled body/joint endpoint candidate has not been
+physically simulated and does not replace published reference v1.
+
+The scripted teacher still fails all four randomized development starts. The
+completed reference-residual v5 pilot used an L40S for 12 min 03 s, with 32
+critic-only updates followed by 160 PPO updates. Across 64 development starts,
+retained stance/dwell increased from 0 to 16 and hard fall/body-contact failures
+fell from 59 to 3; both left feet finished on deck in 57 trials, up from 4.
+However, 51 trials crossed hard joint limits, and both nominal and HOME-held
+learned audits failed. The historical retained count omits the individual safety
+intersection: **16 retained trials is not 16 strict physical passes**. No weights
+are qualified, and an unchanged repeat is not selected.
+
+The current repair adds training-only measured-joint-limit failure at `1e-4` rad
+outside physical bounds, before success evaluation, using the existing -10
+failure cost. Evaluation is unchanged; new audit fields report strict per-trial
+physical acceptance explicitly. The repair has not had a GPU pilot and changes
+neither the controller contract nor published reference v1. See
+[MOUNT.md](../MOUNT.md) and the companion
 [nominal handoff evidence](MOUNT_REFERENCE.md#nominal-scripted-baseline-evidence)
 for the measured scope and remaining limits.
 

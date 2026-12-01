@@ -12,6 +12,7 @@ its accumulated moments.
 from __future__ import annotations
 
 import copy
+import hashlib
 import json
 import math
 from dataclasses import dataclass
@@ -27,10 +28,17 @@ from mjlab.asset_zoo.robots.pupper_v3.pupper_constants import (
   JOINT_NAMES,
   SKATE_SPLIT_POSE,
 )
-from mjlab.envs import ManagerBasedRlEnv
+from mjlab.envs import ManagerBasedRlEnv, ManagerBasedRlEnvCfg
 from mjlab.envs.mdp.actions.actions import JointPositionAction
 from mjlab.rl import RslRlOnPolicyRunnerCfg
 from mjlab.tasks.pupper.rl import PupperOnPolicyRunner
+from mjlab.tasks.pupper_skate.mdp.mount import (
+  MountTrainingContract,
+  mount_failure,
+  mount_joint_limit_violation,
+  mount_training_contract_metadata,
+  validate_mount_training_contract,
+)
 
 
 @dataclass
@@ -67,6 +75,8 @@ class MountRunnerCfg(RslRlOnPolicyRunnerCfg):
   """Opt-in total critic-only iterations before the first residual PPO update."""
   reference_freeze_normalizers_after_warmup: bool = True
   """Freeze both calibrated normalizers after successful reference warmup."""
+  mount_training_contract: MountTrainingContract | None = None
+  """Current training objective, installed by train_mount only, never by audit."""
 
 
 def freeze_mount_actor_normalizer(actor: MLPModel) -> None:
@@ -305,6 +315,47 @@ def _validate_reference_progress(infos: dict) -> None:
       raise ValueError("Actor PPO cannot precede completed reference warmup")
 
 
+def _saved_mount_training_infos(infos: dict) -> dict:
+  contract = validate_mount_training_contract(infos.get("mount_training_contract"))
+  provenance = infos.get("mount_training_contract_provenance")
+  if contract is None:
+    if provenance is not None:
+      raise ValueError("Mount training provenance requires its contract")
+    return {}
+  if not isinstance(provenance, dict) or set(provenance) != {
+    "schema_version",
+    "assignment",
+    "source_checkpoint_sha256",
+    "source_checkpoint_contract",
+    "actor_updates_since_load",
+    "critic_warmup_updates_since_load",
+  }:
+    raise ValueError("Invalid mount training contract provenance")
+  if (
+    type(provenance["schema_version"]) is not int
+    or provenance["schema_version"] != 1
+    or provenance["assignment"] != "configured_training_objective_not_retroactive"
+  ):
+    raise ValueError("Invalid mount training provenance version or assignment")
+  for key in ("actor_updates_since_load", "critic_warmup_updates_since_load"):
+    if type(provenance[key]) is not int or provenance[key] < 0:
+      raise ValueError("Invalid mount training provenance update count")
+  source_hash = provenance["source_checkpoint_sha256"]
+  if source_hash is not None and (
+    not isinstance(source_hash, str)
+    or len(source_hash) != 64
+    or any(character not in "0123456789abcdef" for character in source_hash)
+  ):
+    raise ValueError("Invalid mount training provenance checkpoint SHA")
+  validate_mount_training_contract(provenance["source_checkpoint_contract"])
+  return copy.deepcopy(
+    {
+      "mount_training_contract": contract,
+      "mount_training_contract_provenance": provenance,
+    }
+  )
+
+
 class MountOnPolicyRunner(PupperOnPolicyRunner):
   """Mount runner with explicit initialization and fine-tuning overrides."""
 
@@ -315,6 +366,37 @@ class MountOnPolicyRunner(PupperOnPolicyRunner):
     log_dir: str | None = None,
     device: str = "cpu",
   ) -> None:
+    self._configured_mount_training_contract = validate_mount_training_contract(
+      train_cfg.get("mount_training_contract")
+    )
+    self._loaded_mount_training_infos: dict = {}
+    self._mount_training_source_sha: str | None = None
+    self._mount_contract_actor_updates = 0
+    self._mount_contract_warmup_at_load = 0
+    if self._configured_mount_training_contract is not None:
+      objective = self._configured_mount_training_contract
+      raw_cfg = getattr(getattr(env, "unwrapped", None), "cfg", None)
+      if not isinstance(raw_cfg, ManagerBasedRlEnvCfg):
+        raise ValueError(
+          "Mount training contract requires a mounting environment config"
+        )
+      term = raw_cfg.terminations.get(objective["termination"])
+      failure = raw_cfg.rewards.get("mount_failure")
+      names = list(raw_cfg.terminations)
+      if (
+        term is None
+        or term.func is not mount_joint_limit_violation
+        or term.time_out
+        or term.params
+        or names[-2:] != [objective["termination"], "mount_success"]
+        or failure is None
+        or failure.func is not mount_failure
+        or objective
+        != mount_training_contract_metadata(objective["task_id"], float(failure.weight))
+      ):
+        raise ValueError(
+          "Current mount training contract does not match the installed environment"
+        )
     initialize = train_cfg.get("initialize_split_mean", False)
     initialize_residual = train_cfg.get("initialize_zero_residual", False)
     if initialize and initialize_residual:
@@ -377,6 +459,13 @@ class MountOnPolicyRunner(PupperOnPolicyRunner):
     self._apply_mount_overrides()
 
   def save(self, path: str, infos=None):
+    training_infos = self.mount_training_contract_infos()
+    if not training_infos and any(
+      key in (infos or {})
+      for key in ("mount_training_contract", "mount_training_contract_provenance")
+    ):
+      raise ValueError("Cannot stamp an unconfigured mount training objective")
+    infos = {**(infos or {}), **training_infos}
     if self._mount_reference_contract is not None:
       if self._reference_warmup_failed:
         raise RuntimeError("Failed reference warmup cannot be checkpointed; reload")
@@ -387,6 +476,30 @@ class MountOnPolicyRunner(PupperOnPolicyRunner):
         "reference_training_state": self._reference_training_state(),
       }
     super().save(path, infos)
+
+  def mount_training_contract_infos(self) -> dict:
+    """Objective provenance without attributing old updates to a new repair."""
+    current = self._configured_mount_training_contract
+    if current is None:
+      return copy.deepcopy(self._loaded_mount_training_infos)
+    return copy.deepcopy(
+      {
+        "mount_training_contract": current,
+        "mount_training_contract_provenance": {
+          "schema_version": 1,
+          "assignment": "configured_training_objective_not_retroactive",
+          "source_checkpoint_sha256": self._mount_training_source_sha,
+          "source_checkpoint_contract": self._loaded_mount_training_infos.get(
+            "mount_training_contract"
+          ),
+          "actor_updates_since_load": self._mount_contract_actor_updates,
+          "critic_warmup_updates_since_load": self._reference_warmup[
+            "completed_iterations"
+          ]
+          - self._mount_contract_warmup_at_load,
+        },
+      }
+    )
 
   def _reference_training_state(self) -> dict:
     updates = self._reference_actor_updates
@@ -425,6 +538,12 @@ class MountOnPolicyRunner(PupperOnPolicyRunner):
             "Checkpoint claims no residual actor updates but has nonzero output"
           )
       policy["mount_training"] = training
+      path.write_text(json.dumps(policy, indent=2) + "\n")
+    training_infos = self.mount_training_contract_infos()
+    if training_infos:
+      path = out_dir / "policy.json"
+      policy = json.loads(path.read_text())
+      policy.update(training_infos)
       path.write_text(json.dumps(policy, indent=2) + "\n")
 
   def _write_warmup_report(self, report: dict) -> None:
@@ -495,7 +614,15 @@ class MountOnPolicyRunner(PupperOnPolicyRunner):
   ) -> None:
     # The generic trainer requests random episode ages. A finite reference
     # skill must keep its complete horizon aligned with reference tick zero.
-    if self._mount_reference_contract is None:
+    if (
+      self._configured_mount_training_contract is None
+      and self._loaded_mount_training_infos
+    ):
+      raise RuntimeError(
+        "Resuming constrained mount training requires the mount training entrypoint"
+      )
+    reference = self._mount_reference_contract is not None
+    if not reference and self._configured_mount_training_contract is None:
       return super().learn(num_learning_iterations, init_at_random_ep_len)
     if self._reference_warmup_failed:
       raise RuntimeError("Reference warmup failed; reload a valid checkpoint")
@@ -503,7 +630,8 @@ class MountOnPolicyRunner(PupperOnPolicyRunner):
       raise RuntimeError(
         "Reference learning requires a full actor/critic/optimizer/iteration load"
       )
-    self._run_reference_warmup()
+    if reference:
+      self._run_reference_warmup()
     self._reference_actor_learning = True
     original_update = self.alg.update
 
@@ -511,12 +639,17 @@ class MountOnPolicyRunner(PupperOnPolicyRunner):
       result = original_update()
       # RSL's checkpoint iteration is a zero-based label and is reused on
       # resume. Count actual returned PPO updates independently of that label.
-      self._reference_actor_updates += 1
+      if reference:
+        self._reference_actor_updates += 1
+      if self._configured_mount_training_contract is not None:
+        self._mount_contract_actor_updates += 1
       return result
 
     setattr(self.alg, "update", counted_update)  # noqa: B010 -- temporary bound-method wrapper
     try:
-      return super().learn(num_learning_iterations, False)
+      return super().learn(
+        num_learning_iterations, False if reference else init_at_random_ep_len
+      )
     finally:
       setattr(self.alg, "update", original_update)  # noqa: B010
       self._reference_actor_learning = False
@@ -544,6 +677,7 @@ class MountOnPolicyRunner(PupperOnPolicyRunner):
     checkpoint = torch.load(path, map_location="cpu", weights_only=False)
     validate_mount_checkpoint_contract(checkpoint, self._mount_reference_contract)
     saved_infos = checkpoint.get("infos") or {}
+    training_infos = _saved_mount_training_infos(saved_infos)
     if self._mount_reference_contract is not None:
       _validate_reference_progress(saved_infos)
       progress = saved_infos.get("reference_critic_warmup")
@@ -602,6 +736,12 @@ class MountOnPolicyRunner(PupperOnPolicyRunner):
       if self._mount_learning_rate is None and "scheduler_learning_rate" in state:
         self.alg.learning_rate = state["scheduler_learning_rate"]
       self._reference_warmup_failed = False
+    self._loaded_mount_training_infos = training_infos
+    self._mount_training_source_sha = hashlib.sha256(
+      Path(path).read_bytes()
+    ).hexdigest()
+    self._mount_contract_actor_updates = 0
+    self._mount_contract_warmup_at_load = self._reference_warmup["completed_iterations"]
     # Deliberate overrides survive saved variance and optimizer learning rates;
     # the normalizer's `until` attribute is not serialized in state_dict.
     # Do not replace parameters or clear the restored optimizer.

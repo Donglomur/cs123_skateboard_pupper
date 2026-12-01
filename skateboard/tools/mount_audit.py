@@ -21,6 +21,11 @@ Physical retention and readiness-guard results are reported separately.
 --criterion physical selects the unchanged physical retention checks for the
 exit status; the default combined additionally requires the guard to detect all
 retained mounts without false readiness. A guard that never fires cannot pass.
+The existing retained_successes count measures goal dwell and stance retention
+only; it does not exclude joint-limit or torque-saturation violations. The
+strict_physical_accepted_trials count additionally requires no joint-limit
+crossing and a torque-saturated sample fraction <= 5% in each first episode.
+Per-trial flags expose the overlap between retention and these safety checks.
 
 --nominal removes startup physical randomization and placement noise while
 preserving actor noise and IMU latency. --home-hold-seconds 1 holds HOME before
@@ -255,6 +260,7 @@ class FirstEpisodeAudit:
       out=np.zeros(self.num_envs),
       where=self.samples > 0,
     )
+    strict_physical_accepted = retained & ~self.joint_limit_ever & (saturation <= 0.05)
     # Keep physical acceptance independent of the proprioceptive proxy. These
     # checks are unchanged: every first trial must retain its mount until the
     # observation deadline, with no joint limits or sustained torque saturation.
@@ -284,6 +290,18 @@ class FirstEpisodeAudit:
       "completion_rate": float(completed.mean()),
       "retained_successes": int(retained.sum()),
       "retained_success_rate": float(retained.mean()),
+      "retained_success_per_trial": retained.tolist(),
+      "retained_success_basis": (
+        "first-episode goal dwell and stance retention only; "
+        "excludes joint-limit and torque-saturation checks"
+      ),
+      "strict_physical_accepted_per_trial": strict_physical_accepted.tolist(),
+      "strict_physical_accepted_trials": int(strict_physical_accepted.sum()),
+      "strict_physical_acceptance_rate": float(strict_physical_accepted.mean()),
+      "strict_physical_acceptance_basis": (
+        "retained first-episode mount, no joint-limit crossing, and "
+        "torque-saturated sample fraction <= 0.05; independent of readiness guard"
+      ),
       "failed_trials": int(self.failed.sum()),
       "unfinished_trials": int((~self.finished).sum()),
       "finished_without_goal": int((self.finished & ~completed).sum()),
@@ -324,6 +342,7 @@ class FirstEpisodeAudit:
         float(self.false_ready_samples.sum() / total_ready) if total_ready else None
       ),
       "joint_limit_trials": int(self.joint_limit_ever.sum()),
+      "joint_limit_ever_per_trial": self.joint_limit_ever.tolist(),
       "torque_saturated_fraction_per_trial": saturation.tolist(),
       "peak_joint_speed_rad_s": self.peak_joint_speed.tolist(),
       "peak_torque_fraction": self.peak_torque_use.tolist(),

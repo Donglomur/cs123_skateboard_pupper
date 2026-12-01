@@ -17,6 +17,11 @@ import shutil
 import subprocess
 from datetime import datetime, timezone
 from pathlib import Path
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+  from mjlab.envs import ManagerBasedRlEnvCfg
+  from mjlab.tasks.pupper_skate.mdp.mount import MountTrainingContract
 
 STAGES = {
   "settle": "Mjlab-SkateSplit-MountSettle-Pupper-v3",
@@ -24,6 +29,50 @@ STAGES = {
   "mount": "Mjlab-SkateSplit-Mount-Pupper-v3",
   "mount-reference": "Mjlab-SkateSplit-MountReference-Pupper-v3",
 }
+
+
+def configure_mount_training_constraints(
+  cfg: ManagerBasedRlEnvCfg, *, task_id: str, training: bool
+) -> tuple[ManagerBasedRlEnvCfg, MountTrainingContract]:
+  """Copy a mount training config and make audit-invalid crossings terminal.
+
+  Every mounting curriculum stage uses the same actual hard-limit audit. Apply
+  its absorbing failure consistently to all four training stages, retaining
+  existing rewards, physics, action targets, success dwell and evaluation
+  configurations. Success must remain last so the current failure veto sees
+  a crossing on the very step that would otherwise complete the dwell.
+  """
+  from copy import deepcopy
+
+  from mjlab.managers.termination_manager import TerminationTermCfg
+  from mjlab.tasks.pupper_skate.mdp import mount
+
+  if training is not True:
+    raise ValueError("Mount joint-limit constraints are training only")
+  if task_id not in STAGES.values():
+    raise ValueError("Joint-limit training constraints require a mounting task")
+  name = "mount_joint_limit_violation"
+  if name in cfg.terminations:
+    raise ValueError("Mount joint-limit training constraints already configured")
+  success = cfg.terminations.get("mount_success")
+  failure = cfg.rewards.get("mount_failure")
+  if (
+    success is None
+    or success.func is not mount.mount_success
+    or success.time_out
+    or list(cfg.terminations)[-1] != "mount_success"
+  ):
+    raise ValueError("Mount success must be the final non-timeout termination")
+  if failure is None or failure.func is not mount.mount_failure:
+    raise ValueError("Mount training requires its existing failure reward")
+  configured = deepcopy(cfg)
+  success = configured.terminations.pop("mount_success")
+  configured.terminations[name] = TerminationTermCfg(
+    func=mount.mount_joint_limit_violation, time_out=False
+  )
+  configured.terminations["mount_success"] = success
+  metadata = mount.mount_training_contract_metadata(task_id, float(failure.weight))
+  return configured, metadata
 
 
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
@@ -361,6 +410,12 @@ def main(argv: list[str] | None = None) -> None:
   if run_file.exists() or list(args.output_dir.glob("model_*.pt")):
     raise FileExistsError("Choose a fresh output directory; resume with --checkpoint")
   cfg = TrainConfig.from_task(task)
+  from dataclasses import replace
+
+  constrained, training_contract = configure_mount_training_constraints(
+    cfg.env, task_id=task, training=True
+  )
+  cfg = replace(cfg, env=constrained)
   cfg.env.scene.num_envs = args.num_envs
   cfg.env.seed = args.seed
   cfg.agent.seed = args.seed
@@ -369,6 +424,7 @@ def main(argv: list[str] | None = None) -> None:
   cfg.agent.save_interval = min(args.save_interval or 100, args.iterations)
   if not isinstance(cfg.agent, MountRunnerCfg):
     raise TypeError("Mount task did not register its mounting runner configuration")
+  cfg.agent.mount_training_contract = training_contract
   cfg.agent.initialize_split_mean = args.initialize_split_mean
   cfg.agent.initialize_zero_residual = args.stage == "mount-reference"
   if args.action_std is not None:
@@ -393,8 +449,6 @@ def main(argv: list[str] | None = None) -> None:
     cfg.agent.algorithm.desired_kl = args.desired_kl
   anchor_metadata = None
   if args.nominal_anchor_fraction:
-    from dataclasses import replace
-
     from mjlab.tasks.pupper_skate.reference_training_mixture import (
       with_nominal_mount_anchors,
     )
@@ -448,6 +502,7 @@ def main(argv: list[str] | None = None) -> None:
     "freeze_normalizers_after_warmup": args.freeze_normalizers_after_warmup,
     "nominal_anchor_fraction": args.nominal_anchor_fraction,
     "nominal_anchor_configuration": anchor_metadata,
+    "mount_training_contract": training_contract,
     "source_revision": source_revision(),
     "mount_source_sha256": source_fingerprint(),
     "slurm_job_id": os.environ.get("SLURM_JOB_ID"),
@@ -499,6 +554,10 @@ def main(argv: list[str] | None = None) -> None:
         "deck_top_m": 0.103,
         "mount_source_sha256": metadata["mount_source_sha256"],
       }
+    if policy.get("mount_training_contract") != training_contract:
+      raise RuntimeError(
+        "Standalone export lost the actual mounting training objective"
+      )
     write_json(policy_path, policy)
     metadata.update(status="trained_unaudited", checkpoint_output=str(checkpoints[-1]))
   except BaseException as exc:

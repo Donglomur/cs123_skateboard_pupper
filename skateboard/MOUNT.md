@@ -10,8 +10,10 @@ fixed joint reference and learns a residual correction around it.
 the scripted reference. Its successful simulation replays establish a baseline
 for learning. One nominal simulation executes transfer to the learned v6 rider
 and retains alignment for three seconds; a longer neutral follow-up fails the
-lateral-alignment limit. Learned mounting improvement, GPU performance,
-randomized robustness and physical robot operation remain unestablished.
+lateral-alignment limit. The first reference-residual GPU pilot improved
+stance retention but introduced joint-limit violations and lost both nominal
+entry passes. It failed acceptance; randomized robustness and physical robot
+operation remain unestablished.
 
 ## Verified status
 
@@ -24,7 +26,8 @@ randomized robustness and physical robot operation remain unestablished.
 | Scripted baseline with simulated controller startup: 2 s measured-position hold, 2 s fade | Physical and guard proxy PASS at 13.68 s; retained through 15 s | One nominal startup/readiness check |
 | Same untrained scripted mount, C++ handoff to the learned v6 rider | Fresh simulated L1 at 13.68 s; RIDING at 14.18 s; stable through 17.18 s | One nominal neutral-command handoff; no learned mounting or randomized qualification |
 | Same nominal handoff, 10 s neutral retention after RIDING | **FAIL**: lateral offset first exceeds 25 mm at 17.56 s, 3.38 s after RIDING | The registered 3 s pass remains valid; sustained neutral alignment is not established |
-| Reference-residual GPU pilot | **NOT RUN** | No learned residual improvement or GPU transfer result yet |
+| Canonical-stance v6 control, 10 s neutral riding | PASS for all 500 RIDING samples; minimum lateral margin 7.512 mm | A separate settled-stance control, not a floor mount or repaired handoff |
+| Reference-residual v5 GPU pilot, 64 development starts | Retained stance/dwell 0 → 16; joint-limit trials 0 → 51; nominal and HOME-held audits fail | Better support/stance behavior, but failed acceptance; **16 is not a strict physical-pass count** |
 
 The reference replays match all 750 issued targets, all 44 aggregate physical and
 guard metrics, and recorded physical states of the original teacher exactly.
@@ -46,6 +49,19 @@ deck supports, both right floor supports and all other physical predicates
 remained satisfied; there were no hard terminations, joint-limit crossings or
 torque-saturation samples. The original 15 s physical/guard pass and registered
 three-second retention pass are unchanged.
+
+A separate canonical-stance v6 control passed ten seconds of neutral riding in
+the same full-shell plant: maximum lateral error 17.488 mm, final error
+15.006 mm, and no joint-limit crossings or saturation. It starts from the
+established split-stance reset with 14 mm clearance, settles for 2 s under the
+constant SKATE target, then uses measured history and a 0.5 s rider blend. It is
+not a floor-start mount; its activation, history and random samples differ.
+This supports investigating the mounting endpoint and contact layout, but does
+not establish that changing foot depth alone repairs retention. An offline
+candidate coupling body and joint motion passed its geometry screen but failed
+the subsequent command-headroom screen. It has **not been physically simulated**,
+and does not replace published reference table v1 or the reference used by the
+v5 pilot.
 
 This is an untrained scripted mounting baseline followed by a learned rider.
 The longer test establishes a neutral-alignment failure, not a fall or lost foot
@@ -161,56 +177,76 @@ FORCE_CPU=1 uv run --no-dev --extra cpu python skateboard/tools/render_mount.py 
 The renderer preserves the initial and terminal pre-reset frames. A successful
 zero-residual video must be described as a **scripted demonstration**.
 
-## Planned residual learning — NOT RUN
+## Completed residual pilot and selected repair
 
-The registered pilot uses 32 critic-only calibration updates followed by 160 PPO
-actor updates, with 2,048 worlds and 32 steps per update. During calibration,
+The v5 pilot completed on an L40S in **12 min 03 s**. It used source revision
+`81e2f9a`, 32 critic-only calibration updates followed by 160 PPO actor updates,
+with 2,048 worlds and 32 steps per update. During calibration,
 applied and stored residuals stay exactly zero and all actor parameters,
 including exploration variance, stay fixed. Actor and critic normalizers collect
-statistics, then freeze for this pilot. Warmup progress and the calibrated
+statistics, then freeze. Warmup progress and the calibrated
 boundary must survive checkpoint/resume without repeating completed updates.
 
 Training exposure is 25% exact nominal full-floor anchors and 75% randomized
 full-floor starts. Anchors retain observation noise and IMU latency. There are
 no HOME-held anchors or intermediate-trajectory resets in this pilot. This
 mixture applies only to training; ordinary audits retain the registered
-randomized distribution. The implementation preflights are not evidence of
-learned robustness.
+randomized distribution. The remaining controls were seed 10, discount 0.997,
+GAE lambda 0.95, PPO clipping 0.2, learning rate 3e-4 with adaptive KL target 0.01,
+four epochs and four minibatches, action standard deviation 0.03 and zero entropy
+coefficient. This pilot added no phase-tracking reward or soft joint-limit cost.
 
-PPO retains GAE lambda 0.95 and clipping 0.2. The first pilot adds no new
-phase-tracking reward or soft joint-limit penalty. The intended controls, inside
-an allocated CUDA environment, are:
+Matched audits of 64 first episodes at development seed 10 gave:
 
-```bash
-uv run --no-dev --extra cu128 python skateboard/tools/train_mount.py \
-  --stage mount-reference --device cuda:0 --seed 10 \
-  --checkpoint logs/mount_reference_baseline/model_0.pt \
-  --output-dir logs/mount_reference_pilot \
-  --iterations 160 --num-envs 2048 --num-steps-per-env 32 \
-  --reference-critic-warmup-iterations 32 --freeze-normalizers-after-warmup \
-  --nominal-anchor-fraction 0.25 --save-interval 32 \
-  --action-std 0.03 --learning-rate 3e-4 --learning-rate-schedule adaptive \
-  --learning-epochs 4 --num-mini-batches 4 --discount-factor 0.997 \
-  --desired-kl 0.01 --entropy-coefficient 0
-```
+| Metric | Zero-residual input | Learned v5 |
+|---|---:|---:|
+| Retained stance and goal dwell | 0 | 16 |
+| Hard fall/body-contact failures | 59 | 3 |
+| Both left feet on deck at the end | 4 | 57 |
+| Trials with actual hard joint-limit crossings | 0 | 51 |
+| Trials with torque saturation | 0 | 0 |
 
-This is a planned configuration, not a completed GPU run. Runner/resume checks
-and input CPU/CUDA replay gates must pass before executing it. The planned
-allocation is one GPU, four CPUs, 16 GB RAM and 45 minutes. The Slurm entry point
-is [sherlock/submit_mount.sh](sherlock/submit_mount.sh); use a fresh run directory
-and preserve the exact input checkpoint and exported JSON. No duplicate job or
-automatic requeue is needed to handle a pending allocation.
+Both batch physical and guard verdicts failed. Learned nominal and corrected
+HOME-held tests also failed: each reached 15 s with four foot supports, zero
+stable-goal dwell and a joint-limit violation. **No weights are promoted, and
+the failed recipe must not be extended unchanged.**
 
-The input checkpoint must be exported to JSON on the selected backend and pass
-both nominal and HOME-held **combined** audits before PPO. A baseline randomized
-failure is retained as the learning comparator. Before and after training,
-evaluate 64 first episodes at development seed 10 with `--criterion physical`,
-plus the two nominal/HOME-held combined audits. Record guard results, limits,
-saturation and all failures separately. Preserve nominal and HOME-held passes
-and require at least eight net additional physical successes out of 64 before
-extending this recipe. A new constraint violation or unhealthy optimization
-requires diagnosis. Reserved qualification seeds 1001, 1002 and 1003 remain
-untouched; one development pass cannot qualify a learned policy or hardware.
+The historical `retained_successes` metric checks stance/dwell retention but
+does not intersect it with individual joint-limit and saturation flags. The
+older aggregate report cannot recover that intersection, so the 16 retained
+trials must not be reported as 16 strict physical passes. New audit reports add
+`strict_physical_accepted_per_trial`, `strict_physical_accepted_trials` and
+`strict_physical_acceptance_rate`, alongside per-trial retention and limit flags.
+Strict acceptance requires retained first-episode stance, no hard-limit crossing
+and a torque-saturated sample fraction at most 5%; readiness remains separate.
+These fields add visibility without changing existing metrics, thresholds,
+batch verdicts or evaluation dynamics.
+
+The selected repair makes **actual joint-limit crossing a training failure**.
+The training entry point installs `mount_joint_limit_violation` for all four
+mounting stages, with no new CLI switch: measured joint position below the
+physical lower bound minus `1e-4` rad, or above the upper bound plus `1e-4` rad,
+terminates the episode. It runs immediately before `mount_success`, preserving
+the existing success veto and -10 failure cost. Registered audit/play tasks and
+`--initialize-only` remain unchanged, as do the reference, command clipping,
+physics, reward definitions and export contract versions. Training provenance is
+recorded in `mount_training_contract` schema 1; inherited checkpoints are identified
+separately so old v5 weights are not credited with the new objective.
+
+Nominal diagnosis found physical overshoot despite in-bounds issued targets;
+tightening the target clamp would not address the observed training mismatch.
+Its terminal longitudinal error was also 62.47 mm against the 40 mm bound, a
+separate reason for zero dwell. The constraint repair has **not had a GPU pilot**
+and does not claim to solve that endpoint error. No new training job is queued.
+
+Future training must preserve both nominal and HOME-held combined passes and
+compare strict per-trial physical acceptance on the same 64 development starts,
+recording guard results and failure types separately. Input exports must pass
+CPU/CUDA replay gates before training. The Slurm entry point remains
+[sherlock/submit_mount.sh](sherlock/submit_mount.sh); a new experiment requires a
+fresh output directory and explicit input/source provenance. Reserved
+qualification seeds 1001, 1002 and 1003 remain untouched; a development result
+alone cannot qualify a learned policy or hardware.
 
 ## Starting arrangement and controller integration
 
@@ -263,7 +299,9 @@ A new clone fitted only the deeper teacher's successful nominal/warm samples
 still failed nominal (fall at 6.74 s) and warm (yaw outside tolerance at 15 s).
 Low offline action error was insufficient for closed-loop reproduction.
 
-The legacy PPO preservation recipe is retained for reproducibility:
+The legacy PPO preservation flags are recorded below. The current trainer also
+installs the hard-limit failure described above, so rerunning these flags is a
+new experiment rather than an exact replay of the historical training objective:
 
 ```bash
 uv run --no-dev --extra cu128 python skateboard/tools/train_mount.py \
@@ -278,7 +316,7 @@ preserved a nominal mount in a two-update check, but the 300-update pilot
 completed 0/64 randomized trials both before and after training, lost its nominal
 pass, and increased joint-limit trials from 24 to 42. Its actor is not promoted.
 Critic normalization remained unfrozen in that legacy experiment. This failed
-recipe is not the proposed reference-residual pilot.
+recipe is separate from the completed reference-residual v5 pilot above.
 
 The original demonstration, cloning recipe and collection provenance are in
 [mount_demos/README.md](mount_demos/README.md). Earlier scratch HOME-entry tests

@@ -76,6 +76,8 @@ def test_reset_cannot_turn_failed_first_episode_into_a_success():
   assert report["completed_trials"] == report["retained_successes"] == 1
   assert report["completion_rate"] == report["retained_success_rate"] == 0.5
   assert report["failed_trials"] == 1
+  assert report["retained_success_per_trial"] == [False, True]
+  assert report["strict_physical_accepted_per_trial"] == [False, True]
   assert report["completion_time_s"][0] is None
   assert report["observed_seconds"][0] == pytest.approx(0.1)
   assert report["terminations"] == {"fell_over": 1}
@@ -226,6 +228,135 @@ def test_nonfinite_measurement_fails_and_json_never_contains_nan():
   json.dumps(report, allow_nan=False)
 
 
+def test_strict_physical_accounting_exposes_overlapping_and_separate_violations():
+  stats = ma.FirstEpisodeAudit(6, 0.1)
+  retained = np.array([True, True, True, True, False, False])
+  joint_limit = np.array([False, True, False, True, True, False])
+  for step in range(20):
+    sample(
+      stats,
+      stable=retained,
+      joint_limit=joint_limit if step == 19 else np.zeros(6, dtype=bool),
+      torque_use=(
+        np.array([0.3, 0.3, 0.95, 0.95, 0.3, 0.95]) if step < 2 else np.full(6, 0.3)
+      ),
+      done=np.full(6, step == 19),
+    )
+  report = stats.summary("physical")
+  assert report["retained_successes"] == 4
+  assert report["retained_success_rate"] == pytest.approx(4 / 6)
+  assert report["retained_success_per_trial"] == retained.tolist()
+  assert report["joint_limit_trials"] == 3
+  assert report["joint_limit_ever_per_trial"] == joint_limit.tolist()
+  assert report["torque_saturated_fraction_per_trial"] == pytest.approx(
+    [0, 0, 0.1, 0.1, 0, 0.1]
+  )
+  assert report["strict_physical_accepted_per_trial"] == [
+    True,
+    False,
+    False,
+    False,
+    False,
+    False,
+  ]
+  assert report["strict_physical_accepted_trials"] == 1
+  assert report["strict_physical_acceptance_rate"] == pytest.approx(1 / 6)
+  assert report["physical_verdict"] == report["verdict"] == "FAIL"
+  json.dumps(report, allow_nan=False)
+
+
+@pytest.mark.parametrize(
+  ("joint_limit", "accepted"),
+  [([True, False], [False, False]), ([False, True], [True, False])],
+)
+def test_same_retention_and_limit_totals_can_have_different_strict_counts(
+  joint_limit, accepted
+):
+  stats = ma.FirstEpisodeAudit(2, 0.1)
+  for step in range(10):
+    sample(
+      stats,
+      stable=np.array([True, False]),
+      joint_limit=np.array(joint_limit),
+      done=np.full(2, step == 9),
+    )
+  report = stats.summary()
+  assert report["retained_successes"] == report["joint_limit_trials"] == 1
+  assert report["strict_physical_accepted_per_trial"] == accepted
+  assert report["strict_physical_accepted_trials"] == sum(accepted)
+  assert report["strict_physical_acceptance_rate"] == sum(accepted) / 2
+
+
+def test_strict_physical_acceptance_includes_exact_five_percent_saturation():
+  stats = ma.FirstEpisodeAudit(3, 0.1)
+  for step in range(20):
+    sample(
+      stats,
+      torque_use=np.array(
+        [0.95 - 1e-6, 0.95 if step == 0 else 0.3, 0.95 if step < 2 else 0.3]
+      ),
+      done=np.full(3, step == 19),
+    )
+  report = stats.summary()
+  assert report["retained_success_per_trial"] == [True, True, True]
+  assert report["torque_saturated_fraction_per_trial"] == pytest.approx([0, 0.05, 0.1])
+  assert report["strict_physical_accepted_per_trial"] == [True, True, False]
+  assert report["strict_physical_accepted_trials"] == 2
+  assert report["strict_physical_acceptance_rate"] == pytest.approx(2 / 3)
+  assert report["physical_verdict"] == "FAIL"
+
+
+def test_strict_physical_acceptance_requires_dwell_finished_trial_and_retention():
+  stats = ma.FirstEpisodeAudit(4, 0.1)
+  for step in range(10):
+    sample(
+      stats,
+      stable=np.array([True, step >= 6, step != 5, True]),
+      done=np.array([False, step == 9, step == 9, step == 9]),
+    )
+  report = stats.summary()
+  assert report["completed_trials"] == 3
+  assert report["unfinished_trials"] == 1
+  assert report["finished_without_goal"] == 1
+  assert report["stability_loss_after_goal_trials"] == 1
+  assert report["joint_limit_ever_per_trial"] == [False, False, False, False]
+  assert report["torque_saturated_fraction_per_trial"] == [0, 0, 0, 0]
+  assert report["retained_success_per_trial"] == [False, False, False, True]
+  assert report["strict_physical_accepted_per_trial"] == [False, False, False, True]
+  assert report["strict_physical_accepted_trials"] == 1
+  assert report["strict_physical_acceptance_rate"] == 0.25
+
+
+def test_strict_physical_flags_ignore_later_episodes_in_both_directions():
+  stats = ma.FirstEpisodeAudit(3, 0.1)
+  for step in range(5):
+    sample(
+      stats,
+      done=np.array([step == 4, step == 4, False]),
+      joint_limit=np.array([False, step == 4, False]),
+      torque_use=np.array([0.3, 0.95 if step == 4 else 0.3, 0.3]),
+    )
+  # A later unsafe episode cannot spoil trial 0; a clean one cannot repair trial 1.
+  for step in range(5):
+    sample(
+      stats,
+      stable=np.array([False, True, True]),
+      failure=np.array([True, False, False]),
+      joint_limit=np.array([True, False, False]),
+      torque_use=np.array([1.0, 0.3, 0.3]),
+      done=np.full(3, step == 4),
+    )
+  report = stats.summary()
+  assert report["retained_success_per_trial"] == [True, True, True]
+  assert report["joint_limit_ever_per_trial"] == [False, True, False]
+  assert report["torque_saturated_fraction_per_trial"] == pytest.approx([0, 0.2, 0])
+  assert report["strict_physical_accepted_per_trial"] == [True, False, True]
+  assert report["strict_physical_accepted_trials"] == 2
+  assert report["strict_physical_acceptance_rate"] == pytest.approx(2 / 3)
+  assert report["observed_seconds"] == pytest.approx([0.5, 0.5, 1.0])
+  assert report["failed_trials"] == 0
+
+
 def test_stable_first_episode_can_pass_after_observation_ends():
   stats = ma.FirstEpisodeAudit(2, 0.1)
   for _ in range(9):
@@ -247,6 +378,9 @@ def test_guard_that_never_fires_cannot_qualify_despite_physical_success():
   assert report["guard_coverage_eligible_trials"] == 2
   assert report["guard_covered_trials"] == 0
   assert report["guard_coverage_rate"] == 0.0
+  assert report["strict_physical_accepted_per_trial"] == [True, True]
+  assert report["strict_physical_accepted_trials"] == 2
+  assert report["strict_physical_acceptance_rate"] == 1.0
   assert stats.summary("physical")["verdict"] == "PASS"
 
 
