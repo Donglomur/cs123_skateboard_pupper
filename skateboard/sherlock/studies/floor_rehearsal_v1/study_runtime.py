@@ -391,7 +391,15 @@ def validate_final_native(proof, checkpoint_sha, selection):
         objective_ppo_updates=objective_counts(total))
     if any(not exact(proof[k], value) for k, value in fixed.items()):
         raise ValueError('Final trainer sidecar counters/objective do not match selected N')
-    state = dict(parent_state)
+    rates = proof['optimizer_learning_rates']
+    if type(rates) is not list or not rates:
+        raise ValueError('Final trainer sidecar has no optimizer learning rate')
+    # PPO's adaptive schedule may change LR after loading the parent. This
+    # sidecar-only projection uses the final optimizer rate; validate_census
+    # checks every group and validate_probe subsequently requires exact equality
+    # with the actual loaded native scheduler state. It is not an independent
+    # verification of native state before that probe.
+    state = dict(parent_state, scheduler_learning_rate=rates[0])
     state.update(actor_updates_completed=total, actor_updates_since_load=updates,
         source_checkpoint_sha256=selection['input']['checkpoint']['sha256'], source_checkpoint_stage='floor_free')
     validate_lineage(state, proof['readiness_state'], proof['reset_profile_state'],

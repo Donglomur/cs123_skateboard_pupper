@@ -238,11 +238,11 @@ def test_exposure_rejects_lost_partial_window_or_unaccounted_work(case, fault):
         case['runtime'].validate_exposure(value, case['selection'], case['profiles'][TARGET])
 
 
-@pytest.mark.parametrize('fault', ['lr_reset', 'bc_reset', 'relabelled_updates', 'wrong_input', 'wrong_proof'])
+@pytest.mark.parametrize('fault', ['invalid_lr', 'bc_reset', 'relabelled_updates', 'wrong_input', 'wrong_proof'])
 def test_final_native_rejects_state_reset_or_ancestry_relabelling(case, fault):
     value = final_proof(case)
-    if fault == 'lr_reset':
-        value['optimizer_learning_rates'] = [0.001]
+    if fault == 'invalid_lr':
+        value['optimizer_learning_rates'] = [0.0]
     elif fault == 'bc_reset':
         value['bc_optimizer_steps_completed'] = 0
     elif fault == 'relabelled_updates':
@@ -253,6 +253,45 @@ def test_final_native_rejects_state_reset_or_ancestry_relabelling(case, fault):
         value['reset_profile_state']['profile_transition']['source_proof_sha256'] = 'd' * 64
     with pytest.raises(ValueError):
         case['runtime'].validate_final_native(value, value['checkpoint_sha256'], case['selection'])
+
+
+@pytest.mark.parametrize('final_rate', [0.00005, 0.0001, 0.001])
+def test_candidate_chain_accepts_consistent_adaptive_learning_rate(case, final_rate):
+    runtime, selection = case['runtime'], case['selection']
+    value, descriptor = report(case, 'candidate')
+    proof = final_proof(case)
+    proof['optimizer_learning_rates'] = [final_rate]
+    descriptor = write(Path(descriptor['path']), proof)
+    value['native_proof']['sha256'] = descriptor['sha256']
+    value['validated_native_proof'] = runtime.project_proof(proof, descriptor, 'trainer_sidecar')
+    state = value['loaded_training_provenance']['board_aware_training_state']
+    state['scheduler_learning_rate'] = final_rate
+    projected = runtime.validate_final_native(proof, proof['checkpoint_sha256'], selection)
+    assert projected['scheduler_learning_rate'] == final_rate
+    assert case['parent']['native_training_state']['scheduler_learning_rate'] == 0.0001
+    assert runtime.validate_probe(value, value['checkpoint_sha256'], 'candidate', selection, descriptor)['passed']
+    # A consistent sidecar alone must not hide a different actual native LR.
+    state['scheduler_learning_rate'] = final_rate * 2
+    with pytest.raises(ValueError, match='loaded native provenance'):
+        runtime.validate_probe(value, value['checkpoint_sha256'], 'candidate', selection, descriptor)
+
+
+@pytest.mark.parametrize('rates', [[], [0.0], [-0.1], [True], [float('nan')],
+                                  [float('inf')], [0.0001, 0.001]])
+def test_final_native_rejects_invalid_or_inconsistent_learning_rates(case, rates):
+    proof = final_proof(case)
+    proof['optimizer_learning_rates'] = rates
+    with pytest.raises(ValueError):
+        case['runtime'].validate_final_native(proof, proof['checkpoint_sha256'], case['selection'])
+
+
+def test_parent_scheduler_and_optimizer_mismatch_still_rejected(case):
+    case['parent']['optimizer_learning_rates'] = [0.001]
+    case['selection']['input']['independent_proof'] = write(
+        case['directory'] / 'input-proof.json', case['parent'])
+    proof = final_proof(case)
+    with pytest.raises(ValueError, match='learning rates'):
+        case['runtime'].validate_final_native(proof, proof['checkpoint_sha256'], case['selection'])
 
 
 def test_parent_accepts_actual_preempted_since_load_not_assumed500(case):
