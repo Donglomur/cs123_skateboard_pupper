@@ -48,10 +48,14 @@ BOARD_JOINTS = {
   "wheel_rl_spin",
   "wheel_rr_spin",
 }
+PREPARED_WALKING_PROTOCOL = (
+  "board_aware_cpp_walking_prepared_measured_q_board_relative_yaw_hold_v1"
+)
 WALKING_PROTOCOLS = {
   "board_aware_cpp_walking_neutral_handoff_v2",
   "board_aware_cpp_walking_fade20ms_handoff_v1",
   "board_aware_cpp_walking_board_relative_yaw_hold_v1",
+  PREPARED_WALKING_PROTOCOL,
 }
 WALKING_PHASE_NEXT = {
   "initializing": {"fading"},
@@ -61,6 +65,18 @@ WALKING_PHASE_NEXT = {
   "home_alignment": {"measured_hold"},
   "measured_hold": {"inference"},
   "inference": set(),
+}
+PREPARED_WALKING_PHASE_NEXT = {
+  **WALKING_PHASE_NEXT,
+  "home_alignment": {"home_settle"},
+  "home_settle": {"measured_hold"},
+}
+PREPARED_PHASE_COUNTS = {
+  "initializing": 100,
+  "fading": 100,
+  "home_alignment": 100,
+  "home_settle": 75,
+  "measured_hold": 100,
 }
 
 
@@ -399,6 +415,9 @@ def _trace_alignment(metadata, trace, states, manifest):
     "walking replay entry mode and protocol disagree",
   )
   require(len(trace) == metadata["frame_count"] - 1, "trace/frame count mismatch")
+  prepared = manifest.get("protocol") == PREPARED_WALKING_PROTOCOL
+  phase_next = PREPARED_WALKING_PHASE_NEXT if prepared else WALKING_PHASE_NEXT
+  phase_counts = {}
   previous_phase, previous_sequence = None, None
   for frame, row in enumerate(trace, start=1):
     require(
@@ -416,12 +435,24 @@ def _trace_alignment(metadata, trace, states, manifest):
       )
     phase = row.get("phase")
     if walking:
-      require(phase in WALKING_PHASE_NEXT, "unknown completed walking trace phase")
+      require(phase in phase_next, "unknown completed walking trace phase")
       require(
         phase == (previous_phase or "initializing")
-        or (previous_phase is not None and phase in WALKING_PHASE_NEXT[previous_phase]),
+        or (previous_phase is not None and phase in phase_next[previous_phase]),
         "walking trace phase order is invalid",
       )
+      if prepared:
+        if phase != previous_phase and previous_phase in PREPARED_PHASE_COUNTS:
+          require(
+            phase_counts[previous_phase] == PREPARED_PHASE_COUNTS[previous_phase],
+            "prepared walking phase ended before its required controls",
+          )
+        phase_counts[phase] = phase_counts.get(phase, 0) + 1
+        if phase in PREPARED_PHASE_COUNTS:
+          require(
+            phase_counts[phase] <= PREPARED_PHASE_COUNTS[phase],
+            "prepared walking phase exceeds its required controls",
+          )
       if phase != "inference":
         previous_sequence = _walking_prefix_alignment(
           row, frame, states, previous_sequence

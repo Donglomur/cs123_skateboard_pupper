@@ -390,6 +390,7 @@ class AttemptTests(unittest.TestCase):
       seed=10,
       button_mode="auto",
       startup_profile="standard_2s_v1",
+      prepared_walking_entry=False,
       mount_fade_s=2.0,
       rider_control_profile="nominal_neutral",
       board_relative_yaw_hold=False,

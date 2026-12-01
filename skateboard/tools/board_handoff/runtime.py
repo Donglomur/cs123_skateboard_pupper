@@ -135,6 +135,35 @@ def write_json(path, value):
   Path(path).write_text(json.dumps(json_safe(value), indent=2, allow_nan=False) + "\n")
 
 
+def walking_startup_options(config):
+  """Select only the closed prepared profile; old walking keeps its command anchor."""
+  if config.prepared_walking_entry:
+    from skateboard.tools.teleop_mount.entry import PreparedEntryEnvelope
+
+    return {
+      "handoff_start_mode": "measured_q",
+      "home_settle_controls": 75,
+      "policy_entry_envelope": PreparedEntryEnvelope(),
+    }
+  return {"handoff_start_mode": "committed_home_v1"}
+
+
+def preparation_effort_pass(counts, *, home_settle_controls=0):
+  required = {"home_alignment": 100, "measured_hold": 100}
+  if home_settle_controls:
+    required["home_settle"] = home_settle_controls
+  total = sum(value["samples"] for value in counts.values())
+  return bool(
+    total
+    and sum(value["saturated_samples"] for value in counts.values()) / total <= 0.05
+    and all(
+      counts.get(name, {}).get("samples") == count
+      and counts[name]["saturated_samples"] / count <= 0.05
+      for name, count in required.items()
+    )
+  )
+
+
 class ButtonEvents:
   """Replay already-normalized software button levels on absolute ticks.
 
@@ -377,6 +406,10 @@ def execute(config, preflight_data):
     report["protocol_seconds"]["home_settle"] = 0.0
     report["protocol_seconds"]["home_alignment"] = 2.0
     report["entry_mode"] = entry_mode
+  if config.prepared_walking_entry:
+    report["protocol_seconds"]["home_settle"] = 1.5
+    for key in ("prepared_entry_calibration", "prepared_entry_calibration_sha256"):
+      report[key] = preflight_data["manifest"][key]
   if config.button_mode == "live":
     report.update(
       interactive_criteria_met=False,
@@ -796,6 +829,7 @@ def run_trial(config, loaded, budget, report, bridge, buttons):
         from skateboard.tools.teleop_mount.coordinator import OperatorInput
         from skateboard.tools.teleop_mount.native_entry import NativeWalkingEntry
 
+        startup_options = walking_startup_options(config)
         walking = stack.enter_context(
           NativeWalkingEntry(
             config=config,
@@ -804,7 +838,7 @@ def run_trial(config, loaded, budget, report, bridge, buttons):
             bridge=bridge,
             json_forward=json_forward,
             validator=validator.validate_mount_pair,
-            handoff_start_mode="committed_home_v1",
+            **startup_options,
           )
         )
         transport = stack.enter_context(
@@ -823,6 +857,16 @@ def run_trial(config, loaded, budget, report, bridge, buttons):
           "input_max_age_s": 0.25,
           "scope": "experimental simulation entry; no directional or learned-mount qualification",
         }
+        if config.prepared_walking_entry:
+          report["walking_profile"].update(
+            name=config.startup_profile,
+            handoff_start_mode="measured_q",
+            hold_target_source="actual_measured_q_after_75_acknowledged_HOME_controls",
+            home_settle_controls=75,
+            automatic_capture_control=625 if config.button_mode == "auto" else None,
+            automatic_prefix_controls=725 if config.button_mode == "auto" else None,
+            policy_entry_reference=startup_options["policy_entry_envelope"].version,
+          )
         if entry_mode == "walking":
           # Bound live preparation observation by the explicit total step budget.
           # At first mount inference only the scoring clock restarts at 15 s.
@@ -974,6 +1018,7 @@ def run_trial(config, loaded, budget, report, bridge, buttons):
             live_session.set_phase(
               {
                 "home_alignment": "Preparing to mount",
+                "home_settle": "Settling before mount",
                 "measured_hold": "Holding the starting pose",
               }.get(label, "Walking: hold enable to move; Mount prepares entry")
             )
@@ -982,19 +1027,9 @@ def run_trial(config, loaded, budget, report, bridge, buttons):
         report["preparation_final_75_standing"] = bool(
           len(held_standing) == 100 and all(held_standing[-75:])
         )
-        total_preparation_samples = sum(
-          v["samples"] for v in preparation_safety.values()
-        )
-        preparation_saturation_pass = bool(
-          total_preparation_samples
-          and sum(v["saturated_samples"] for v in preparation_safety.values())
-          / total_preparation_samples
-          <= 0.05
-          and all(
-            preparation_safety[name]["samples"] == 100
-            and preparation_safety[name]["saturated_samples"] / 100 <= 0.05
-            for name in ("home_alignment", "measured_hold")
-          )
+        preparation_saturation_pass = preparation_effort_pass(
+          preparation_safety,
+          home_settle_controls=75 if config.prepared_walking_entry else 0,
         )
         report["preparation_saturation_pass"] = preparation_saturation_pass
         if entry_mode == "walking-preparation":

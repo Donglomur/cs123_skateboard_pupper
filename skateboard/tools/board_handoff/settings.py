@@ -7,7 +7,15 @@ from pathlib import Path
 
 DEFAULT_STARTUP_PROFILE = "standard_2s_v1"
 FADE_20MS_PROFILE = "board_mount_fade_20ms_sim_v1"
-STARTUP_PROFILES = (DEFAULT_STARTUP_PROFILE, FADE_20MS_PROFILE)
+PREPARED_WALKING_PROFILE = "walking_prepared_measured_q_20ms_sim_v1"
+PREPARED_MOUNT_POLICY_SHA256 = (
+  "9dd6d0ec1439ad7b8935a11b366545de04769c8ac8d46f6d170015734c9d52cc"
+)
+STARTUP_PROFILES = (
+  DEFAULT_STARTUP_PROFILE,
+  FADE_20MS_PROFILE,
+  PREPARED_WALKING_PROFILE,
+)
 DEFAULT_RIDER_CONTROL_PROFILE = "nominal_neutral"
 YAW_HOLD_PROFILE = "board_relative_yaw_hold_v1"
 RIDER_CONTROL_PROFILES = (DEFAULT_RIDER_CONTROL_PROFILE, YAW_HOLD_PROFILE)
@@ -41,6 +49,16 @@ class RunConfig:
   walk_manifest_path: Path | None = None
 
   @property
+  def prepared_walking_entry(self) -> bool:
+    if self.startup_profile != PREPARED_WALKING_PROFILE:
+      return False
+    if self.entry_mode != "walking" or self.rider_control_profile != YAW_HOLD_PROFILE:
+      raise ValueError(
+        "prepared measured-q startup requires full walking entry and board-relative yaw hold"
+      )
+    return True
+
+  @property
   def mount_fade_s(self) -> float:
     if self.startup_profile == DEFAULT_STARTUP_PROFILE:
       return 2.0
@@ -48,6 +66,8 @@ class RunConfig:
       "nominal",
       "walking",
     ):
+      return 0.02
+    if self.prepared_walking_entry:
       return 0.02
     raise ValueError("unknown startup profile or 20ms profile outside full mount entry")
 
@@ -67,6 +87,8 @@ class RunConfig:
 
 def controller_protocol(config: RunConfig) -> str:
   """Closed protocol names distinguish feedback from the original neutral test."""
+  if config.prepared_walking_entry:
+    return "board_aware_cpp_walking_prepared_measured_q_board_relative_yaw_hold_v1"
   if config.board_relative_yaw_hold:
     return (
       "board_aware_cpp_walking_board_relative_yaw_hold_v1"

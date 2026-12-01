@@ -25,6 +25,7 @@ class Phase(str, Enum):
   WALKING = "walking"
   SETTLING = "settling_for_mount"
   ALIGNING = "aligning_to_home"
+  HOME_SETTLING = "home_settle"
   HANDOFF = "cpp_hold_mount_rider"
   FAULT = "latched_stop"
 
@@ -166,12 +167,21 @@ class MountCoordinator:
     profile=_DEFAULT_PROFILE,
     envelope=_DEFAULT_ENVELOPE,
     handoff_start_mode="measured_q",
+    home_settle_controls=0,
+    policy_entry_envelope=None,
   ):
     if handoff_start_mode not in ("measured_q", "committed_home_v1"):
       raise ValueError("unknown handoff activation mode")
+    if type(home_settle_controls) is not int or home_settle_controls not in (0, 75):
+      raise ValueError("HOME settling must use the selected 0 or 75 controls")
+    if home_settle_controls and handoff_start_mode != "measured_q":
+      raise ValueError("75-control HOME settling requires measured-q activation")
     self.walking = walking_actor
     self.handoff_factory = handoff_factory
     self.profile, self.envelope = profile, envelope
+    self.policy_entry_envelope = (
+      envelope if policy_entry_envelope is None else policy_entry_envelope
+    )
     self.phase = Phase.INACTIVE
     self.fault = None
     self.fault_code = None
@@ -184,6 +194,10 @@ class MountCoordinator:
     self._last_gains = self._last_commit_plant_epoch = None
     self._prepared_plant_epoch = None
     self._handoff_start_mode = handoff_start_mode
+    self._home_settle_controls = home_settle_controls
+    self.home_settle_steps = 0
+    self._home_settle_started = None
+    self.measured_target_capture = None
     self.prepared_target_capture = None
     self._last_wall_time = None
     self._mount_armed = False
@@ -361,21 +375,25 @@ class MountCoordinator:
   def _entry_effort_gate(self, saturation_counts):
     samples = sum(x[0] for x in saturation_counts.values())
     saturated = sum(x[1] for x in saturation_counts.values())
-    phases = [saturation_counts.get(k, [0, 0]) for k in (Phase.ALIGNING.value, "hold")]
+    expected = [(Phase.ALIGNING.value, 100), ("hold", 100)]
+    if self._home_settle_controls:
+      expected.append((Phase.HOME_SETTLING.value, self._home_settle_controls))
+    phases = [(saturation_counts.get(k, [0, 0]), count) for k, count in expected]
     if (
-      any(x[0] != 100 for x in phases)
+      any(x[0] != count for x, count in phases)
       or saturated / max(1, samples) > 0.05
-      or any(x[1] / x[0] > 0.05 for x in phases)
+      or any(x[1] / x[0] > 0.05 for x, _ in phases)
     ):
       raise CoordinatorError(
-        "entry torque saturation exceeds the overall/alignment/hold budget",
+        "entry torque saturation exceeds the overall/alignment/hold budget"
+        + (" including HOME settling" if self._home_settle_controls else ""),
         "ENTRY_EFFORT",
       )
 
   def _policy_entry_verdict(
     self, measured, q, saturation_counts, *, projected_final_sample
   ):
-    geometry = self.envelope.check(
+    geometry = self.policy_entry_envelope.check(
       measured.robot_root_world,
       measured.board_root_world,
       source=measured.geometry_source,
@@ -452,6 +470,42 @@ class MountCoordinator:
   @property
   def handoff_start_mode(self):
     return self._handoff_start_mode
+
+  @property
+  def home_settle_controls(self):
+    return self._home_settle_controls
+
+  def _settled_measured_capture(self, now, measured, q):
+    """Record actual q only after every selected HOME write was acknowledged."""
+    if (
+      self.phase != Phase.HOME_SETTLING
+      or self.alignment_steps != 100
+      or self.home_settle_steps != 75
+      or self._last_label != Phase.HOME_SETTLING.value
+      or self._last_gains != (7.5, 0.25)
+      or self._last_target is None
+      or np.asarray(self._last_target, np.float32).tobytes()
+      != np.asarray(HOME, np.float32).tobytes()
+      or self.pending is not None
+      or self.handoff is not None
+      or self._last_commit_plant_epoch != measured.plant_epoch
+    ):
+      raise CoordinatorError(
+        "measured-q capture requires 75 acknowledged HOME controls"
+      )
+    self.measured_target_capture = {
+      "mode": "measured_q",
+      "activation_time_s": float(now),
+      "measurement_sequence": measured.sequence,
+      "actual_q": tuple(map(float, q.astype(np.float32))),
+      "previous_issued_target": self._last_target,
+      "previous_command_time_s": self._last_time,
+      "previous_measurement_sequence": self._last_sequence,
+      "previous_gains": self._last_gains,
+      "home_settle_committed_controls": self.home_settle_steps,
+      "plant_epoch": measured.plant_epoch,
+      "source": "actual_measured_q_after_acknowledged_HOME_settling",
+    }
 
   def _committed_home_target(self, now, measured):
     """Admit an acknowledged command, never a substitute measured position."""
@@ -559,8 +613,25 @@ class MountCoordinator:
         kp, kd, label = 7.5, 0.25, Phase.ALIGNING.value
         self._commit = self._commit_alignment
         self._fail = lambda reason: None
-      else:
+      elif (
+        self.phase in (Phase.ALIGNING, Phase.HOME_SETTLING)
+        and self.home_settle_steps < self._home_settle_controls
+      ):
+        if self.alignment_steps != 100:
+          raise CoordinatorError(
+            "HOME settling requires 100 acknowledged alignment controls"
+          )
         if self.phase == Phase.ALIGNING:
+          self._home_settle_started = now
+          self.phase = Phase.HOME_SETTLING
+        target = np.asarray(HOME, np.float32).copy()
+        kp, kd, label = 7.5, 0.25, Phase.HOME_SETTLING.value
+        self._commit = self._commit_home_settle
+        self._fail = lambda reason: None
+      else:
+        if self.phase in (Phase.ALIGNING, Phase.HOME_SETTLING):
+          if self._home_settle_controls:
+            self._settled_measured_capture(now, measured, q)
           prepared_target = (
             self._committed_home_target(now, measured)
             if self.handoff_start_mode == "committed_home_v1"
@@ -663,6 +734,9 @@ class MountCoordinator:
   def _commit_alignment(self):
     self.alignment_steps += 1
 
+  def _commit_home_settle(self):
+    self.home_settle_steps += 1
+
   def _commit_handoff(self):
     self.handoff.commit_applied()
     self._handoff_controls += 1
@@ -718,6 +792,14 @@ class MountCoordinator:
     if self.handoff_start_mode != "measured_q":
       result["handoff_start_mode"] = self.handoff_start_mode
       result["prepared_target_capture"] = copy.deepcopy(self.prepared_target_capture)
+    if self._home_settle_controls:
+      result.update(
+        handoff_start_mode=self.handoff_start_mode,
+        home_settle_controls=self._home_settle_controls,
+        home_settle_committed_controls=self.home_settle_steps,
+        home_settle_start_sim_time_s=self._home_settle_started,
+        measured_target_capture=copy.deepcopy(self.measured_target_capture),
+      )
     return result
 
   @property

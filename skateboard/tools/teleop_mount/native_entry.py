@@ -358,6 +358,8 @@ class NativeWalkingEntry:
     validator,
     plant_epoch="single-native-plant",
     handoff_start_mode="measured_q",
+    home_settle_controls=0,
+    policy_entry_envelope=None,
   ):
     if config.entry_mode not in ("walking", "walking-preparation"):
       raise ValueError("native walking entry requires an explicit walking mode")
@@ -416,7 +418,11 @@ class NativeWalkingEntry:
         return self._handoff_port
 
       self.coordinator = MountCoordinator(
-        self.walking, factory, handoff_start_mode=handoff_start_mode
+        self.walking,
+        factory,
+        handoff_start_mode=handoff_start_mode,
+        home_settle_controls=home_settle_controls,
+        policy_entry_envelope=policy_entry_envelope,
       )
     except BaseException:
       try:

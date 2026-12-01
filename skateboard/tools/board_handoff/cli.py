@@ -16,6 +16,8 @@ from typing import Any
 from .settings import (
   DEFAULT_RIDER_CONTROL_PROFILE,
   DEFAULT_STARTUP_PROFILE,
+  PREPARED_MOUNT_POLICY_SHA256,
+  PREPARED_WALKING_PROFILE,
   RIDER_CONTROL_PROFILES,
   STARTUP_PROFILES,
   RunConfig,
@@ -192,7 +194,7 @@ def parse_config(argv=None):
     "--startup-profile",
     choices=STARTUP_PROFILES,
     default=DEFAULT_STARTUP_PROFILE,
-    help="explicit simulator startup profile; 20ms applies to nominal or full walking mount, not a qualified default",
+    help="explicit simulator startup profile; prepared walking adds 75 HOME settling controls before measured-q HOLD and a calibrated placement check",
   )
   parser.add_argument(
     "--rider-control-profile",
@@ -256,13 +258,13 @@ def parse_config(argv=None):
     "--max-control-steps",
     type=int,
     default=None,
-    help="explicit control-step cap (default: 1400; preparation: 650)",
+    help="explicit control-step cap (default: 1400; preparation: 650; prepared walking: 1975)",
   )
   parser.add_argument(
     "--max-physics-steps",
     type=int,
     default=None,
-    help="explicit physics-step cap (default: 7000; preparation: 3250)",
+    help="explicit physics-step cap (default: 7000; preparation: 3250; prepared walking: 9875)",
   )
   parser.add_argument(
     "--record-replay",
@@ -311,12 +313,24 @@ def parse_config(argv=None):
   control_limit = (
     args.max_control_steps
     if args.max_control_steps is not None
-    else (650 if preparation else 1400)
+    else (
+      650
+      if preparation
+      else 1975
+      if args.startup_profile == PREPARED_WALKING_PROFILE
+      else 1400
+    )
   )
   physics_limit = (
     args.max_physics_steps
     if args.max_physics_steps is not None
-    else (3250 if preparation else 7000)
+    else (
+      3250
+      if preparation
+      else 9875
+      if args.startup_profile == PREPARED_WALKING_PROFILE
+      else 7000
+    )
   )
   require(
     args.buttons is not None or args.check,
@@ -483,6 +497,7 @@ def preflight(config):
   """Check paths, immutable controller interface and policy pair without writes."""
   fade_s = config.mount_fade_s
   yaw_hold = config.board_relative_yaw_hold
+  prepared_walking = config.prepared_walking_entry
   require(config.entry_mode in ENTRY_MODES, "unknown entry mode")
   preparation = config.entry_mode == "walking-preparation"
   require(
@@ -538,6 +553,11 @@ def preflight(config):
   mount, mount_hash = (
     (None, None) if preparation else finite_json_snapshot(config.mount_path)
   )
+  if prepared_walking:
+    require(
+      mount_hash == PREPARED_MOUNT_POLICY_SHA256,
+      "prepared measured-q startup requires its calibrated, unchanged mount policy",
+    )
   rider, rider_hash = finite_json_snapshot(config.rider_path)
   require(
     (preparation or isinstance(mount, dict)) and isinstance(rider, dict),
@@ -638,6 +658,16 @@ def preflight(config):
     "bridge_probe": probe,
     "scope": "Nominal simulator diagnostic; interface validation is not physical success or hardware qualification",
   }
+  if prepared_walking:
+    from skateboard.tools.teleop_mount.entry import PreparedEntryEnvelope
+
+    calibration = PreparedEntryEnvelope().metadata()
+    manifest["prepared_entry_calibration"] = calibration
+    manifest["prepared_entry_calibration_sha256"] = hashlib.sha256(
+      json.dumps(
+        calibration, sort_keys=True, separators=(",", ":"), allow_nan=False
+      ).encode("utf-8")
+    ).hexdigest()
   if config.button_mode == "live":
     manifest["buttons"].update(
       device=config.live_device,
@@ -700,6 +730,16 @@ def preflight(config):
     manifest["buttons"]["automatic_mount_tick"] = (
       450 if config.button_mode == "auto" else None
     )
+    if prepared_walking:
+      manifest["entry"].update(
+        home_settle_controls=75,
+        home_settle_gains={"kp": 7.5, "kd": 0.25},
+        handoff_start_mode="measured_q",
+        hold_target_source="actual measured q after 75 acknowledged exact-HOME settling controls; held for 100 C++ controls",
+        post_hold_gate="fixed prepared-nominal placement reference, unchanged 0.01 m XY/0.05 rad yaw half-widths, physical dwell and effort limits; checked before mount inference",
+        automatic_prefix_controls=725 if config.button_mode == "auto" else None,
+        automatic_capture_control=625 if config.button_mode == "auto" else None,
+      )
     if config.button_mode == "live":
       manifest["buttons"].update(
         pause="none; walking and stabilization continue while waiting for Mount",

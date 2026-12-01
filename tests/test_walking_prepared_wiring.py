@@ -110,10 +110,12 @@ def test_only_shared_walking_constructor_selects_prepared_mode():
     and node.func.id == "NativeWalkingEntry"
   ]
   assert len(constructors) == 1
-  keyword = next(
-    item for item in constructors[0].keywords if item.arg == "handoff_start_mode"
-  )
-  assert ast.literal_eval(keyword.value) == "committed_home_v1"
+  keyword = next(item for item in constructors[0].keywords if item.arg is None)
+  assert isinstance(keyword.value, ast.Name)
+  assert keyword.value.id == "startup_options"
+  assert runtime.walking_startup_options(
+    SimpleNamespace(prepared_walking_entry=False)
+  ) == {"handoff_start_mode": "committed_home_v1"}
   nominal = [
     node
     for node in ast.walk(tree)
