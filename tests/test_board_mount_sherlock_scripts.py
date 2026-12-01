@@ -32,6 +32,127 @@ STAGES = {
   "floor_free": ("board-floor-free", "Mjlab-SkateSplit-MountBoard-Pupper-v3"),
 }
 
+BOOTSTRAP_HELPER = textwrap.dedent("""\
+import hashlib, json, os, pathlib, shutil, sys
+
+command = sys.argv[1:]
+phase = command[0]
+def value(flag):
+    return command[command.index(flag) + 1]
+def digest(path):
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+run = pathlib.Path(value('--run-dir'))
+durable = pathlib.Path(value('--durable-dir'))
+with open(os.environ['MOCK_CALLS'], 'a') as stream:
+    stream.write(json.dumps({'program': 'bootstrap', 'phase': phase,
+                            'args': command}) + '\\n')
+(run / 'bootstrap-status.json').write_text(json.dumps({'phase': phase}))
+code = int(os.environ.get('MOCK_BOOTSTRAP_' + phase.upper().replace('-', '_') + '_EXIT', '0'))
+if phase == 'check':
+    for flag in ('--config', '--checkpoint', '--policy'):
+        assert digest(pathlib.Path(value(flag))) == value(flag + '-sha256')
+    sys.exit(code)
+
+root = run / 'bootstrap'
+target = durable / 'bootstrap'
+root.mkdir(parents=True, exist_ok=True)
+target.mkdir(parents=True, exist_ok=True)
+if phase == 'prepare':
+    bc = root / 'bc'
+    bc.mkdir(parents=True)
+    (bc / 'model_bc.pt').write_bytes(b'mock verified BC checkpoint')
+    (bc / 'policy.json').write_text('{"policy": "mock BC export"}')
+    (bc / 'report.json').write_text('{"bootstrap": "mock complete"}')
+    randomized = root / 'randomized'
+    randomized.mkdir()
+    (randomized / 'eligible.npz').write_bytes(b'mock eligible demonstration arrays')
+    (randomized / 'rejected.npz').write_bytes(b'mock rejected demonstration arrays')
+    (randomized / 'manifest.json').write_text('{"worlds": 32}')
+    (root / 'nominal').mkdir()
+    (root / 'nominal/manifest.json').write_text('{"worlds": 1}')
+    (root / 'canonical').mkdir()
+    shutil.copyfile(value('--checkpoint'), root / 'canonical/model_498.pt')
+    shutil.copyfile(value('--policy'), root / 'canonical/policy.json')
+    if os.environ.get('MOCK_BOOTSTRAP_LARGE'):
+        with (root / 'demonstrations.npz').open('wb') as stream:
+            stream.truncate(65 * 1024**2)
+    result = {'checkpoint': str(bc / 'model_bc.pt'),
+              'checkpoint_sha256': digest(bc / 'model_bc.pt'),
+              'policy': str(bc / 'policy.json'),
+              'policy_sha256': digest(bc / 'policy.json')}
+    invalid = os.environ.get('MOCK_BOOTSTRAP_RESULT_INVALID')
+    if invalid == 'checkpoint_hash':
+        result['checkpoint_sha256'] = '0' * 64
+    elif invalid == 'policy_hash':
+        result['policy_sha256'] = '0' * 64
+    elif invalid == 'checkpoint_path':
+        result['checkpoint'] = value('--checkpoint')
+        result['checkpoint_sha256'] = value('--checkpoint-sha256')
+    elif invalid == 'policy_path':
+        result['policy'] = value('--policy')
+        result['policy_sha256'] = value('--policy-sha256')
+    if not code and invalid != 'missing':
+        (run / 'bootstrap-result.json').write_text(json.dumps(result))
+elif phase == 'verify-ppo':
+    (root / 'ppo_verification.json').write_text(json.dumps({'verified': not code}))
+else:
+    raise AssertionError('Unexpected bootstrap phase ' + phase)
+
+hashes = {}
+total = 0
+for source in root.rglob('*'):
+    if source.is_file():
+        relative = source.relative_to(root)
+        destination = target / relative
+        destination.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(source, destination)
+        hashes['bootstrap/' + str(relative)] = digest(destination)
+        total += destination.stat().st_size
+receipt = {'sha256': hashes, 'total_bytes': total, 'limit_bytes': 268435456}
+omitted = os.environ.get('MOCK_BOOTSTRAP_RECEIPT_OMIT')
+if omitted:
+    del hashes[omitted]
+    receipt['total_bytes'] -= (durable / omitted).stat().st_size
+mismatch = os.environ.get('MOCK_BOOTSTRAP_RECEIPT_MISMATCH')
+if mismatch:
+    path = durable / mismatch
+    receipt['total_bytes'] -= path.stat().st_size
+    path.write_bytes(b'a different but hash-consistent durable artifact')
+    hashes[mismatch] = digest(path)
+    receipt['total_bytes'] += path.stat().st_size
+invalid = os.environ.get('MOCK_BOOTSTRAP_RECEIPT_INVALID')
+if invalid == 'hash':
+    hashes['bootstrap/bc/model_bc.pt'] = '0' * 64
+elif invalid == 'traversal':
+    hashes['bootstrap/../outside.pt'] = '0' * 64
+elif invalid == 'absolute':
+    hashes[str(root / 'bc/model_bc.pt')] = digest(root / 'bc/model_bc.pt')
+elif invalid == 'symlink':
+    destination = target / 'outside.pt'
+    destination.symlink_to(root / 'bc/model_bc.pt')
+    hashes['bootstrap/outside.pt'] = digest(destination)
+    receipt['total_bytes'] += destination.stat().st_size
+elif invalid == 'total':
+    receipt['total_bytes'] += 1
+elif invalid == 'limit':
+    receipt['limit_bytes'] += 1
+if invalid != 'missing':
+    (run / 'bootstrap-artifacts.json').write_text(json.dumps(receipt))
+sys.exit(code)
+""").encode()
+
+BOOTSTRAP_REQUIRED_ARTIFACTS = (
+  "bootstrap/bc/model_bc.pt",
+  "bootstrap/bc/policy.json",
+  "bootstrap/bc/report.json",
+  "bootstrap/randomized/eligible.npz",
+  "bootstrap/randomized/rejected.npz",
+  "bootstrap/randomized/manifest.json",
+  "bootstrap/nominal/manifest.json",
+  "bootstrap/canonical/model_498.pt",
+  "bootstrap/canonical/policy.json",
+)
+
 
 def _sha(path: Path) -> str:
   return hashlib.sha256(path.read_bytes()).hexdigest()
@@ -133,6 +254,13 @@ def board_shell(tmp_path):
     assert command[0] == '-m', command
     module = command[1]
     def value(flag): return command[command.index(flag) + 1]
+    if module == 'skateboard.tools.board_bootstrap_pipeline':
+        import runpy
+        source = next(arg.split('=', 1)[1].split(':')[-1] for arg in args
+                      if arg.startswith('PYTHONPATH='))
+        helper = pathlib.Path(source) / 'skateboard/tools/board_bootstrap_pipeline.py'
+        sys.argv = [str(helper), *command[2:]]
+        runpy.run_path(str(helper), run_name='__main__')
     if module == 'mjlab.scripts.export_pupper_policy':
         code = int(os.environ.get('MOCK_EXPORT_EXIT', '0'))
         if not code:
@@ -350,6 +478,47 @@ def _checkpoint(setup):
   return path
 
 
+def _bootstrap_options(setup):
+  config = setup["scratch"] / "bootstrap config.json"
+  config.write_bytes(
+    (ROOT / "skateboard/sherlock/board_bootstrap.study.json").read_bytes()
+  )
+  policy = setup["scratch"] / "canonical policy.json"
+  policy.write_text('{"policy": "canonical input"}')
+  checkpoint = _checkpoint(setup)
+  setup.update(
+    bootstrap_config=config, canonical_policy=policy, canonical_checkpoint=checkpoint
+  )
+  setup["files"]["skateboard/tools/board_bootstrap_pipeline.py"] = BOOTSTRAP_HELPER
+  _pack(setup)
+  return [
+    "--stage",
+    "floor_fixed",
+    "--iterations",
+    "500",
+    "--num-envs",
+    "2048",
+    "--seed",
+    "10",
+    "--save-interval",
+    "10",
+    "--easier-start-fraction",
+    "0.2",
+    "--checkpoint",
+    str(checkpoint),
+    "--checkpoint-sha256",
+    _sha(checkpoint),
+    "--bootstrap-config",
+    str(config),
+    "--bootstrap-config-sha256",
+    _sha(config),
+    "--canonical-policy",
+    str(policy),
+    "--canonical-policy-sha256",
+    _sha(policy),
+  ]
+
+
 @pytest.mark.parametrize("partition", [None, "owners,gpu"])
 def test_default_submission_and_fresh_pipeline_are_reproducible(board_shell, partition):
   options = [] if partition is None else ["--partition", partition]
@@ -358,7 +527,9 @@ def test_default_submission_and_fresh_pipeline_are_reproducible(board_shell, par
   submitted = _calls(board_shell, "sbatch")[-1]["args"]
   assert "--partition=" + (partition or "gpu") in submitted
   assert "--no-requeue" in submitted
+  assert "--constraint=GPU_SKU:A40|GPU_SKU:L40S" in submitted
   arguments = _arguments(board_shell)
+  assert len(arguments) == 12
   assert arguments[:2] == [
     str(board_shell["source_archive"]),
     board_shell["source_sha"],
@@ -1539,3 +1710,347 @@ def test_allocation_time_metadata_is_queried_once_and_distinct_from_template(
   assert len((run / "phase-timings.jsonl").read_text().splitlines()) > 5
   assert len(_training(board_shell)) == 1
   assert _cache_record(arguments)["ownership_released"] is True
+
+
+def test_bootstrap_runs_bc_then_ppo_with_unchanged_canonical_inputs(board_shell):
+  options = _bootstrap_options(board_shell)
+  identities = {
+    name: _sha(board_shell[name])
+    for name in ("bootstrap_config", "canonical_policy", "canonical_checkpoint")
+  }
+  result = _submit(board_shell, *options)
+  assert result.returncode == 0, result.stderr
+  arguments = _arguments(board_shell)
+  assert len(arguments) == 16
+  assert arguments[12:] == [
+    str(board_shell["bootstrap_config"]),
+    identities["bootstrap_config"],
+    str(board_shell["canonical_policy"]),
+    identities["canonical_policy"],
+  ]
+  constraint = next(
+    arg
+    for arg in _calls(board_shell, "sbatch")[-1]["args"]
+    if arg.startswith("--constraint=")
+  )
+  expected = json.loads(board_shell["bootstrap_config"].read_text())["resources"][
+    "gpu_constraint"
+  ]
+  assert constraint == "--constraint=" + expected
+  result = _batch(board_shell, arguments)
+  assert result.returncode == 0, (result.stdout, result.stderr)
+  run, durable = Path(arguments[10]), Path(arguments[11])
+  helpers = _calls(board_shell, "bootstrap")
+  assert [call["phase"] for call in helpers] == ["check", "prepare", "verify-ppo"]
+  for call in helpers[:2]:
+    command = call["args"]
+    for flag, expected in (
+      ("--config", str(run / "bootstrap-config.json")),
+      ("--config-sha256", identities["bootstrap_config"]),
+      ("--source", str(board_shell["local"] / "board_mount/source")),
+      ("--source-archive-sha256", board_shell["source_sha"]),
+      ("--checkpoint", str(board_shell["canonical_checkpoint"])),
+      ("--checkpoint-sha256", identities["canonical_checkpoint"]),
+      ("--policy", str(board_shell["canonical_policy"])),
+      ("--policy-sha256", identities["canonical_policy"]),
+    ):
+      assert command[command.index(flag) + 1] == expected
+  trainer_calls = _commands(board_shell, "skateboard.tools.train_board_mount")
+  assert len(trainer_calls) == 1
+  training = trainer_calls[0]
+  for flag, expected in (
+    ("--stage", "floor_fixed"),
+    ("--iterations", "500"),
+    ("--num-envs", "2048"),
+    ("--seed", "10"),
+    ("--save-interval", "10"),
+    ("--easier-start-fraction", "0.2"),
+    ("--checkpoint", str(run / "bootstrap/bc/model_bc.pt")),
+  ):
+    assert training[training.index(flag) + 1] == expected
+  assert not _commands(board_shell, "mjlab.scripts.export_pupper_policy")
+  audits = _commands(board_shell, "skateboard.tools.mount_audit")
+  assert len(audits) == 4
+  for command, trials, policy in zip(
+    audits,
+    (64, 1, 64, 1),
+    [run / "bootstrap/bc/policy.json"] * 2 + [run / "train/policy.json"] * 2,
+    strict=True,
+  ):
+    assert command[command.index("--policy") + 1] == str(policy)
+    assert command[command.index("--num-envs") + 1] == str(trials)
+    assert command[command.index("--seed") + 1] == "10"
+    assert command[command.index("--criterion") + 1] == "physical"
+  calls = [json.loads(line) for line in board_shell["calls"].read_text().splitlines()]
+  checked = next(i for i, call in enumerate(calls) if call.get("phase") == "check")
+  assert checked < next(
+    i for i, call in enumerate(calls) if call["program"] == "apptainer"
+  )
+  verified = next(
+    i for i, call in enumerate(calls) if call.get("phase") == "verify-ppo"
+  )
+  final = next(
+    i
+    for i, call in enumerate(calls)
+    if str(run / "audit.json") in call.get("python_args", [])
+  )
+  assert verified < final
+  status = json.loads((durable / "status.json").read_text())
+  assert (
+    status["status"] == "trained_audited" and status["bootstrap"]["enabled"] is True
+  )
+  assert status["qualified"] is False and status["hardware_ready"] is False
+  for name, digest in identities.items():
+    assert _sha(board_shell[name]) == digest
+  manifest = json.loads((durable / "artifact-manifest.json").read_text())["sha256"]
+  for name in (
+    *BOOTSTRAP_REQUIRED_ARTIFACTS,
+    "bootstrap/ppo_verification.json",
+    "bootstrap-artifacts.json",
+    "bootstrap-config.json",
+    "bootstrap-result.json",
+  ):
+    assert manifest[name] == _sha(durable / name)
+
+
+@pytest.mark.parametrize(
+  "missing",
+  [
+    "--bootstrap-config",
+    "--bootstrap-config-sha256",
+    "--canonical-policy",
+    "--canonical-policy-sha256",
+  ],
+)
+def test_bootstrap_flags_are_all_or_none_before_submission(board_shell, missing):
+  options = _bootstrap_options(board_shell)
+  index = options.index(missing)
+  del options[index : index + 2]
+  result = _submit(board_shell, *options)
+  assert result.returncode != 0
+  assert not _calls(board_shell, "sbatch")
+
+
+@pytest.mark.parametrize(
+  "flag,value",
+  [
+    ("--stage", "one_foot_fixed"),
+    ("--stage", "floor_free"),
+    ("--iterations", "499"),
+    ("--num-envs", "1024"),
+    ("--seed", "11"),
+    ("--save-interval", "50"),
+    ("--easier-start-fraction", "0.25"),
+  ],
+)
+def test_bootstrap_recipe_rejects_unapproved_overrides(board_shell, flag, value):
+  options = _bootstrap_options(board_shell)
+  options[options.index(flag) + 1] = value
+  result = _submit(board_shell, *options)
+  assert result.returncode != 0
+  assert not _calls(board_shell, "sbatch")
+
+
+@pytest.mark.parametrize("artifact", ["bootstrap_config", "canonical_policy"])
+def test_bootstrap_hashed_input_change_after_submit_stops_before_gpu(
+  board_shell, artifact
+):
+  assert _submit(board_shell, *_bootstrap_options(board_shell)).returncode == 0
+  arguments = _arguments(board_shell)
+  board_shell[artifact].write_text('{"changed": true}')
+  result = _batch(board_shell, arguments)
+  assert result.returncode != 0
+  assert not _calls(board_shell, "apptainer")
+  assert not _training(board_shell)
+
+
+@pytest.mark.parametrize("argc", [13, 14, 15])
+def test_incomplete_bootstrap_batch_signature_is_rejected(board_shell, argc):
+  assert _submit(board_shell, *_bootstrap_options(board_shell)).returncode == 0
+  result = _batch(board_shell, _arguments(board_shell)[:argc])
+  assert result.returncode != 0
+  assert not _calls(board_shell, "apptainer")
+
+
+def test_bootstrap_helper_must_be_in_verified_source_archive(board_shell):
+  options = _bootstrap_options(board_shell)
+  del board_shell["files"]["skateboard/tools/board_bootstrap_pipeline.py"]
+  _pack(board_shell)
+  assert _submit(board_shell, *options).returncode == 0
+  result = _batch(board_shell, _arguments(board_shell))
+  assert result.returncode != 0
+  assert not _calls(board_shell, "apptainer")
+
+
+@pytest.mark.parametrize("phase", ["check", "prepare", "verify-ppo"])
+def test_bootstrap_helper_failure_stops_next_phase_and_preserves_evidence(
+  board_shell, phase
+):
+  assert _submit(board_shell, *_bootstrap_options(board_shell)).returncode == 0
+  arguments = _arguments(board_shell)
+  board_shell["env"]["MOCK_BOOTSTRAP_" + phase.upper().replace("-", "_") + "_EXIT"] = (
+    "7"
+  )
+  result = _batch(board_shell, arguments)
+  assert result.returncode == 7, (result.stdout, result.stderr)
+  assert [call["phase"] for call in _calls(board_shell, "bootstrap")][-1] == phase
+  assert len(_training(board_shell)) == (1 if phase == "verify-ppo" else 0)
+  assert len(_commands(board_shell, "skateboard.tools.mount_audit")) == (
+    2 if phase == "verify-ppo" else 0
+  )
+  if phase == "check":
+    assert not _calls(board_shell, "apptainer")
+  durable = Path(arguments[11])
+  status = json.loads((durable / "status.json").read_text())
+  assert status["status"] == "failed" and status["audits_completed"] is False
+  assert status["bootstrap"]["enabled"] is True
+  assert (durable / "bootstrap-config.json").is_file()
+  assert (durable / "bootstrap-status.json").is_file()
+  if phase == "verify-ppo":
+    assert (durable / "checkpoints/model_50.pt").is_file()
+    assert (durable / "bootstrap/ppo_verification.json").is_file()
+
+
+@pytest.mark.parametrize(
+  "invalid",
+  ["missing", "checkpoint_hash", "policy_hash", "checkpoint_path", "policy_path"],
+)
+def test_bootstrap_result_must_bind_verified_bc_outputs_before_audit(
+  board_shell, invalid
+):
+  assert _submit(board_shell, *_bootstrap_options(board_shell)).returncode == 0
+  board_shell["env"]["MOCK_BOOTSTRAP_RESULT_INVALID"] = invalid
+  result = _batch(board_shell, _arguments(board_shell))
+  assert result.returncode != 0
+  assert not _training(board_shell)
+  assert not _commands(board_shell, "skateboard.tools.mount_audit")
+
+
+@pytest.mark.parametrize(
+  "invalid", ["hash", "traversal", "absolute", "symlink", "total", "limit"]
+)
+def test_bootstrap_bulk_receipt_cannot_claim_invalid_durable_artifacts(
+  board_shell, invalid
+):
+  assert _submit(board_shell, *_bootstrap_options(board_shell)).returncode == 0
+  arguments = _arguments(board_shell)
+  board_shell["env"]["MOCK_BOOTSTRAP_RECEIPT_INVALID"] = invalid
+  result = _batch(board_shell, arguments)
+  assert result.returncode != 0
+  assert not _training(board_shell)
+  status = json.loads((Path(arguments[11]) / "status.json").read_text())
+  assert status["status"] == "artifact_archive_failed"
+  assert (Path(arguments[11]) / "bootstrap/bc/model_bc.pt").is_file()
+
+
+def test_bootstrap_bulk_artifacts_use_their_own_size_cap(board_shell):
+  assert _submit(board_shell, *_bootstrap_options(board_shell)).returncode == 0
+  arguments = _arguments(board_shell)
+  board_shell["env"]["MOCK_BOOTSTRAP_LARGE"] = "1"
+  result = _batch(board_shell, arguments)
+  assert result.returncode == 0, (result.stdout, result.stderr)
+  durable = Path(arguments[11])
+  receipt = json.loads((durable / "bootstrap-artifacts.json").read_text())
+  assert 64 * 1024**2 < receipt["total_bytes"] < receipt["limit_bytes"]
+  manifest = json.loads((durable / "artifact-manifest.json").read_text())["sha256"]
+  assert manifest["bootstrap/demonstrations.npz"] == _sha(
+    durable / "bootstrap/demonstrations.npz"
+  )
+
+
+def test_successful_bootstrap_prepare_requires_a_durable_artifact_receipt(board_shell):
+  assert _submit(board_shell, *_bootstrap_options(board_shell)).returncode == 0
+  arguments = _arguments(board_shell)
+  board_shell["env"]["MOCK_BOOTSTRAP_RECEIPT_INVALID"] = "missing"
+  result = _batch(board_shell, arguments)
+  assert result.returncode != 0
+  assert not _training(board_shell)
+  assert not _commands(board_shell, "skateboard.tools.mount_audit")
+  status = json.loads((Path(arguments[11]) / "status.json").read_text())
+  assert status["status"] == "failed" and status["step"] == "bootstrap_prepare"
+
+
+@pytest.mark.parametrize("artifact", BOOTSTRAP_REQUIRED_ARTIFACTS)
+def test_bootstrap_receipt_must_cover_each_required_artifact_before_audits(
+  board_shell, artifact
+):
+  assert _submit(board_shell, *_bootstrap_options(board_shell)).returncode == 0
+  arguments = _arguments(board_shell)
+  board_shell["env"]["MOCK_BOOTSTRAP_RECEIPT_OMIT"] = artifact
+  result = _batch(board_shell, arguments)
+  assert result.returncode != 0
+  assert not _training(board_shell)
+  assert not _commands(board_shell, "skateboard.tools.mount_audit")
+  durable = Path(arguments[11])
+  receipt = json.loads((durable / "bootstrap-artifacts.json").read_text())
+  assert artifact not in receipt["sha256"]
+  status = json.loads((durable / "status.json").read_text())
+  assert status["status"] == "failed" and status["step"] == "bootstrap_prepare"
+
+
+@pytest.mark.parametrize(
+  "artifact",
+  [
+    "bootstrap/bc/model_bc.pt",
+    "bootstrap/bc/policy.json",
+    "bootstrap/canonical/model_498.pt",
+    "bootstrap/canonical/policy.json",
+  ],
+)
+def test_durable_bootstrap_identity_must_match_bc_result_and_canonical_inputs(
+  board_shell, artifact
+):
+  assert _submit(board_shell, *_bootstrap_options(board_shell)).returncode == 0
+  arguments = _arguments(board_shell)
+  board_shell["env"]["MOCK_BOOTSTRAP_RECEIPT_MISMATCH"] = artifact
+  result = _batch(board_shell, arguments)
+  assert result.returncode != 0
+  assert not _training(board_shell)
+  assert not _commands(board_shell, "skateboard.tools.mount_audit")
+  durable = Path(arguments[11])
+  receipt = json.loads((durable / "bootstrap-artifacts.json").read_text())
+  assert receipt["sha256"][artifact] == _sha(durable / artifact)
+  status = json.loads((durable / "status.json").read_text())
+  assert status["status"] == "failed" and status["step"] == "bootstrap_prepare"
+
+
+@pytest.mark.parametrize(
+  "budget,valid",
+  [
+    pytest.param("missing", False, id="missing"),
+    pytest.param(None, False, id="null"),
+    pytest.param(True, False, id="boolean"),
+    pytest.param("4194304", False, id="string"),
+    pytest.param(4194304.0, False, id="float"),
+    pytest.param(0, False, id="zero"),
+    pytest.param(1, False, id="one"),
+    pytest.param(-1, False, id="negative"),
+    pytest.param(4194304, True, id="selected-budget"),
+    pytest.param(2, True, id="minimum-budget"),
+  ],
+)
+def test_bootstrap_phase_log_budget_is_validated_before_submission(
+  board_shell, budget, valid
+):
+  options = _bootstrap_options(board_shell)
+  config_path = board_shell["bootstrap_config"]
+  config = json.loads(config_path.read_text())
+  if budget == "missing":
+    config.pop("max_phase_log_bytes", None)
+  else:
+    config["max_phase_log_bytes"] = budget
+  config_path.write_text(json.dumps(config))
+  options[options.index("--bootstrap-config-sha256") + 1] = _sha(config_path)
+  result = _submit(board_shell, *options)
+  if valid:
+    assert result.returncode == 0, result.stderr
+    assert len(_calls(board_shell, "sbatch")) == 1
+    assert _arguments(board_shell)[13] == _sha(config_path)
+  else:
+    assert result.returncode != 0
+    assert (
+      "Bootstrap phase log limit must be an integer of at least 2 bytes"
+      in result.stderr
+    )
+    assert not _calls(board_shell, "sbatch")
+  assert not _calls(board_shell, "apptainer")

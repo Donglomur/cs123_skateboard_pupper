@@ -14,10 +14,16 @@ set -euo pipefail
 board_batch_script=${BASH_SOURCE[0]:-$0}
 [[ -n "${SLURM_JOB_ID:-}" && -n "${CUDA_VISIBLE_DEVICES:-}" ]] || { printf 'Requires a Slurm GPU allocation\n' >&2; exit 2; }
 [[ "${SLURM_RESTART_COUNT:-0}" == 0 ]] || { printf 'No automatic requeue; resume in a fresh run\n' >&2; exit 2; }
-(($# == 12)) || { printf 'Use submit_board_mount.sh\n' >&2; exit 2; }
+(($# == 12 || $# == 16)) || { printf 'Use submit_board_mount.sh\n' >&2; exit 2; }
 board_archive=$1 board_sha=$2 board_stage=$3 board_iterations=$4 board_envs=$5
 board_seed=$6 board_save=$7 board_easier=$8 board_checkpoint=$9
 board_checkpoint_sha=${10} board_run=${11} board_durable=${12}
+board_bootstrap=0 board_bootstrap_config= board_bootstrap_sha= board_canonical_policy= board_canonical_sha=
+if (($# == 16)); then
+  board_bootstrap=1 board_bootstrap_config=${13} board_bootstrap_sha=${14}
+  board_canonical_policy=${15} board_canonical_sha=${16}
+  [[ -n "$board_bootstrap_config" && -n "$board_bootstrap_sha" && -n "$board_canonical_policy" && -n "$board_canonical_sha" ]] || exit 2
+fi
 board_image=${MOUNT_IMAGE:-${SCRATCH:?}/skate/pytorch.sif}
 board_environment=${MOUNT_ENVIRONMENT:-${SCRATCH:?}/skate/venv_c}
 board_local=${L_SCRATCH_JOB:?}/board_mount
@@ -35,13 +41,16 @@ case "$board_stage" in
   floor_free) board_audit_stage=board-floor-free; board_task=Mjlab-SkateSplit-MountBoard-Pupper-v3 ;;
 esac
 python3 - "$board_archive" "$board_sha" "$board_checkpoint" "$board_checkpoint_sha" \
-  "$board_easier" "$board_run" "$board_durable" "$board_image" "$board_environment" "$board_local" "$board_stage" <<'PY'
+  "$board_easier" "$board_run" "$board_durable" "$board_image" "$board_environment" "$board_local" "$board_stage" \
+  "$board_bootstrap_config" "$board_bootstrap_sha" "$board_canonical_policy" "$board_canonical_sha" \
+  "$board_iterations" "$board_envs" "$board_seed" "$board_save" <<'PY'
 import hashlib, math, os, pathlib, re, sys
-archive, sha, checkpoint, checkpoint_sha, easier, run, durable, image, env, local, stage = sys.argv[1:]
-for text in (archive, run, durable, image, env, local) + ((checkpoint,) if checkpoint else ()):
+(archive, sha, checkpoint, checkpoint_sha, easier, run, durable, image, env, local, stage,
+ config, config_sha, policy, policy_sha, iterations, envs, seed, save) = sys.argv[1:]
+for text in (archive, run, durable, image, env, local) + tuple(p for p in (checkpoint, config, policy) if p):
     if not text.startswith("/") or any(c in text for c in (":", "\n", ",")):
         raise ValueError("Paths must be absolute without colon, comma or newline")
-for text, expected in ((archive, sha), (checkpoint, checkpoint_sha)):
+for text, expected in ((archive, sha), (checkpoint, checkpoint_sha), (config, config_sha), (policy, policy_sha)):
     if not text and not expected:
         continue
     if not text or not re.fullmatch(r"[0-9a-f]{64}", expected):
@@ -54,6 +63,8 @@ if easier and not (math.isfinite(float(easier)) and 0 <= float(easier) < 1):
     raise ValueError("Invalid easier-start fraction")
 if stage == "settle_fixed" and float(easier or 0) != 0:
     raise ValueError("settle_fixed has no earlier curriculum stage")
+if config and ((stage, iterations, envs, seed, save) != ("floor_fixed", "500", "2048", "10", "10") or float(easier or 0) != 0.2 or not checkpoint):
+    raise ValueError("Bootstrap requires the selected floor_fixed 500/2048/10/10/0.2 recipe and canonical checkpoint")
 durable_path = pathlib.Path(durable).resolve()
 for root in ("/scratch", "/lscratch", os.environ.get("SCRATCH"),
              os.environ.get("GROUP_SCRATCH"), os.environ.get("L_SCRATCH_JOB"), run):
@@ -74,10 +85,12 @@ board_status() {
   python3 - "$board_run" "$board_durable" "$board_state" "$board_step" "$1" \
     "$board_stage" "$board_task" "$board_iterations" "$board_envs" "$board_seed" "$board_save" \
     "$board_easier" "$board_archive" "$board_sha" "$board_checkpoint" "$board_checkpoint_sha" \
-    "$board_train_complete" "$board_audits_complete" "$board_source" "$board_image" "$board_environment" <<'PY'
+    "$board_train_complete" "$board_audits_complete" "$board_source" "$board_image" "$board_environment" \
+    "$board_bootstrap" "$board_bootstrap_sha" "$board_canonical_policy" "$board_canonical_sha" <<'PY'
 import datetime, json, os, pathlib, sys, time
 (run, durable, state, step, code, stage, task, iterations, envs, seed, interval,
- easier, archive, sha, checkpoint, checkpoint_sha, trained, audited, source, image, environment) = sys.argv[1:]
+ easier, archive, sha, checkpoint, checkpoint_sha, trained, audited, source, image, environment,
+ bootstrap, bootstrap_sha, canonical_policy, canonical_sha) = sys.argv[1:]
 record = dict(schema_version=1, status=state, step=step, exit_code=int(code),
     stage=stage, task_id=task, iterations=int(iterations), num_envs=int(envs), seed=int(seed),
     save_interval=int(interval), easier_start_fraction_override=float(easier) if easier else None,
@@ -92,6 +105,15 @@ record = dict(schema_version=1, status=state, step=step, exit_code=int(code),
     automatic_stage_advancement=False, training_completed=trained == "1", audits_completed=audited == "1",
     qualified=False, hardware_ready=False, handoff="not_evaluated",
     updated_utc=datetime.datetime.now(datetime.timezone.utc).isoformat())
+record["bootstrap"] = dict(enabled=bootstrap == "1", config_sha256=bootstrap_sha or None,
+    canonical_policy=canonical_policy or None, canonical_policy_sha256=canonical_sha or None)
+for name in ("status", "manifest", "result"):
+    metadata = pathlib.Path(run, "bootstrap-" + name + ".json")
+    if metadata.is_file():
+        try:
+            record["bootstrap"][name] = json.loads(metadata.read_text())
+        except (OSError, ValueError):
+            record["bootstrap"][name] = {"unreadable": True}
 record["allocation_time_limit"] = dict(schema_version=1,
     slurm_job_id=os.environ["SLURM_JOB_ID"], source="scontrol_startup", observed_utc=None,
     state="unknown", time_limit_seconds=None, raw=None, query_status="not_recorded")
@@ -129,7 +151,7 @@ PY
 }
 board_archive_reports() {
   python3 - "$board_run" "$board_durable" <<'PY'
-import hashlib, json, pathlib, shutil, sys
+import hashlib, json, pathlib, re, shutil, sys
 source, target = map(pathlib.Path, sys.argv[1:])
 names = [p.name for p in source.glob("*.json")] + ["source-archive.txt", "partition.txt", "job-id.txt", "phase-timings.jsonl"]
 names += ["baseline/policy.json", "baseline/run.json", "train/policy.json", "train/run.json", "smoke/smoke.json"]
@@ -147,6 +169,43 @@ for name, path in files:
     hashes[name] = hashlib.sha256(destination.read_bytes()).hexdigest()
 for path in sorted((target / "checkpoints").rglob("*.pt")):
     hashes[str(path.relative_to(target))] = hashlib.sha256(path.read_bytes()).hexdigest()
+bulk_receipt = source / "bootstrap-artifacts.json"
+if bulk_receipt.is_file():
+    bulk = json.loads(bulk_receipt.read_text())
+    config = json.loads((source / "bootstrap-config.json").read_text())
+    if (not isinstance(bulk, dict) or not isinstance(bulk.get("sha256"), dict)
+        or type(bulk.get("total_bytes")) is not int or bulk["total_bytes"] < 0
+        or type(bulk.get("limit_bytes")) is not int or bulk["limit_bytes"] <= 0
+        or bulk["limit_bytes"] != config.get("max_durable_bootstrap_bytes")
+        or bulk["total_bytes"] > bulk["limit_bytes"]):
+        raise ValueError("Invalid bootstrap bulk artifact receipt/limit")
+    total = 0
+    verified = {}
+    for name, expected in bulk["sha256"].items():
+        relative = pathlib.PurePosixPath(name)
+        if (relative.is_absolute() or len(relative.parts) < 2 or relative.parts[0] != "bootstrap"
+            or ".." in relative.parts or relative.as_posix() != name or "\\" in name
+            or not isinstance(expected, str) or not re.fullmatch(r"[0-9a-f]{64}", expected)):
+            raise ValueError("Invalid bootstrap artifact path/digest")
+        path = target / relative
+        if not path.is_file() or target.resolve() not in path.resolve().parents:
+            raise ValueError("Bootstrap artifact escapes durable storage")
+        candidate = target
+        for part in relative.parts:
+            candidate = candidate / part
+            if candidate.is_symlink():
+                raise ValueError("Bootstrap bulk artifacts must not traverse symlinks")
+        digest = hashlib.sha256()
+        with path.open("rb") as stream:
+            for chunk in iter(lambda: stream.read(1024 * 1024), b""):
+                digest.update(chunk)
+        if digest.hexdigest() != expected:
+            raise ValueError("Bootstrap durable artifact SHA-256 mismatch: " + name)
+        total += path.stat().st_size
+        verified[name] = expected
+    if total != bulk["total_bytes"]:
+        raise ValueError("Bootstrap durable artifact byte count mismatch")
+    hashes.update(verified)
 manifest = target / "artifact-manifest.json"
 temporary = manifest.with_suffix(".tmp")
 temporary.write_text(json.dumps({"sha256": hashes, "scope": "durable reports and completed checkpoints"}, indent=2) + "\n")
@@ -236,9 +295,9 @@ if command -v sh_quota >/dev/null; then sh_quota; fi
 
 board_step=source_verification
 board_status 0
-python3 - "$board_archive" "$board_sha" "$board_source" "$board_run" "$board_batch_script" <<'PY'
+python3 - "$board_archive" "$board_sha" "$board_source" "$board_run" "$board_batch_script" "$board_bootstrap" <<'PY'
 import hashlib, json, pathlib, re, shutil, sys, tarfile
-archive, expected_sha, directory, run, batch = sys.argv[1:]
+archive, expected_sha, directory, run, batch, bootstrap = sys.argv[1:]
 source = pathlib.Path(directory)
 if hashlib.sha256(pathlib.Path(archive).read_bytes()).hexdigest() != expected_sha:
     raise ValueError("Source archive changed before extraction")
@@ -289,6 +348,8 @@ for name, expected in hashes.items():
 required = {"skateboard/tools/train_board_mount.py", "skateboard/tools/mount_audit.py",
             "skateboard/sherlock/board_mount.sbatch", "skateboard/sherlock/submit_board_mount.sh",
             "skateboard/policies/split_steer_v6_max0.3_policy.json"}
+if bootstrap == "1":
+    required.add("skateboard/tools/board_bootstrap_pipeline.py")
 if not required <= actual:
     raise ValueError("Missing required source entrypoints or rider policy")
 if (source / "skateboard/sherlock/board_mount.sbatch").read_bytes() != pathlib.Path(batch).read_bytes():
@@ -300,12 +361,34 @@ pathlib.Path(run, "bootstrap.json").write_text(json.dumps({
     "source_manifest_sha256": hashlib.sha256(manifest.read_bytes()).hexdigest(),
 }, indent=2) + "\n")
 PY
+if ((board_bootstrap)); then
+  board_step=bootstrap_check
+  board_status 0
+  python3 - "$board_bootstrap_config" "$board_bootstrap_sha" "$board_run/bootstrap-config.json" <<'PY'
+import hashlib, pathlib, sys
+source, expected, destination = sys.argv[1:]
+contents = pathlib.Path(source).read_bytes()
+if hashlib.sha256(contents).hexdigest() != expected:
+    raise ValueError("Bootstrap configuration changed before staging")
+with pathlib.Path(destination).open("xb") as stream:
+    stream.write(contents)
+PY
+  board_bootstrap_args=(--config "$board_run/bootstrap-config.json" --config-sha256 "$board_bootstrap_sha"
+    --source "$board_source" --source-archive-sha256 "$board_sha"
+    --checkpoint "$board_checkpoint" --checkpoint-sha256 "$board_checkpoint_sha"
+    --policy "$board_canonical_policy" --policy-sha256 "$board_canonical_sha"
+    --run-dir "$board_run" --durable-dir "$board_durable")
+  python3 "$board_source/skateboard/tools/board_bootstrap_pipeline.py" check "${board_bootstrap_args[@]}"
+fi
 board_build_container() {
 board_container=(apptainer exec --nv --cleanenv
   --bind "$board_local:$board_local:rw" --bind "$board_source:$board_source:ro"
   --bind "$board_environment:$board_environment:ro" --bind "$board_run:$board_run:rw"
   --bind "$board_durable:$board_durable:rw")
 if [[ -n "$board_checkpoint" ]]; then board_container+=(--bind "$(dirname "$board_checkpoint"):$(dirname "$board_checkpoint"):ro"); fi
+if ((board_bootstrap)); then
+  board_container+=(--bind "$(dirname "$board_canonical_policy"):$(dirname "$board_canonical_policy"):ro")
+fi
 if [[ -n "$board_cache_namespace" ]]; then
   board_container+=(--bind "$board_cache_namespace:$board_cache_namespace:rw")
 fi
@@ -523,6 +606,57 @@ temporary.write_text(json.dumps(record, indent=2) + "\n")
 temporary.replace(path)
 PY
 board_train=("${board_container[@]}" -m skateboard.tools.train_board_mount)
+board_input_expected_sha=$board_checkpoint_sha
+board_input_expected_policy_sha=
+if ((board_bootstrap)); then
+  board_step=bootstrap_prepare
+  board_status 0
+  "${board_container[@]}" -m skateboard.tools.board_bootstrap_pipeline prepare "${board_bootstrap_args[@]}"
+  python3 - "$board_run" "$board_checkpoint_sha" "$board_canonical_sha" <<'PY'
+import hashlib, json, pathlib, re, sys
+run = pathlib.Path(sys.argv[1])
+record = json.loads((run / "bootstrap-result.json").read_text())
+for key, name in (("checkpoint", "model_bc.pt"), ("policy", "policy.json")):
+    path = pathlib.Path(record[key])
+    expected = record[key + "_sha256"]
+    if (not path.is_absolute() or path != run / "bootstrap/bc" / name or path.is_symlink()
+        or not path.is_file() or path.resolve() != run.resolve() / "bootstrap/bc" / name
+        or not isinstance(expected, str) or not re.fullmatch(r"[0-9a-f]{64}", expected)
+        or hashlib.sha256(path.read_bytes()).hexdigest() != expected):
+        raise ValueError("Invalid BC bootstrap output identity: " + key)
+if not isinstance(json.loads((run / "bootstrap/bc/policy.json").read_text()), dict):
+    raise ValueError("BC bootstrap policy must be a JSON object")
+receipt = json.loads((run / "bootstrap-artifacts.json").read_text())
+required = {
+    "bootstrap/bc/model_bc.pt", "bootstrap/bc/policy.json", "bootstrap/bc/report.json",
+    "bootstrap/randomized/eligible.npz", "bootstrap/randomized/rejected.npz",
+    "bootstrap/randomized/manifest.json", "bootstrap/nominal/manifest.json",
+    "bootstrap/canonical/model_498.pt", "bootstrap/canonical/policy.json",
+}
+if not isinstance(receipt, dict) or not isinstance(receipt.get("sha256"), dict) or not required <= set(receipt["sha256"]):
+    raise ValueError("Successful bootstrap requires a complete durable artifact receipt")
+bound = {
+    "bootstrap/bc/model_bc.pt": record["checkpoint_sha256"],
+    "bootstrap/bc/policy.json": record["policy_sha256"],
+    "bootstrap/canonical/model_498.pt": sys.argv[2],
+    "bootstrap/canonical/policy.json": sys.argv[3],
+}
+if any(receipt["sha256"][name] != expected for name, expected in bound.items()):
+    raise ValueError("Bootstrap durable receipt does not match BC/canonical input identities")
+PY
+  board_input_checkpoint="$board_run/bootstrap/bc/model_bc.pt"
+  board_input_policy="$board_run/bootstrap/bc/policy.json"
+  board_input_expected_sha=$(python3 - "$board_run/bootstrap-result.json" <<'PY'
+import json, pathlib, sys
+print(json.loads(pathlib.Path(sys.argv[1]).read_text())["checkpoint_sha256"])
+PY
+)
+  board_input_expected_policy_sha=$(python3 - "$board_run/bootstrap-result.json" <<'PY'
+import json, pathlib, sys
+print(json.loads(pathlib.Path(sys.argv[1]).read_text())["policy_sha256"])
+PY
+)
+else
 board_step=smoke_test
 board_status 0
 "${board_train[@]}" --stage "$board_stage" --iterations 1 --num-envs 4 --seed "$board_seed" \
@@ -541,13 +675,16 @@ else
   board_input_checkpoint=$board_run/baseline/model_0.pt
   board_input_policy=$board_run/baseline/policy.json
 fi
-python3 - "$board_input_checkpoint" "$board_input_policy" "$board_checkpoint_sha" "$board_run/input_policy_provenance.json" <<'PY'
+fi
+python3 - "$board_input_checkpoint" "$board_input_policy" "$board_input_expected_sha" "$board_run/input_policy_provenance.json" "$board_input_expected_policy_sha" <<'PY'
 import hashlib, json, pathlib, sys
-checkpoint, policy, expected, output = sys.argv[1:]
+checkpoint, policy, expected, output, expected_policy = sys.argv[1:]
 checkpoint_sha = hashlib.sha256(pathlib.Path(checkpoint).read_bytes()).hexdigest()
 if expected and checkpoint_sha != expected:
     raise ValueError("Input checkpoint changed during export")
 policy_bytes = pathlib.Path(policy).read_bytes()
+if expected_policy and hashlib.sha256(policy_bytes).hexdigest() != expected_policy:
+    raise ValueError("BC bootstrap policy changed before input audits")
 if not isinstance(json.loads(policy_bytes), dict):
     raise ValueError("Exported policy must be a JSON object")
 pathlib.Path(output).write_text(json.dumps(dict(checkpoint=checkpoint, checkpoint_sha256=checkpoint_sha,
@@ -614,6 +751,12 @@ if hashlib.sha256(saved.read_bytes()).hexdigest() != digest:
 output.write_text(json.dumps(dict(checkpoint=str(checkpoint), durable_checkpoint=str(saved),
     sha256=digest), indent=2) + "\n")
 PY
+if ((board_bootstrap)); then
+  board_step=bootstrap_verify_ppo
+  board_status 0
+  "${board_container[@]}" -m skateboard.tools.board_bootstrap_pipeline verify-ppo \
+    --run-dir "$board_run" --durable-dir "$board_durable"
+fi
 board_train_complete=1
 board_step=final_audits
 board_status 0

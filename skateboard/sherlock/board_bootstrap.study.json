@@ -1,0 +1,56 @@
+{
+  "schema_version": 1,
+  "study_id": "floor_fixed_hybrid_bc_v1",
+  "stage": "floor_fixed",
+  "resources": {
+    "gpus": 1,
+    "cpus": 4,
+    "memory_gb": 16,
+    "wall_seconds": 3600,
+    "gpu_constraint": "GPU_SKU:RTX_3090|GPU_SKU:A40|GPU_SKU:L40S|GPU_SKU:A100_PCIE|GPU_SKU:A100_SXM4|GPU_SKU:H100_SXM5|GPU_SKU:H200_SXM5"
+  },
+  "collection": {
+    "nominal_seed": 10,
+    "nominal_worlds": 1,
+    "random_seed": 20,
+    "random_worlds": 32,
+    "train_world_ids": [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23],
+    "heldout_world_ids": [24, 25, 26, 27, 28, 29, 30, 31],
+    "controls": 750,
+    "physics_steps": 3750,
+    "prefix_controls": 328,
+    "nominal_wall_seconds": 300,
+    "random_wall_seconds": 600,
+    "min_eligible_train": 8,
+    "min_eligible_heldout": 2,
+    "cpu_threads": 4,
+    "device": "cuda:0"
+  },
+  "bc": {
+    "steps": 2000,
+    "batch_size_per_group": 512,
+    "learning_rate": 0.0001,
+    "seed": 30,
+    "threads": 4,
+    "device": "cuda:0",
+    "wall_seconds": 300
+  },
+  "ppo": {
+    "additional_updates": 500,
+    "num_envs": 2048,
+    "num_steps_per_env": 32,
+    "seed": 10,
+    "easier_start_fraction": 0.2,
+    "save_interval": 10
+  },
+  "audits": {"random_worlds": 64, "nominal_worlds": 1, "seed": 10, "criterion": "physical"},
+  "max_durable_bootstrap_bytes": 268435456,
+  "max_phase_log_bytes": 4194304,
+  "assets": {
+    "collector": "skateboard/tools/collect_mount_demonstrations.py",
+    "collection_template": "skateboard/data/board_bootstrap/collection.template.json",
+    "trajectory": "skateboard/data/board_bootstrap/composed_scale06_bridge08.npz",
+    "verification": "skateboard/data/board_bootstrap/canonical500_verification.json",
+    "rider": "skateboard/policies/split_steer_v6_max0.3_policy.json"
+  }
+}
