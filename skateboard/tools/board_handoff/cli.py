@@ -13,7 +13,7 @@ import types
 from pathlib import Path
 from typing import Any
 
-from .settings import RunConfig
+from .settings import DEFAULT_STARTUP_PROFILE, FADE_20MS_PROFILE, STARTUP_PROFILES, RunConfig
 
 PACKAGE_DIR = Path(__file__).resolve().parent
 DEFAULT_SIM_REPO = PACKAGE_DIR.parents[2]
@@ -180,6 +180,12 @@ def parse_config(argv=None):
     "--walk-policy",
     type=Path,
     help="pinned legacy walking JSON for a walking entry mode",
+  )
+  parser.add_argument(
+    "--startup-profile",
+    choices=STARTUP_PROFILES,
+    default=DEFAULT_STARTUP_PROFILE,
+    help="explicit simulator startup profile; 20ms applies to nominal or full walking mount, not a qualified default",
   )
   parser.add_argument(
     "--walk-library", type=Path, help="existing reviewed native walking shared library"
@@ -364,10 +370,12 @@ def parse_config(argv=None):
     live_device=args.device,
     gamepad_id=args.gamepad_id,
     entry_mode=args.entry_mode,
+    startup_profile=args.startup_profile,
     walk_policy_path=resolved(args.walk_policy) if walking else None,
     walk_library_path=resolved(args.walk_library) if walking else None,
     walk_manifest_path=resolved(args.walk_manifest) if walking else None,
   )
+  _ = config.mount_fade_s  # Validate closed profile, including direct mode compatibility.
   return config, args.check
 
 
@@ -456,6 +464,7 @@ def walking_preflight(config):
 
 def preflight(config):
   """Check paths, immutable controller interface and policy pair without writes."""
+  fade_s = config.mount_fade_s
   require(config.entry_mode in ENTRY_MODES, "unknown entry mode")
   preparation = config.entry_mode == "walking-preparation"
   require(
@@ -577,13 +586,17 @@ def preflight(config):
   manifest: dict[str, Any] = {
     "format_version": 1,
     "protocol": (
-      "board_aware_cpp_live_neutral_handoff_v1"
+      "board_aware_cpp_fade20ms_sim_handoff_v1"
+      if config.startup_profile == FADE_20MS_PROFILE
+      else "board_aware_cpp_live_neutral_handoff_v1"
       if config.button_mode == "live"
       else "board_aware_cpp_nominal_neutral_handoff_v1"
     ),
     "task": TASK,
     "seed": config.seed,
     "nominal": True,
+    "startup_profile": config.startup_profile,
+    "mount_fade_s": fade_s,
     "sim_repo": str(config.sim_repo),
     "deploy_repo": str(config.deploy_repo),
     "mount": None
@@ -627,6 +640,8 @@ def preflight(config):
       protocol=(
         "board_aware_cpp_walking_preparation_v2"
         if preparation
+        else "board_aware_cpp_walking_fade20ms_handoff_v1"
+        if config.startup_profile == FADE_20MS_PROFILE
         else "board_aware_cpp_walking_neutral_handoff_v2"
       ),
       entry_mode=config.entry_mode,

@@ -45,11 +45,26 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
   parser.add_argument("--easier-start-fraction", type=float, default=0.0)
   parser.add_argument("--action-std", type=float)
   parser.add_argument("--learning-rate", type=float)
+  parser.add_argument("--readiness-objective", action="store_true")
+  parser.add_argument(
+    "--readiness-pose-lambda",
+    type=float,
+    help="Required with --readiness-objective; finite [0,11), including explicit 0",
+  )
   modes = parser.add_mutually_exclusive_group()
   modes.add_argument("--smoke-test", action="store_true")
   modes.add_argument("--initialize-only", action="store_true")
   parser.add_argument("--from-scratch", action="store_true")
   args = parser.parse_args(argv)
+  if args.readiness_objective != (args.readiness_pose_lambda is not None):
+    parser.error(
+      "--readiness-objective and --readiness-pose-lambda are required together"
+    )
+  if args.readiness_pose_lambda is not None and (
+    not math.isfinite(args.readiness_pose_lambda)
+    or not 0 <= args.readiness_pose_lambda < 11
+  ):
+    parser.error("--readiness-pose-lambda must be finite in [0,11)")
   for name in ("iterations", "num_envs", "save_interval"):
     if getattr(args, name) < 1:
       parser.error(f"--{name.replace('_', '-')} must be positive")
@@ -129,6 +144,36 @@ def source_fingerprint() -> str:
   return digest.hexdigest()
 
 
+def readiness_smoke_evidence(env, objective: dict, policy_steps: int) -> dict:
+  """Check the installed live term without taking additional environment steps."""
+  import torch
+
+  from mjlab.tasks.pupper_skate.mdp.mount_readiness import (
+    mount_readiness_success,
+    validate_readiness_configuration,
+  )
+
+  validate_readiness_configuration(env.cfg, objective, gamma=objective["gamma"])
+  term = env.termination_manager.get_term_cfg("mount_success").func
+  if not isinstance(term, mount_readiness_success) or policy_steps != 10:
+    raise RuntimeError(
+      "Readiness smoke requires the live dual-dwell term and 10 controls"
+    )
+  for timer in (term.stable_time, term.guard_time):
+    if timer.shape != (env.num_envs,) or not torch.isfinite(timer).all():
+      raise RuntimeError("Readiness smoke found invalid live dwell timers")
+  return {
+    "installed_success_class": f"{type(term).__module__}.{type(term).__name__}",
+    "physical_dwell_s": objective["physical_dwell_s"],
+    "guard_dwell_s": objective["guard_dwell_s"],
+    "pose_lambda": objective["pose_lambda"],
+    "num_envs": env.num_envs,
+    "policy_steps": policy_steps,
+    "ppo_updates": 0,
+    "scope": "runtime_installation_check_not_learning_or_qualification",
+  }
+
+
 def main(argv: list[str] | None = None) -> None:
   args = parse_args(argv)
   if args.device == "cpu":
@@ -162,6 +207,15 @@ def main(argv: list[str] | None = None) -> None:
   task = STAGES[args.stage]
   cfg = TrainConfig.from_task(task)
   env_cfg, constraint = configure_training_constraints(cfg.env, task)
+  readiness = None
+  if args.readiness_objective:
+    from mjlab.tasks.pupper_skate.mdp.mount_readiness import (
+      configure_readiness_objective,
+    )
+
+    env_cfg, readiness = configure_readiness_objective(
+      env_cfg, pose_lambda=args.readiness_pose_lambda, gamma=cfg.agent.algorithm.gamma
+    )
   cfg = replace(cfg, env=env_cfg)
   cfg.env.scene.num_envs = args.num_envs
   cfg.env.seed = cfg.agent.seed = args.seed
@@ -176,6 +230,8 @@ def main(argv: list[str] | None = None) -> None:
   agent.logger = "tensorboard"
   agent.upload_model = False
   agent.mount_training_contract = constraint
+  if readiness is not None:
+    agent.board_mount_readiness_objective = readiness
   agent.checkpoint_archive_dir = (
     str(args.checkpoint_archive_dir) if args.checkpoint_archive_dir else None
   )
@@ -216,6 +272,8 @@ def main(argv: list[str] | None = None) -> None:
     "slurm_job_id": os.environ.get("SLURM_JOB_ID"),
     "started_utc": datetime.now(timezone.utc).isoformat(),
   }
+  if readiness is not None:
+    metadata["board_mount_readiness_objective"] = readiness
   write_json(output / "run.json", metadata)
   started, cpu_started = time.perf_counter(), time.process_time()
   env = None
@@ -256,6 +314,10 @@ def main(argv: list[str] | None = None) -> None:
           transitions=10 * raw.num_envs,
           ppo_updates=0,
         )
+        if readiness is not None:
+          metadata["readiness_runtime_smoke"] = readiness_smoke_evidence(
+            raw, readiness, policy_steps=10
+          )
         write_json(output / "smoke.json", dict(metadata))
       else:
         checkpoint = output / "model_0.pt"

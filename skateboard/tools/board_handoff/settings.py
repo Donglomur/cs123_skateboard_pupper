@@ -5,6 +5,10 @@ from __future__ import annotations
 from dataclasses import dataclass
 from pathlib import Path
 
+DEFAULT_STARTUP_PROFILE = "standard_2s_v1"
+FADE_20MS_PROFILE = "board_mount_fade_20ms_sim_v1"
+STARTUP_PROFILES = (DEFAULT_STARTUP_PROFILE, FADE_20MS_PROFILE)
+
 
 @dataclass(frozen=True)
 class RunConfig:
@@ -27,6 +31,15 @@ class RunConfig:
   live_device: str | None = None
   gamepad_id: int | None = None
   entry_mode: str = "nominal"
+  startup_profile: str = DEFAULT_STARTUP_PROFILE
   walk_policy_path: Path | None = None
   walk_library_path: Path | None = None
   walk_manifest_path: Path | None = None
+
+  @property
+  def mount_fade_s(self) -> float:
+    if self.startup_profile == DEFAULT_STARTUP_PROFILE:
+      return 2.0
+    if self.startup_profile == FADE_20MS_PROFILE and self.entry_mode in ("nominal", "walking"):
+      return 0.02
+    raise ValueError("unknown startup profile or 20ms profile outside full mount entry")

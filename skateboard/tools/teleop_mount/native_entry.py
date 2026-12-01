@@ -404,7 +404,7 @@ class NativeWalkingEntry:
           json_forward,
           bridge=bridge,
           validator=validate_pair,
-          fade_s=2.0,
+          fade_s=config.mount_fade_s,
         )
 
       def factory():

@@ -34,6 +34,10 @@ from mjlab.asset_zoo.robots.pupper_v3.pupper_constants import (
 from mjlab.rl import RslRlModelCfg, RslRlPpoAlgorithmCfg
 from mjlab.rl.runner import MjlabOnPolicyRunner
 from mjlab.tasks.pupper.export import json_forward
+from mjlab.tasks.pupper_skate.board_aware_objective import (
+  READINESS_KEY,
+  ReadinessObjectiveProvenance,
+)
 from mjlab.tasks.pupper_skate.board_aware_provenance import (
   BOARD_MOUNT_STAGES,
   board_training_status,
@@ -64,6 +68,8 @@ class BoardAwareMountRunnerCfg(MountRunnerCfg):
   """Initialize only a fresh output head; checkpoint loading replaces its values."""
   checkpoint_archive_dir: str | None = None
   """Owned run directory for atomic durable copies; no checkpoints are deleted."""
+  board_mount_readiness_objective: dict | None = None
+  """Explicit opt-in training recipe. No readiness coefficient is selected by default."""
 
 
 def board_aware_mount_runner_cfg(stage: str) -> BoardAwareMountRunnerCfg:
@@ -193,6 +199,20 @@ class BoardAwareMountOnPolicyRunner(MountOnPolicyRunner):
       or raw.cfg.episode_length_s != 15.0
     ):
       raise ValueError("Board-aware mounting requires the finite 15-second task")
+    from mjlab.tasks.pupper_skate.mdp.mount_readiness import (
+      validate_readiness_configuration,
+    )
+
+    self._board_readiness = ReadinessObjectiveProvenance(
+      train_cfg.get("board_mount_readiness_objective")
+    )
+    validate_readiness_configuration(
+      raw.cfg, self._board_readiness.configured, gamma=train_cfg["algorithm"]["gamma"]
+    )
+    if self._board_readiness.configured is not None and not train_cfg.get(
+      "mount_training_contract"
+    ):
+      raise ValueError("Readiness training requires the validated hard-limit contract")
     self._board_contract = board_aware_checkpoint_contract(raw)
     self._board_stage = board_aware_curriculum_stage(raw)
     self._board_policy_stage = self._board_stage
@@ -239,10 +259,13 @@ class BoardAwareMountOnPolicyRunner(MountOnPolicyRunner):
       "bc_optimizer_steps_since_load": self._board_bc_steps_since_load,
       "supervised_initialization": self._board_supervised_initialization,
     }
-    return {
+    state = validate_board_training_state(state)
+    values = {
       "board_aware_mount_contract": copy.deepcopy(self._board_contract),
-      "board_aware_training_state": validate_board_training_state(state),
+      "board_aware_training_state": state,
     }
+    values.update(self._board_readiness.infos(state))
+    return values
 
   def record_supervised_initialization(
     self, provenance: dict, optimizer_steps: int
@@ -292,7 +315,10 @@ class BoardAwareMountOnPolicyRunner(MountOnPolicyRunner):
       for key in ("mount_training_contract", "mount_training_contract_provenance")
     ):
       raise ValueError("Cannot stamp an unconfigured mount training objective")
-    values = {**(infos or {}), **training_infos, **self.board_aware_training_infos()}
+    board_infos = self.board_aware_training_infos()
+    if READINESS_KEY in (infos or {}) and READINESS_KEY not in board_infos:
+      raise ValueError("Cannot stamp an unconfigured readiness objective")
+    values = {**(infos or {}), **training_infos, **board_infos}
     # Write native weights first, then the durable copy before optional exports.
     MjlabOnPolicyRunner.save(self, path, values)
     if self._board_archive_dir is not None:
@@ -329,6 +355,10 @@ class BoardAwareMountOnPolicyRunner(MountOnPolicyRunner):
         "Board-aware checkpoint observation/action/provider contract does not match"
       )
     state = validate_board_training_state(infos.get("board_aware_training_state"))
+    partial = load_cfg is not None and not all(
+      load_cfg.get(key, False) for key in ("actor", "critic", "optimizer", "iteration")
+    )
+    readiness = self._board_readiness.prepare_load(infos, state, partial)
     loaded = super().load(path, load_cfg, strict, map_location)
     self._board_actor_updates = state["actor_updates_completed"]
     self._board_policy_stage = state["policy_stage"]
@@ -339,9 +369,8 @@ class BoardAwareMountOnPolicyRunner(MountOnPolicyRunner):
     self._board_bc_steps = state["bc_optimizer_steps_completed"]
     self._board_bc_steps_since_load = 0
     self._board_supervised_initialization = state["supervised_initialization"]
-    self._board_partial_load = load_cfg is not None and not all(
-      load_cfg.get(key, False) for key in ("actor", "critic", "optimizer", "iteration")
-    )
+    self._board_partial_load = partial
+    self._board_readiness.accept_load(readiness, partial)
     if self._mount_learning_rate is None:
       self.alg.learning_rate = state["scheduler_learning_rate"]
     return loaded

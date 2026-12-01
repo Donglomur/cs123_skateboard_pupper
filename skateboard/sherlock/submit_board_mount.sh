@@ -12,6 +12,9 @@ Usage: bash skateboard/sherlock/submit_board_mount.sh --source-archive ABS.tar.g
   --save-interval N        Durable checkpoint interval (default: 50)
   --easier-start-fraction F  Optional finite fraction in [0,1)
   --checkpoint ABS.pt --checkpoint-sha256 SHA  Matching board-aware resume input
+  --readiness-objective --readiness-pose-lambda F
+                           Optional floor_free checkpoint continuation, no BC bootstrap;
+                           both flags required, finite 0<=F<11 with no default
   --bootstrap-config ABS.json --bootstrap-config-sha256 SHA
   --canonical-policy ABS.json --canonical-policy-sha256 SHA
                            All four opt in to the reviewed floor_fixed BC bootstrap;
@@ -27,6 +30,8 @@ intact durable checkpoint; iterations are ADDITIONAL work, not a target total.
 Bootstrap requests the reviewed RTX 3090/A40/L40S/A100/H100/H200 feature list
 with the same resource limits. Its BC output is audited and passed to PPO;
 the canonical checkpoint and policy remain immutable inputs.
+Readiness options affect training and its same-batch ten-control checkpoint smoke
+only. Exports, physical/guard audits, stage defaults and resources are unchanged.
 Every source file must be listed in source-manifest.json's sha256 mapping.
 Archive symlinks/hardlinks are rejected; materialize source links when packaging.
 Fresh settle initializes a constant-SKATE baseline, audits it, then trains.
@@ -45,6 +50,7 @@ board_bootstrap_config= board_bootstrap_sha= board_canonical_policy= board_canon
 board_bootstrap=0
 board_stage=settle_fixed board_iterations=500 board_envs=2048 board_seed=10
 board_save=50 board_easier= board_partition=gpu board_dry=0
+board_readiness=0 board_pose_lambda=
 board_output_root=${SCRATCH:+$SCRATCH/pupper_board_mount}
 board_archive_root=${GROUP_HOME:+$GROUP_HOME/${USER:?}/pupper_board_mount/results}
 board_archive_root=${board_archive_root:-${HOME:?}/pupper_board_mount_results}
@@ -52,7 +58,8 @@ while (($#)); do
   case "$1" in
     --help|-h) board_usage; exit 0 ;;
     --dry-run) board_dry=1; shift ;;
-    --source-archive|--source-sha256|--stage|--iterations|--num-envs|--seed|--save-interval|--easier-start-fraction|--checkpoint|--checkpoint-sha256|--partition|--output-root|--archive-root|--bootstrap-config|--bootstrap-config-sha256|--canonical-policy|--canonical-policy-sha256)
+    --readiness-objective) board_readiness=1; shift ;;
+    --source-archive|--source-sha256|--stage|--iterations|--num-envs|--seed|--save-interval|--easier-start-fraction|--checkpoint|--checkpoint-sha256|--partition|--output-root|--archive-root|--bootstrap-config|--bootstrap-config-sha256|--canonical-policy|--canonical-policy-sha256|--readiness-pose-lambda)
       (($# >= 2)) || { printf 'Missing value for %s\n' "$1" >&2; exit 2; }
       [[ -n "$2" ]] || { printf 'Empty value for %s\n' "$1" >&2; exit 2; }
       case "$1" in
@@ -63,6 +70,7 @@ while (($#)); do
         --checkpoint) board_checkpoint=$2 ;; --checkpoint-sha256) board_checkpoint_sha=$2 ;;
         --partition) board_partition=$2 ;; --output-root) board_output_root=$2 ;;
         --archive-root) board_archive_root=$2 ;;
+        --readiness-pose-lambda) board_pose_lambda=$2 ;;
         --bootstrap-config) board_bootstrap_config=$2 ;; --bootstrap-config-sha256) board_bootstrap_sha=$2 ;;
         --canonical-policy) board_canonical_policy=$2 ;; --canonical-policy-sha256) board_canonical_sha=$2 ;;
       esac
@@ -80,13 +88,23 @@ if [[ -n "$board_bootstrap_config$board_bootstrap_sha$board_canonical_policy$boa
   }
   board_bootstrap=1
 fi
+if ((board_readiness)); then
+  [[ -n "$board_pose_lambda" ]] || { printf 'Readiness objective requires explicit --readiness-pose-lambda\n' >&2; exit 2; }
+  [[ "$board_stage" == floor_free && -n "$board_checkpoint" && "$board_bootstrap" == 0 ]] || {
+    printf 'Readiness training requires floor_free, a checkpoint, and no BC bootstrap\n' >&2; exit 2;
+  }
+else
+  [[ -z "$board_pose_lambda" ]] || { printf '--readiness-pose-lambda requires --readiness-objective\n' >&2; exit 2; }
+fi
 python3 - "$board_archive" "$board_sha" "$board_checkpoint" "$board_checkpoint_sha" \
   "$board_easier" "$board_output_root" "$board_archive_root" "$board_stage" \
   "$board_bootstrap_config" "$board_bootstrap_sha" "$board_canonical_policy" "$board_canonical_sha" \
-  "$board_iterations" "$board_envs" "$board_seed" "$board_save" <<'PY'
+  "$board_iterations" "$board_envs" "$board_seed" "$board_save" "$board_readiness" "$board_pose_lambda" <<'PY'
 import hashlib, json, math, pathlib, re, sys
 (archive, sha, checkpoint, checkpoint_sha, easier, output, durable, stage,
- config, config_sha, policy, policy_sha, iterations, envs, seed, save) = sys.argv[1:]
+ config, config_sha, policy, policy_sha, iterations, envs, seed, save, readiness, pose_lambda) = sys.argv[1:]
+if readiness == "1" and not (math.isfinite(float(pose_lambda)) and 0 <= float(pose_lambda) < 11):
+    raise ValueError("Readiness pose lambda must be finite in [0,11)")
 for name in (archive, output, durable) + tuple(p for p in (checkpoint, config, policy) if p):
     if not name.startswith("/") or any(c in name for c in (":", "\n", ",")):
         raise ValueError("Paths must be absolute without colon, comma or newline")
@@ -150,6 +168,9 @@ board_cmd=(sbatch --parsable --partition="$board_partition" --no-requeue
   "$board_easier" "$board_checkpoint" "$board_checkpoint_sha" "$board_run" "$board_durable")
 if ((board_bootstrap)); then
   board_cmd+=("$board_bootstrap_config" "$board_bootstrap_sha" "$board_canonical_policy" "$board_canonical_sha")
+fi
+if ((board_readiness)); then
+  board_cmd+=(--readiness-objective "$board_pose_lambda")
 fi
 if ((board_dry)); then
   printf '%q ' "${board_cmd[@]}"; printf '\n'; exit 0

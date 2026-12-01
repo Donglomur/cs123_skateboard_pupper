@@ -14,10 +14,17 @@ set -euo pipefail
 board_batch_script=${BASH_SOURCE[0]:-$0}
 [[ -n "${SLURM_JOB_ID:-}" && -n "${CUDA_VISIBLE_DEVICES:-}" ]] || { printf 'Requires a Slurm GPU allocation\n' >&2; exit 2; }
 [[ "${SLURM_RESTART_COUNT:-0}" == 0 ]] || { printf 'No automatic requeue; resume in a fresh run\n' >&2; exit 2; }
-(($# == 12 || $# == 16)) || { printf 'Use submit_board_mount.sh\n' >&2; exit 2; }
+(($# == 12 || $# == 14 || $# == 16)) || { printf 'Use submit_board_mount.sh\n' >&2; exit 2; }
 board_archive=$1 board_sha=$2 board_stage=$3 board_iterations=$4 board_envs=$5
 board_seed=$6 board_save=$7 board_easier=$8 board_checkpoint=$9
 board_checkpoint_sha=${10} board_run=${11} board_durable=${12}
+board_readiness=0 board_pose_lambda=
+board_readiness_args=()
+if (($# == 14)); then
+  [[ "${13}" == --readiness-objective && -n "${14}" ]] || { printf 'Invalid readiness argument pair\n' >&2; exit 2; }
+  board_readiness=1 board_pose_lambda=${14}
+  board_readiness_args=(--readiness-objective --readiness-pose-lambda "$board_pose_lambda")
+fi
 board_bootstrap=0 board_bootstrap_config= board_bootstrap_sha= board_canonical_policy= board_canonical_sha=
 if (($# == 16)); then
   board_bootstrap=1 board_bootstrap_config=${13} board_bootstrap_sha=${14}
@@ -34,6 +41,11 @@ board_step=preflight board_state=running board_train_complete=0 board_audits_com
 [[ "$board_stage" =~ ^(settle_fixed|one_foot_fixed|floor_fixed|floor_free)$ ]] || exit 2
 [[ "$board_iterations" =~ ^[1-9][0-9]*$ && "$board_envs" =~ ^[1-9][0-9]*$ && "$board_save" =~ ^[1-9][0-9]*$ && "$board_seed" =~ ^(0|[1-9][0-9]*)$ ]] || exit 2
 [[ "$board_stage" == settle_fixed || -n "$board_checkpoint" ]] || exit 2
+if ((board_readiness)); then
+  [[ "$board_stage" == floor_free && -n "$board_checkpoint" && "$board_bootstrap" == 0 ]] || {
+    printf 'Readiness training requires floor_free, a checkpoint, and no BC bootstrap\n' >&2; exit 2;
+  }
+fi
 case "$board_stage" in
   settle_fixed) board_audit_stage=board-settle-fixed; board_task=Mjlab-SkateSplit-MountBoardSettle-Pupper-v3 ;;
   one_foot_fixed) board_audit_stage=board-one-foot-fixed; board_task=Mjlab-SkateSplit-MountBoardOneFoot-Pupper-v3 ;;
@@ -43,10 +55,12 @@ esac
 python3 - "$board_archive" "$board_sha" "$board_checkpoint" "$board_checkpoint_sha" \
   "$board_easier" "$board_run" "$board_durable" "$board_image" "$board_environment" "$board_local" "$board_stage" \
   "$board_bootstrap_config" "$board_bootstrap_sha" "$board_canonical_policy" "$board_canonical_sha" \
-  "$board_iterations" "$board_envs" "$board_seed" "$board_save" <<'PY'
+  "$board_iterations" "$board_envs" "$board_seed" "$board_save" "$board_readiness" "$board_pose_lambda" <<'PY'
 import hashlib, math, os, pathlib, re, sys
 (archive, sha, checkpoint, checkpoint_sha, easier, run, durable, image, env, local, stage,
- config, config_sha, policy, policy_sha, iterations, envs, seed, save) = sys.argv[1:]
+ config, config_sha, policy, policy_sha, iterations, envs, seed, save, readiness, pose_lambda) = sys.argv[1:]
+if readiness == "1" and not (math.isfinite(float(pose_lambda)) and 0 <= float(pose_lambda) < 11):
+    raise ValueError("Readiness pose lambda must be finite in [0,11)")
 for text in (archive, run, durable, image, env, local) + tuple(p for p in (checkpoint, config, policy) if p):
     if not text.startswith("/") or any(c in text for c in (":", "\n", ",")):
         raise ValueError("Paths must be absolute without colon, comma or newline")
@@ -86,11 +100,11 @@ board_status() {
     "$board_stage" "$board_task" "$board_iterations" "$board_envs" "$board_seed" "$board_save" \
     "$board_easier" "$board_archive" "$board_sha" "$board_checkpoint" "$board_checkpoint_sha" \
     "$board_train_complete" "$board_audits_complete" "$board_source" "$board_image" "$board_environment" \
-    "$board_bootstrap" "$board_bootstrap_sha" "$board_canonical_policy" "$board_canonical_sha" <<'PY'
+    "$board_bootstrap" "$board_bootstrap_sha" "$board_canonical_policy" "$board_canonical_sha" "$board_readiness" "$board_pose_lambda" <<'PY'
 import datetime, json, os, pathlib, sys, time
 (run, durable, state, step, code, stage, task, iterations, envs, seed, interval,
  easier, archive, sha, checkpoint, checkpoint_sha, trained, audited, source, image, environment,
- bootstrap, bootstrap_sha, canonical_policy, canonical_sha) = sys.argv[1:]
+ bootstrap, bootstrap_sha, canonical_policy, canonical_sha, readiness, pose_lambda) = sys.argv[1:]
 record = dict(schema_version=1, status=state, step=step, exit_code=int(code),
     stage=stage, task_id=task, iterations=int(iterations), num_envs=int(envs), seed=int(seed),
     save_interval=int(interval), easier_start_fraction_override=float(easier) if easier else None,
@@ -107,6 +121,9 @@ record = dict(schema_version=1, status=state, step=step, exit_code=int(code),
     updated_utc=datetime.datetime.now(datetime.timezone.utc).isoformat())
 record["bootstrap"] = dict(enabled=bootstrap == "1", config_sha256=bootstrap_sha or None,
     canonical_policy=canonical_policy or None, canonical_policy_sha256=canonical_sha or None)
+if readiness == "1":
+    record["readiness_training"] = dict(enabled=True, pose_lambda=float(pose_lambda),
+        smoke_uses_input_checkpoint=True, scope="training_only")
 for name in ("status", "manifest", "result"):
     metadata = pathlib.Path(run, "bootstrap-" + name + ".json")
     if metadata.is_file():
@@ -669,8 +686,12 @@ PY
 else
 board_step=smoke_test
 board_status 0
-"${board_train[@]}" --stage "$board_stage" --iterations 1 --num-envs 4 --seed "$board_seed" \
-  --device cuda:0 --output-dir "$board_run/smoke" --smoke-test
+board_smoke_args=(--stage "$board_stage" --iterations 1 --num-envs 4 --seed "$board_seed"
+  --device cuda:0 --output-dir "$board_run/smoke" --smoke-test)
+if ((board_readiness)); then
+  board_smoke_args+=(--checkpoint "$board_checkpoint" "${board_readiness_args[@]}")
+fi
+"${board_train[@]}" "${board_smoke_args[@]}"
 board_step=input_export
 board_status 0
 if [[ -n "$board_checkpoint" ]]; then
@@ -745,6 +766,7 @@ board_train_args=(--stage "$board_stage" --iterations "$board_iterations" --num-
   --seed "$board_seed" --device cuda:0 --output-dir "$board_run/train" --checkpoint "$board_input_checkpoint"
   --save-interval "$board_save" --checkpoint-archive-dir "$board_durable/checkpoints")
 if [[ -n "$board_easier" ]]; then board_train_args+=(--easier-start-fraction "$board_easier"); fi
+if ((board_readiness)); then board_train_args+=("${board_readiness_args[@]}"); fi
 "${board_train[@]}" "${board_train_args[@]}"
 python3 - "$board_run/train" "$board_durable/checkpoints" "$board_run/checkpoint_provenance.json" <<'PY'
 import hashlib, json, pathlib, re, sys

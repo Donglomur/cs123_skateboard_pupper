@@ -346,6 +346,7 @@ def execute(config, preflight_data):
     "manifest_sha256": manifest_sha,
     "trial": {"seed": config.seed, "nominal": True, "task": TASK, "num_envs": 1},
     "button_mode": config.button_mode,
+    "startup_profile": config.startup_profile,
     "rider_label": preflight_data["rider_label"],
     "scope": "One nominal simulator diagnostic; no randomized, learned-skill, ROS or hardware qualification.",
     "limits": [
@@ -356,7 +357,7 @@ def execute(config, preflight_data):
     "protocol_seconds": {
       "home_settle": HOME_SETTLE_S,
       "measured_hold": HOLD_S,
-      "fade": FADE_S,
+      "fade": config.mount_fade_s,
       "mount_deadline": DEADLINE_S,
       "physical_dwell": GOAL_DWELL_S,
       "neutral_arm": NEUTRAL_S,
@@ -1075,7 +1076,7 @@ def run_trial(config, loaded, budget, report, bridge, buttons):
             mount,
             rider,
             json_forward,
-            fade_s=FADE_S,
+            fade_s=config.mount_fade_s,
             bridge=bridge,
             validator=validator.validate_mount_pair,
           )
@@ -1104,7 +1105,7 @@ def run_trial(config, loaded, budget, report, bridge, buttons):
         "nominal": True,
         "home_hold_seconds": 0.0 if walking_entry else 1.0,
         "measured_hold_seconds": 2.0,
-        "fade_seconds": 2.0,
+        "fade_seconds": config.mount_fade_s,
         "policy_horizon_s": 15.0,
         "scope": report["scope"],
         "video_clock_origin": "first_post_hold_inference",
