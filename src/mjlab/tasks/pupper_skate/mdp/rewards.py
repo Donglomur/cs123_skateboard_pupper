@@ -19,7 +19,11 @@ from mjlab.tasks.pupper_skate.mdp.terminations import (
   board_drift,
   board_slide,
 )
-from mjlab.utils.lab_api.math import euler_xyz_from_quat, wrap_to_pi
+from mjlab.utils.lab_api.math import (
+  euler_xyz_from_quat,
+  quat_apply_inverse,
+  wrap_to_pi,
+)
 
 if TYPE_CHECKING:
   from mjlab.envs import ManagerBasedRlEnv
@@ -48,15 +52,26 @@ def gravity_tracking(
   target_xy: tuple[float, float],
   std: float,
   asset_cfg: SceneEntityCfg = _ROBOT,
+  against_floor: bool = False,
 ) -> torch.Tensor:
   """Reward holding a target tilt, exp(-|g_xy - target|^2 / std^2).
 
   ``g_xy`` is the x, y of gravity in the body frame (what the IMU reports). The
   target is the stance's tilt, which is zero for the level centred stance.
+  With ``against_floor``, ``g_xy`` is the floor's downward normal (world -z) in
+  the body frame instead: on a slope made by tilting gravity, the stance's tilt
+  is still a pose against the floor. It is the same as gravity on flat ground.
   """
   asset: Entity = env.scene[asset_cfg.name]
   target = torch.tensor(target_xy, device=env.device)
-  error = asset.data.projected_gravity_b[:, :2] - target
+  if against_floor:
+    quat = asset.data.root_link_quat_w
+    down = torch.zeros(quat.shape[0], 3, device=quat.device)
+    down[:, 2] = -1.0
+    g = quat_apply_inverse(quat, down)
+  else:
+    g = asset.data.projected_gravity_b
+  error = g[:, :2] - target
   return torch.exp(-torch.sum(torch.square(error), dim=1) / std**2)
 
 

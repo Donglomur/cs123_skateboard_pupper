@@ -90,6 +90,7 @@ from mjlab.tasks.registry import list_tasks, load_env_cfg
 from mjlab.tasks.velocity.mdp.velocity_command import UniformVelocityCommand
 from mjlab.utils.lab_api.math import (
   euler_xyz_from_quat,
+  quat_apply_inverse,
   quat_from_euler_xyz,
   quat_mul,
   wrap_to_pi,
@@ -2750,3 +2751,131 @@ def test_course_long_changes_only_the_creep_settings():
 
 def test_course_tasks_are_registered():
   assert "Mjlab-SkateSplit-Steer-Long-Pupper-v3" in list_tasks()
+
+
+##
+# Steer Slope: a uniform slope per env, by tilting gravity.
+##
+
+
+def _course_env(
+  pitch: tuple[float, float], flat_share: float = 0.0, free_board: bool = False
+) -> ManagerBasedRlEnv:
+  """A 4-env play Slope env with the slope pinned by ``pitch`` [deg]."""
+  cfg = pupper_skate_split_course_env_cfg(play=True, slope=True)
+  cfg.scene.num_envs = 4
+  cfg.seed = 0
+  slope = cfg.events["slope_gravity"]
+  slope.params = {
+    **slope.params,
+    "pitch_range_deg": pitch,
+    "cross_range_deg": (0.0, 0.0),
+    "flat_share": flat_share,
+  }
+  if free_board:
+    drag = cfg.events["wheel_drag"]
+    drag.params = {**drag.params, "scale_range": (1.0, 1.0)}
+  env = ManagerBasedRlEnv(cfg=cfg, device=get_test_device())
+  env.reset()
+  return env
+
+
+@pytest.mark.slow
+def test_slope_gravity_tilts_gravity_per_env():
+  # Pinned +5 degrees: gravity pulls along -x in every world, and the
+  # robot's own gravity vector matches; the board's does not move.
+  env = _course_env(pitch=(5.0, 5.0))
+  g = env.sim.wp_model.opt.gravity.numpy()
+  assert g.shape == (env.num_envs, 3)
+  np.testing.assert_allclose(g[:, 0], -9.81 * math.sin(math.radians(5)), atol=1e-4)
+  np.testing.assert_allclose(g[:, 2], -9.81 * math.cos(math.radians(5)), atol=1e-4)
+  unit = env.scene["robot"].data.gravity_vec_w.cpu().numpy()
+  np.testing.assert_allclose(unit, g / 9.81, atol=1e-5)
+  board = env.scene["board"].data.gravity_vec_w.cpu().numpy()
+  np.testing.assert_allclose(board, [[0.0, 0.0, -1.0]] * env.num_envs)
+  pitch = env.extras["skate_slope_pitch_rad"]
+  torch.testing.assert_close(pitch, torch.full_like(pitch, math.radians(5.0)))
+  env.close()
+
+
+@pytest.mark.slow
+def test_slope_gravity_flat_share_and_zero_range_are_flat():
+  for pitch, flat_share in (((0.0, 0.0), 0.0), ((5.0, 5.0), 1.0)):
+    env = _course_env(pitch, flat_share)
+    g = env.sim.wp_model.opt.gravity.numpy()
+    np.testing.assert_allclose(g, [[0.0, 0.0, -9.81]] * env.num_envs, atol=1e-5)
+    env.close()
+
+
+@pytest.mark.slow
+def test_a_free_board_rolls_downhill():
+  # Zero actions for 1 s: on +5 degrees the board rolls back (-x), on -5
+  # forward. Wheel drag pinned at nominal so the board is free to roll.
+  speeds = {}
+  for deg in (5.0, -5.0):
+    env = _course_env(pitch=(deg, deg), free_board=True)
+    for _ in range(50):
+      env.step(torch.zeros(env.num_envs, 12, device=env.device))
+    speeds[deg] = env.scene["board"].data.root_link_lin_vel_w[:, 0].mean().item()
+    env.close()
+  assert speeds[5.0] < speeds[-5.0]
+
+
+def test_course_slope_task_draws_slopes_only_in_training():
+  train = pupper_skate_split_course_env_cfg(slope=True)
+  term = train.events["slope_gravity"]
+  assert term.mode == "startup"
+  assert term.params["pitch_range_deg"] == (-5.0, 5.0)
+  assert term.params["cross_range_deg"] == (-1.0, 1.0)
+  assert term.params["flat_share"] == 0.3
+  play = pupper_skate_split_course_env_cfg(play=True, slope=True)
+  assert play.events["slope_gravity"].params["pitch_range_deg"] == (0.0, 0.0)
+  assert play.events["slope_gravity"].params["cross_range_deg"] == (0.0, 0.0)
+
+
+def test_course_slope_task_is_registered():
+  assert "Mjlab-SkateSplit-Steer-Slope-Pupper-v3" in list_tasks()
+
+
+def _tilt_env(quat: torch.Tensor, gravity_w: torch.Tensor) -> Any:
+  """A fake env whose robot has a base orientation and a gravity vector."""
+  data = SimpleNamespace(
+    root_link_quat_w=quat,
+    gravity_vec_w=gravity_w,
+    projected_gravity_b=quat_apply_inverse(quat, gravity_w),
+  )
+  return SimpleNamespace(device="cpu", scene={"robot": SimpleNamespace(data=data)})
+
+
+def test_tilt_against_the_floor_ignores_the_slope():
+  # Base level on the floor, on a 5 degree slope: the IMU reads 0.087 of
+  # pitch, but the stance against the floor is exact.
+  p = math.radians(5.0)
+  gravity = torch.tensor([[-math.sin(p), 0.0, -math.cos(p)]])
+  env = _tilt_env(torch.tensor([[1.0, 0.0, 0.0, 0.0]]), gravity)
+  floor = mdp.gravity_tracking(env, (0.0, 0.0), 0.2, against_floor=True)
+  imu = mdp.gravity_tracking(env, (0.0, 0.0), 0.2)
+  assert floor.item() == pytest.approx(1.0)
+  assert imu.item() == pytest.approx(math.exp(-(math.sin(p) ** 2) / 0.04))
+
+
+def test_tilt_against_the_floor_matches_the_imu_on_flat_ground():
+  zeros = torch.zeros(3)
+  quat = quat_from_euler_xyz(
+    torch.tensor([0.1, -0.2, 0.05]), torch.tensor([0.3, 0.0, -0.1]), zeros
+  )
+  env = _tilt_env(quat, torch.tensor([[0.0, 0.0, -1.0]]).repeat(3, 1))
+  floor = mdp.gravity_tracking(env, (0.0, -0.08), 0.2, against_floor=True)
+  imu = mdp.gravity_tracking(env, (0.0, -0.08), 0.2)
+  torch.testing.assert_close(floor, imu)
+
+
+def test_only_the_slope_task_measures_tilt_against_the_floor():
+  for play in (False, True):
+    slope = pupper_skate_split_course_env_cfg(play=play, slope=True)
+    assert slope.rewards["tilt"].params["against_floor"] is True
+    for cfg in (
+      pupper_skate_split_course_env_cfg(play=play),
+      pupper_skate_split_steer_env_cfg(play=play),
+    ):
+      assert "against_floor" not in cfg.rewards["tilt"].params

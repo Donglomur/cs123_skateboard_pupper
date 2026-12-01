@@ -4,13 +4,16 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
+import numpy as np
 import torch
+import warp as wp
 
 from mjlab.asset_zoo.robots.mini_cruiser.skateboard_constants import SkateboardParams
 from mjlab.entity import Entity
 from mjlab.envs.mdp.events import resolve_env_ids
 from mjlab.managers.event_manager import requires_model_fields
 from mjlab.managers.scene_entity_config import SceneEntityCfg
+from mjlab.sim.sim_data import WarpBridge
 from mjlab.utils.lab_api.math import (
   quat_apply,
   quat_from_euler_xyz,
@@ -119,3 +122,48 @@ def scale_joint_drag(
   for field in ("dof_damping", "dof_frictionloss"):
     default = env.sim.get_default_field(field)[dofs]
     getattr(env.sim.model, field)[env_ids[:, None], dofs[None, :]] = default * scale
+
+
+def slope_gravity(
+  env: ManagerBasedRlEnv,
+  env_ids: torch.Tensor | None,
+  pitch_range_deg: tuple[float, float],
+  cross_range_deg: tuple[float, float] = (0.0, 0.0),
+  flat_share: float = 0.0,
+  asset_cfg: SceneEntityCfg = _ROBOT,
+) -> None:
+  """Give each env its own uniform slope by tilting gravity. Startup only.
+
+  A pitch of +p degrees is uphill for a board facing world +x: gravity
+  gains a -x part of g sin(p). The cross slope tilts it along y. A
+  ``flat_share`` of envs stay flat. The robot's gravity vector is tilted
+  to match, so its projected gravity reads what the IMU reads on a ramp.
+  The board's stays at the floor normal, so board terms still measure
+  against the floor. MuJoCo Warp reads ``opt.gravity`` per world, so the
+  model's one vector is replaced by one per env and the graph rebuilt.
+  Nothing rewrites either afterwards: resets leave the model and
+  ``gravity_vec_w`` alone. Each env's pitch [rad], shape (num_envs,), is kept
+  in ``env.extras["skate_slope_pitch_rad"]`` for tools.
+  """
+  del env_ids  # Every env, once.
+  n, device = env.num_envs, env.device
+  pitch = torch.deg2rad(sample_uniform(*pitch_range_deg, (n,), device))
+  cross = torch.deg2rad(sample_uniform(*cross_range_deg, (n,), device))
+  flat = torch.rand(n, device=device) < flat_share
+  pitch[flat], cross[flat] = 0.0, 0.0
+  x, y = -torch.sin(pitch), torch.sin(cross)
+  unit = torch.stack([x, y, -torch.sqrt(1.0 - x * x - y * y)], dim=1)
+  size = float(np.linalg.norm(env.sim.mj_model.opt.gravity))
+  old = env.sim.wp_model.opt.gravity
+  env.sim.wp_model.opt.gravity = wp.array(
+    (unit * size).cpu().numpy().astype(np.float32),
+    dtype=wp.vec3,
+    device=old.device,
+  )
+  bridge = env.sim.model
+  assert isinstance(bridge, WarpBridge)
+  bridge.clear_cache()  # Drop the cached wrapper of the old gravity array.
+  env.sim.create_graph()  # CUDA graphs hold the old array's address.
+  robot: Entity = env.scene[asset_cfg.name]
+  robot.data.gravity_vec_w[:] = unit
+  env.extras["skate_slope_pitch_rad"] = pitch

@@ -67,3 +67,11 @@ register_mjlab_task(
   rl_cfg=_skate_runner_cfg(),
   runner_cls=PupperOnPolicyRunner,
 )
+
+register_mjlab_task(
+  task_id="Mjlab-SkateSplit-Steer-Slope-Pupper-v3",
+  env_cfg=pupper_skate_split_course_env_cfg(slope=True),
+  play_env_cfg=pupper_skate_split_course_env_cfg(play=True, slope=True),
+  rl_cfg=_skate_runner_cfg(),
+  runner_cls=PupperOnPolicyRunner,
+)

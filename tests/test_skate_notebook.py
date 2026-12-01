@@ -218,3 +218,17 @@ def test_notebook_offers_the_long_task():
     pupper_skate_split_course_env_cfg().rewards
   )
   assert scope["REWARD_WEIGHTS"]["deck_feet_slide"] == -2.0
+
+
+def test_notebook_offers_the_slope_task():
+  slope = "Mjlab-SkateSplit-Steer-Slope-Pupper-v3"
+  settings = [c for c in _code_cells() if "NUM_ENVS = " in c]
+  assert len(settings) == 1
+  assert f"#   {slope}" in settings[0]
+  assert f"| `{slope}` |" in NOTEBOOK.read_text()
+  # The slope task trains on the steer table, and the table covers every term.
+  scope: dict = {"TASK": slope}
+  exec(_reward_weights_cell(), scope)
+  assert set(scope["REWARD_WEIGHTS"]) == set(
+    pupper_skate_split_course_env_cfg(slope=True).rewards
+  )

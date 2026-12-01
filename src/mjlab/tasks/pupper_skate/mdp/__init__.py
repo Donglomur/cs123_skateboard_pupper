@@ -8,7 +8,11 @@ from .commands import (  # noqa: F401
   SteerVelocityCommand,
   SteerVelocityCommandCfg,
 )
-from .events import reset_tripod_layout, scale_joint_drag  # noqa: F401
+from .events import (  # noqa: F401
+  reset_tripod_layout,
+  scale_joint_drag,
+  slope_gravity,
+)
 from .observations import (  # noqa: F401
   board_pose_in_robot_frame,
   contact_flags,

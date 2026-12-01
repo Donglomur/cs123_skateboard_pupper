@@ -208,6 +208,13 @@ COURSE_BOARD_CREEP_CAP = 0.005
 # simplest cause. This widens DECK_FOOT_FRICTION_RANGE's low end; it does not
 # tune to one value.
 COURSE_DECK_FOOT_FRICTION_RANGE: tuple[float, float] = (0.3, 1.4)
+# Steer Slope: a uniform slope per env, by tilting gravity (startup). Steer
+# v10 holds 0.3 m/s at 3 degrees up and stalls and rolls back at 6; 5 is the
+# most one run might reach. The cross slope is the sideways part a board placed
+# off the fall line sees. A share of envs stay flat so level riding is kept.
+COURSE_SLOPE_PITCH_RANGE_DEG: tuple[float, float] = (-5.0, 5.0)
+COURSE_SLOPE_CROSS_RANGE_DEG: tuple[float, float] = (-1.0, 1.0)
+COURSE_SLOPE_FLAT_SHARE = 0.3
 
 # Split tasks: strict friction on the contacts. MuJoCo's soft contacts let a
 # loaded foot slip slowly under a steady sideways load; real grip tape holds.
@@ -953,4 +960,17 @@ def pupper_skate_split_course_env_cfg(
   creep.params = {**creep.params, "rate_cap": COURSE_BOARD_CREEP_CAP}
   grip = cfg.events["deck_foot_friction"]
   grip.params = {**grip.params, "ranges": COURSE_DECK_FOOT_FRICTION_RANGE}
+  if slope:
+    cfg.events["slope_gravity"] = EventTermCfg(
+      mode="startup",
+      func=mdp.slope_gravity,
+      params={
+        "pitch_range_deg": (0.0, 0.0) if play else COURSE_SLOPE_PITCH_RANGE_DEG,
+        "cross_range_deg": (0.0, 0.0) if play else COURSE_SLOPE_CROSS_RANGE_DEG,
+        "flat_share": COURSE_SLOPE_FLAT_SHARE,
+      },
+    )
+    # The stance's tilt is a pose against the floor, not against gravity.
+    tilt = cfg.rewards["tilt"]
+    tilt.params = {**tilt.params, "against_floor": True}
   return cfg
