@@ -1,0 +1,420 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Initial-only floor rehearsal root-selection contract",
+  "$comment": "Executable validation is selection.py. This schema and source choose no experiment. Independent input proof contents, file hashes, exact source recipes, derived counters/budgets and observed allocation are also validated.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "study",
+    "status",
+    "selection_id",
+    "source",
+    "input",
+    "training",
+    "diagnostic",
+    "audits",
+    "execution",
+    "storage",
+    "budget",
+    "terminal_next_action"
+  ],
+  "properties": {
+    "schema_version": {
+      "const": 1
+    },
+    "study": {
+      "const": "floor_rehearsal_v1"
+    },
+    "status": {
+      "const": "root_selected"
+    },
+    "selection_id": {
+      "type": "string",
+      "minLength": 1
+    },
+    "source": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "archive",
+        "manifest_sha256",
+        "trainer_fingerprint",
+        "probe_sha256",
+        "recipe_sha256",
+        "profile_sha256",
+        "entry_sha256"
+      ],
+      "properties": {
+        "archive": {
+          "$ref": "#/$defs/file"
+        },
+        "manifest_sha256": {
+          "$ref": "#/$defs/sha256"
+        },
+        "trainer_fingerprint": {
+          "$ref": "#/$defs/sha256"
+        },
+        "probe_sha256": {
+          "$ref": "#/$defs/sha256"
+        },
+        "recipe_sha256": {
+          "$ref": "#/$defs/sha256"
+        },
+        "profile_sha256": {
+          "$ref": "#/$defs/sha256"
+        },
+        "entry_sha256": {
+          "type": "object",
+          "minProperties": 12,
+          "additionalProperties": {
+            "$ref": "#/$defs/sha256"
+          }
+        }
+      }
+    },
+    "input": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "checkpoint",
+        "independent_proof",
+        "actual_ppo",
+        "bc_steps",
+        "adam_states",
+        "adam_steps_each",
+        "common_controls",
+        "training_profile",
+        "native_iteration"
+      ],
+      "properties": {
+        "checkpoint": {
+          "$ref": "#/$defs/file"
+        },
+        "independent_proof": {
+          "$ref": "#/$defs/file"
+        },
+        "actual_ppo": {
+          "const": 2500
+        },
+        "bc_steps": {
+          "const": 2000
+        },
+        "adam_states": {
+          "const": 17
+        },
+        "adam_steps_each": {
+          "const": 50000
+        },
+        "common_controls": {
+          "const": 80000
+        },
+        "training_profile": {
+          "const": "near_goal_80_10_10_v1"
+        },
+        "native_iteration": {
+          "type": "integer",
+          "minimum": 0
+        }
+      }
+    },
+    "training": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "profile",
+        "additional_ppo_updates",
+        "target_actual_ppo",
+        "num_envs",
+        "rollout_controls",
+        "seed",
+        "save_interval",
+        "easier_start_fraction",
+        "bc_updates",
+        "transition_authorized"
+      ],
+      "properties": {
+        "profile": {
+          "enum": [
+            "floor_rehearsal_10_10_80_v1",
+            "floor_rehearsal_20_10_70_v1"
+          ]
+        },
+        "additional_ppo_updates": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "target_actual_ppo": {
+          "type": "integer",
+          "minimum": 2501
+        },
+        "num_envs": {
+          "const": 2048
+        },
+        "rollout_controls": {
+          "const": 32
+        },
+        "seed": {
+          "const": 10
+        },
+        "save_interval": {
+          "const": 10
+        },
+        "easier_start_fraction": {
+          "const": 0
+        },
+        "bc_updates": {
+          "const": 0
+        },
+        "transition_authorized": {
+          "const": true
+        }
+      }
+    },
+    "diagnostic": {
+      "const": {
+        "protocol": "frozen_native_floor_rehearsal_probe_v1",
+        "reset_profile": "near_goal_80_10_10_v1",
+        "roles": [
+          "parent",
+          "candidate"
+        ],
+        "worlds": 2048,
+        "seed": 10,
+        "max_global_controls": 750,
+        "phase_cap_seconds_each": 900,
+        "positive_event_requirement": false,
+        "parent_proof_kind": "independent",
+        "candidate_proof_kind": "trainer_sidecar",
+        "independent_candidate_verification_after_terminal": true
+      }
+    },
+    "audits": {
+      "const": {
+        "input": {
+          "seeds": [
+            10
+          ],
+          "random_trials_each": 64,
+          "nominal_trials_each": 1,
+          "fresh_on_allocated_gpu": true
+        },
+        "candidate": {
+          "seeds": [
+            10,
+            11
+          ],
+          "random_trials_each": 64,
+          "nominal_trials_each": 1
+        },
+        "protocol": "original_full_floor_free_board",
+        "criteria_changed": false,
+        "protected_seeds_authorized": false,
+        "controller_qualification_in_this_job": false
+      }
+    },
+    "execution": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "mode",
+        "partition",
+        "constraint",
+        "gpus",
+        "cpus",
+        "memory_mib",
+        "wall_seconds",
+        "requeue",
+        "phase_limits",
+        "image",
+        "environment_identity_sha256",
+        "actual_gpu_name_pattern"
+      ],
+      "properties": {
+        "mode": {
+          "enum": [
+            "batch",
+            "attended_dev"
+          ]
+        },
+        "partition": {
+          "type": "string",
+          "minLength": 1
+        },
+        "constraint": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "minLength": 1
+        },
+        "gpus": {
+          "const": 1
+        },
+        "cpus": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "memory_mib": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "wall_seconds": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "requeue": {
+          "const": false
+        },
+        "phase_limits": {
+          "const": {
+            "probe_seconds_each": 900
+          }
+        },
+        "image": {
+          "$ref": "#/$defs/file"
+        },
+        "environment_identity_sha256": {
+          "$ref": "#/$defs/sha256"
+        },
+        "actual_gpu_name_pattern": {
+          "type": "string",
+          "minLength": 1
+        }
+      }
+    },
+    "storage": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "scratch_root",
+        "durable_root",
+        "environment_path",
+        "cache_root",
+        "report_limits"
+      ],
+      "properties": {
+        "scratch_root": {
+          "$ref": "#/$defs/path"
+        },
+        "durable_root": {
+          "$ref": "#/$defs/path"
+        },
+        "environment_path": {
+          "$ref": "#/$defs/path"
+        },
+        "cache_root": {
+          "$ref": "#/$defs/path"
+        },
+        "report_limits": {
+          "const": {
+            "probe_json_bytes": 33554432,
+            "probe_log_bytes": 8388608,
+            "durable_report_bytes": 134217728
+          }
+        }
+      }
+    },
+    "budget": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "prior_cost_evidence",
+        "maximum_actor_control_rows",
+        "maximum_physics_substeps",
+        "ppo_minibatch_optimizer_steps",
+        "allocation_wall_seconds"
+      ],
+      "properties": {
+        "prior_cost_evidence": {
+          "$ref": "#/$defs/file"
+        },
+        "maximum_actor_control_rows": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "maximum_physics_substeps": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "ppo_minibatch_optimizer_steps": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "allocation_wall_seconds": {
+          "type": "integer",
+          "minimum": 1
+        }
+      }
+    },
+    "terminal_next_action": {
+      "type": "string",
+      "minLength": 1
+    }
+  },
+  "allOf": [
+    {
+      "if": {
+        "properties": {
+          "execution": {
+            "properties": {
+              "mode": {
+                "const": "attended_dev"
+              }
+            }
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "execution": {
+            "properties": {
+              "partition": {
+                "const": "dev"
+              }
+            }
+          }
+        }
+      },
+      "else": {
+        "properties": {
+          "execution": {
+            "properties": {
+              "partition": {
+                "not": {
+                  "pattern": "(^|,)dev(,|$)"
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  ],
+  "$defs": {
+    "sha256": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$"
+    },
+    "path": {
+      "type": "string",
+      "pattern": "^/[^:,\\n]+$"
+    },
+    "file": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "path",
+        "sha256"
+      ],
+      "properties": {
+        "path": {
+          "$ref": "#/$defs/path"
+        },
+        "sha256": {
+          "$ref": "#/$defs/sha256"
+        }
+      }
+    }
+  }
+}

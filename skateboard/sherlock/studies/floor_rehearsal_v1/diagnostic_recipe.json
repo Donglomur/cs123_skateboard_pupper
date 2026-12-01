@@ -1,0 +1,26 @@
+{
+  "version": "physical_and_rider_readiness_v1",
+  "scope": "training_only",
+  "pose_lambda": 2.0,
+  "physical_predicate": "unchanged_mount_metrics_stable",
+  "physical_dwell_s": 1.5,
+  "guard_profile": "board_aware_support_v1",
+  "guard_dwell_s": 1.0,
+  "guard_limits": {
+    "body_tilt": 0.35,
+    "angular_speed": 0.5,
+    "joint_speed": 1.0,
+    "rider_pose_error": 0.25
+  },
+  "pose_reference": "SKATE_SPLIT_POSE_in_JOINT_NAMES_order",
+  "guard_measurements": "true_sim_buffers_at_training_termination",
+  "guard_supports": "all_geometry_qualified_deck_and_ground_contacts",
+  "success": "both_contiguous_dwells_and_no_current_failure",
+  "success_term": "mount_success",
+  "completion_bonus": 50.0,
+  "pose_reward": "lambda*stable*exp(-(max_abs_q_error/0.25)^2)",
+  "step_dt": 0.02,
+  "gamma": 0.99,
+  "base_positive_dense_bound_per_s": 14.0,
+  "evaluation_criteria_changed": false
+}
