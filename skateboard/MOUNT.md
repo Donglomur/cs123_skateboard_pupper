@@ -3,11 +3,11 @@
 The mounting target is **left feet on the deck, right feet on the floor**, with a
 separate confirmation before transfer to the existing split rider. Current work
 uses a [board-aware policy and reverse curriculum](BOARD_MOUNT.md): contract 4
-observes simulated board pose/support and issues direct joint targets. Initial
-Sherlock job **54270636** failed in its batch wrapper before simulation or
-training; the registered slice remains 500 `settle_fixed` iterations with 2,048
-worlds. No training result is available yet. Full-floor
-mounting and button-triggered transfer to both v6 and v13 remain unqualified.
+observes simulated board pose/support and issues direct joint targets. Its
+untrained fixed-board stance baseline passed 64/64 randomized near-goal starts
+and 1/1 nominal start. Job **54273572** is submitted to learn the one-foot
+transition from that zero-update checkpoint. Full-floor mounting and transfer
+to both v6 and v13 remain unqualified.
 
 This page preserves the earlier legacy and `mount-reference` interfaces. The
 reference task was introduced after a learned approximation of the demonstration
@@ -27,7 +27,7 @@ operation remain unestablished.
 
 | Candidate and condition | Result | What it establishes |
 |---|---|---|
-| Board-aware contract 4, current fixed-board settle stage | Job 54270636 stopped before simulation; wrapper regression fixed | Native preflight only; no stage, full-mount or rider-handoff qualification |
+| Board-aware contract 4, current fixed-board settle stage | Untrained constant stance: 64/64 near-goal + 1/1 nominal strict passes | Fixed-board starting stance established; no floor mount or rider-handoff qualification |
 | Zero-residual reference, nominal floor start | Physical and guard proxy PASS at 13.66 s; retained through 15 s | Exact replay of the scripted teacher |
 | Same baseline, nominal physics after a corrected 1 s HOME hold | Physical and guard proxy PASS at 13.66 s; retained through 15 s | Correct reference activation and measured-history initialization |
 | Frozen scripted teacher, four randomized development starts | 0/4 complete | Nominal feasibility does not provide randomized robustness |

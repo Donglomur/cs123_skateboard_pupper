@@ -6,18 +6,26 @@ transfer validated separately with both the v6 and v13 riders. The new policy
 observes board pose and intended foot support and trains through four explicit
 starting stages.
 
-**No board-aware mounting policy is qualified.** Source is frozen at `7e1405d`.
-Its native CPU initialization/export and exact-checkpoint ten-step smoke test
-passed in **18.922753 CPU seconds**, with zero optimizer updates. An earlier
-PPO wiring check used two worlds, 64 transitions and one learning iteration,
-but had actor normalization enabled and preceded the IMU-latency correction.
-It does not validate optimization under the final recipe or mounting performance.
-The first registered slice is 500 `settle_fixed` iterations with 2,048 worlds.
-Initial job **54270636** stopped during source verification, before simulation
-or optimization, because its batch wrapper assumed `BASH_SOURCE` was set. The
-wrapper now handles that launch path and passes regression checks.
-**No training result is available yet.** Full-floor mounting and
-both controller handoffs remain pending. The existing PR to Ethan remains a draft.
+**No learned full-floor mounting policy is qualified.** The untrained
+constant-stance baseline passed the `settle_fixed` audit on **64/64 randomized
+near-goal starts plus 1/1 nominal start**, retaining the stance through 15 s with
+zero joint-limit trials or torque saturation. The feet start just above their
+final supports on a fixed board: this establishes the curriculum's starting
+stance, not a floor mount.
+
+Job **54271270** was preempted after those input audits, before PPO. Its initial
+checkpoint and all 14 archived artifacts were preserved and verified. We advance
+from that exact **zero-update** checkpoint because the stage acceptance condition
+is already met. Job **54273572** is submitted for 500 `one_foot_fixed` iterations,
+2,048 worlds, with 20% easier stance starts and matched before/after one-foot
+audits. No one-foot training result is available yet. Full-floor mounting and
+both controller handoffs remain pending; the PR remains draft.
+
+Initial job 54270636 stopped before simulation because its Slurm wrapper assumed
+`BASH_SOURCE` was populated; the corrected wrapper passed regression checks.
+Native CPU initialization/export and exact-checkpoint smoke also pass. Earlier
+PPO wiring checks used a different normalization/latency configuration and do not
+establish final-recipe learning performance.
 
 See [MOUNT.md](MOUNT.md) for the earlier interfaces and historical results, and
 the [companion board-aware guide](deploy/MOUNT_BOARD_AWARE.md) for the controller
