@@ -16,7 +16,7 @@ folder on the robot.
 | Steer v6 ride and carve | 16 of 16 audit rows | n/a | 2026-11-26: rolled the board forward on carpet for a whole clip, by gamepad. 2026-11-30: ran by gamepad. Not measured. |
 | Steer v10 (carpet drag) | 18 of 21 audit rows; 0.96 of asked speed at 6x wheel drag, 0.58 at 10x | n/a | 2026-11-26: rolled the board forward on carpet for a whole clip, by gamepad. 2026-11-30: ran by gamepad; Ethan judged it the best of the three; on long rides it fell off within 30 s. Not measured. |
 | Steer v13 (holds its line better) | 18 of 21 audit rows; 20 of 21 steering runs; 25 s drift 16.8 cm mean, 41.4 cm worst (v10: 29.0, 84.7) | n/a | 2026-11-30: ran by gamepad. Not measured. |
-| Voice skate tools (start, forward, turn, stop, end) | n/a | 629 checks pass, including the whole demo scripted for each of the three policies | Never run. |
+| Voice skate tools (start, forward, turn, stop, end) | n/a | 627 checks pass (2026-11-30, `uv run --no-project --with pyyaml python lab/test.py` in `gemini_pupper/`), including the whole demo scripted for each of the three policies | Never run. |
 | Stop, Disconnect, gamepad e-stop, tip-over on the board | n/a | Covered, including tests that fail when each one is deliberately broken | Never run through Gemini Pupper. |
 
 Nothing has been measured on the robot yet: not speed, not drift, not turn
@@ -41,7 +41,8 @@ estimates.
 
 By gamepad, ride at most 10 s at a time. Then put the stick back to zero and
 check the left feet. If either has moved more than about 2 cm along the deck,
-press the e-stop, lift Pupper and place it again (see "Reset after an e-stop"
+the harness hand holds Pupper first, then press the e-stop (the legs go limp
+on the board), lift Pupper and place it again (see "Reset after an e-stop"
 below).
 
 Why: the left (deck) feet creep along the deck toward the nose. On 2026-11-30
@@ -62,21 +63,26 @@ damping, so the legs are left tangled. This is the reset for the gamepad
 steps (`skate/DEMO.md`).
 
 What the buttons do: options releases the e-stop and re-activates the last
-controller. Square starts the skate policy: it eases the legs in a straight
-line, joint by joint, from wherever they are to the split pose over 2 s, then
-fades the policy in over 2 s. Nothing holds the pose after that.
+controller. Square starts the skate policy: it moves all the joints together
+along one straight line in joint space, from wherever they are to the split
+pose, over 2 s, then fades the policy in over 2 s. The tilt check is off
+during that 2 s ease. Nothing holds the pose after the fade-in.
 
 ### Today, no change
 
 1. Hold Pupper in the air, off the board.
 2. Untangle the legs roughly by hand.
 3. Press options to release the e-stop, then press square.
-4. The legs reach the split pose at 2 s and the policy is fully on at 4 s.
-   Place Pupper on the board inside the first 2 s.
+4. Keep Pupper in the air while the legs sweep to the split pose (2 s after
+   the controller activates). Do not place it during the sweep.
+5. Once the legs are still in the split pose, place Pupper on the board
+   before the fade-in ends (4 s after the controller activates).
 
-Options re-activates the last controller, so the ease may start on options,
-before square. Keep Pupper in the air from step 1 on. Whether square is
-still needed after options is not established.
+Which press starts the count is not established: options re-activates the
+last controller, so the ease may start on options rather than square, and
+whether square is still needed after options is not established. Watch the
+legs rather than counting: place Pupper only once they have stopped in the
+split pose.
 
 ### Proposal, not applied: triangle as a "split hold"
 
@@ -103,9 +109,12 @@ the installed config is not established. Read it on the robot first.
 
 Flow:
 
-1. Press the e-stop.
+1. The harness hand holds Pupper, then press the e-stop.
 2. Hold Pupper in the air, off the board.
 3. Press triangle: the legs ease to the split pose over 5 s, then hold.
+   Triangle is pressed here with the e-stop still engaged. Whether options
+   must be pressed first is not established; if it must, options would
+   re-activate the last controller, the skate policy, before triangle.
 4. Wait 5 s.
 5. Place Pupper on the board.
 6. Press square: it eases again from almost the same pose, then fades the
@@ -149,8 +158,9 @@ before the first run of any policy file new to the robot.
    passed. This is the first time the skate tools run on the robot, so treat
    it as a hardware test: a hand on the harness the whole time, the gamepad in
    a second person's hands.
-6. Decide the demo policy from steps 2 to 4. Change it in `skate/skate.yaml`
-   only if the chosen file has passed step 2-style riding with a TA's OK.
+6. The demo policy is decided: `steer_v10`, Ethan's pick after the
+   2026-11-30 gamepad runs of steps 2 to 4, set in `skate/skate.yaml`.
+   Change it only if another file passes step 2-style riding with a TA's OK.
 
 ## Demo Day
 

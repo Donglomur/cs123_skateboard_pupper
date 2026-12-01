@@ -12,10 +12,10 @@ Tools: `lab/part8_skate.py`. Numbers: `skate.yaml`. Config loader:
   `coast_m`). `policy:` names the one entry the robot runs; only that entry
   is loaded, and no tool lets Gemini change it.
 - `policies/` holds copies of pupper-mjlab's `skateboard/policies/` files
-  (steer v6, steer v10 and steer v13, the three catalogue entries; v13 has only
-  been run in simulation, never on the robot). To change policy, get Pupper
-  off the board, set `policy:` to another name, then run `robot/stop.sh` and
-  `robot/start.sh` (`start.sh` alone, with the stack still up, restarts only
+  (steer v6, steer v10 and steer v13, the three catalogue entries; all three
+  ran on the robot by gamepad on 2026-11-30, and `steer_v10` is the
+  default). To change policy, get Pupper off the board, set `policy:` to
+  another name, then run `robot/stop.sh` and `robot/start.sh` (`start.sh` alone, with the stack still up, restarts only
   the server and leaves the old policy in the skate controller; see
   `DEMO.md`, "Changing policy"). To add one, copy the
   file into `policies/`, add an entry and measure its estimates with

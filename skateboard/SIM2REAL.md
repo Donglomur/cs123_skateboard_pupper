@@ -228,15 +228,19 @@ files to use:
 | 8 | `policies/centred_ride_v9_max0.3_policy.json` |
 | 9 | `policies/split_steer_v6_max0.3_policy.json` first, then `policies/split_steer_v10_max0.3_policy.json` (provisional, to compare on carpet), then `policies/split_steer_v13_max0.3_policy.json` (provisional, third) (if v6 slides: `policies/split_steer_v7_max0.3_policy.json`; full stick only: `policies/split_steer_v5_max0.3_policy.json`) |
 
-On the robot (over SSH), after copying the file there, as in
-`HARDWARE_TEST.md` ("Deploy"). These commands come from the robot repo's usage
-and have not yet been run with a skate policy:
+On the robot (over SSH), as in `HARDWARE_TEST.md` ("Deploy"). These
+commands were verified on the robot on 2026-11-30. The steer files are in
+`~/gemini_pupper/skate/policies/` after a `git pull`; copy any other file to
+the robot first. `<name>` is the file name from the table above, without
+`policies/`:
 
 ```bash
 cd ~/pupper_gait_deploy
-python3 download_policy.py --file <file> --output policies/test_policy.json
+cp ~/gemini_pupper/skate/policies/<name> policies/test_policy.json
 ./deploy.sh
 ```
+
+`download_policy.py --file` is for W&B runs.
 
 ## Riding: where it stands
 
