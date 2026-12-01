@@ -48,6 +48,20 @@ BOARD_JOINTS = {
   "wheel_rl_spin",
   "wheel_rr_spin",
 }
+WALKING_PROTOCOLS = {
+  "board_aware_cpp_walking_neutral_handoff_v2",
+  "board_aware_cpp_walking_fade20ms_handoff_v1",
+  "board_aware_cpp_walking_board_relative_yaw_hold_v1",
+}
+WALKING_PHASE_NEXT = {
+  "initializing": {"fading"},
+  "fading": {"walking"},
+  "walking": {"settling_for_mount", "home_alignment"},
+  "settling_for_mount": {"home_alignment"},
+  "home_alignment": {"measured_hold"},
+  "measured_hold": {"inference"},
+  "inference": set(),
+}
 
 
 def require(condition, message):
@@ -342,8 +356,50 @@ def _mapping(metadata, states):
     )
 
 
-def _trace_alignment(metadata, trace, states):
+def _walking_prefix_alignment(row, frame, states, previous_sequence):
+  # The walking coordinator records complete post-step plant arrays, unlike
+  # the later mount rows. Validate those as well as the common measured q/dq.
+  for key in ("qpos", "qvel"):
+    values = np.asarray(row.get(key), dtype=np.float64)
+    expected = states[key][frame : frame + 1]
+    require(
+      values.shape == expected.shape and np.array_equal(values, expected),
+      f"walking trace {key} differs from recorded frame {frame}",
+    )
+  for key, expected in (
+    ("command_time_s", states["control_time_s"][frame - 1]),
+    ("measurement_time_s", states["control_time_s"][frame]),
+  ):
+    value = row.get(key)
+    require(
+      type(value) in (int, float)
+      and math.isfinite(value)
+      and abs(value - expected) <= 1e-9,
+      f"walking trace {key} differs from recorded frame {frame}",
+    )
+  before, after = (
+    row.get("measurement_sequence_before"),
+    row.get("measurement_sequence_after"),
+  )
+  require(
+    type(before) is int
+    and before >= 0
+    and type(after) is int
+    and after == before + 1
+    and (previous_sequence is None or before == previous_sequence),
+    "walking trace measurement sequence is not continuous",
+  )
+  return after
+
+
+def _trace_alignment(metadata, trace, states, manifest):
+  walking = manifest.get("entry_mode") == "walking"
+  require(
+    walking == (manifest.get("protocol") in WALKING_PROTOCOLS),
+    "walking replay entry mode and protocol disagree",
+  )
   require(len(trace) == metadata["frame_count"] - 1, "trace/frame count mismatch")
+  previous_phase, previous_sequence = None, None
   for frame, row in enumerate(trace, start=1):
     require(
       isinstance(row, dict) and not row.get("incomplete_step"),
@@ -358,10 +414,29 @@ def _trace_alignment(metadata, trace, states):
         row["physical_steps_attempted"] == int(states["physics_step"][frame]),
         "trace physics-step alignment mismatch",
       )
-    require(
-      row.get("phase") in {"home_settle", "measured_hold", "inference"},
-      "missing or unknown completed trace phase",
-    )
+    phase = row.get("phase")
+    if walking:
+      require(phase in WALKING_PHASE_NEXT, "unknown completed walking trace phase")
+      require(
+        phase == (previous_phase or "initializing")
+        or (previous_phase is not None and phase in WALKING_PHASE_NEXT[previous_phase]),
+        "walking trace phase order is invalid",
+      )
+      if phase != "inference":
+        previous_sequence = _walking_prefix_alignment(
+          row, frame, states, previous_sequence
+        )
+      else:
+        require(
+          type(row.get("physical_steps_attempted")) is int,
+          "walking inference trace is missing its physics-step counter",
+        )
+      previous_phase = phase
+    else:
+      require(
+        phase in {"home_settle", "measured_hold", "inference"},
+        "missing or unknown completed trace phase",
+      )
     robot = metadata["mapping"]["robot"]
     for key, state_name, addresses in (
       ("q", "qpos", robot["joint_qpos_addresses"]),
@@ -477,8 +552,8 @@ def load_replay(run):
   _states(metadata, states)
   _fields(metadata, fields)
   _mapping(metadata, states)
-  _trace_alignment(metadata, trace, states)
   _provenance(metadata, manifest)
+  _trace_alignment(metadata, trace, states, manifest)
   for array in [*states.values(), *fields.values()]:
     array.flags.writeable = False
   return Replay(
