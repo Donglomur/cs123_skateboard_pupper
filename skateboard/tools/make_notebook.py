@@ -209,8 +209,8 @@ if SPLIT:
       "board_side_creep": 0.0,
       "board_heading_hold": 0.0,
     })
-  if "-Steer-Grip-" in TASK:
-    # Grip only: the charge on a deck foot that carries under 4 N.
+  if "-Steer-Grip-" in TASK or "-Steer-Hold-" in TASK:
+    # Grip and Hold only: the charge on a deck foot that carries under 4 N.
     REWARD_WEIGHTS["deck_foot_unloaded"] = -2.0
   if "-Steer-Back-" in TASK:
     # Back only: the share of the backward speed reached, so a first push pays.
@@ -331,7 +331,10 @@ out = [
     " carves put back: the backward ride (-0.1 to -0.3 m/s, plus standing)"
     " with steer's carve commands (40% straight). A positive carve still asks"
     " the board to turn left (counter-clockwise from above), so rolling"
-    " backward the lean is the other way. Back's reward weights. |\n\n"
+    " backward the lean is the other way. Back's reward weights. |\n"
+    "| `Mjlab-SkateSplit-Steer-Hold-Pupper-v3` | Steer on the flat plus Grip's"
+    " charge on a deck foot that carries under 4 N: no slope and none of the"
+    " Long changes. |\n\n"
     "Train a stance's balance task before its ride task.\n"
   ),
   code(
@@ -350,6 +353,7 @@ out = [
     " settings\n"
     "#   Mjlab-SkateSplit-Steer-Back-Carve-Pupper-v3  split: steer backward,"
     " with carves\n"
+    "#   Mjlab-SkateSplit-Steer-Hold-Pupper-v3  split: steer, loaded deck feet\n"
     'TASK = "Mjlab-Skate-Balance-Pupper-v3"\n'
     "NUM_ENVS = 4096  # halve it if you hit GPU OOM\n"
     "ITERATIONS = 1500\n"

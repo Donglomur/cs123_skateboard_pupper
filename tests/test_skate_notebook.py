@@ -18,6 +18,7 @@ from mjlab.tasks.pupper_skate.pupper_skate_split_env_cfg import (
   pupper_skate_split_balance_env_cfg,
   pupper_skate_split_course_env_cfg,
   pupper_skate_split_grip_env_cfg,
+  pupper_skate_split_hold_env_cfg,
   pupper_skate_split_ramp_env_cfg,
   pupper_skate_split_ride_env_cfg,
   pupper_skate_split_steer_env_cfg,
@@ -368,3 +369,41 @@ def test_notebook_offers_the_back_carve_task():
   exec(_reward_weights_cell(), back)
   assert weights == back["REWARD_WEIGHTS"]
   assert weights["board_progress"] == 4.0
+
+
+HOLD = "Mjlab-SkateSplit-Steer-Hold-Pupper-v3"
+
+
+def test_notebook_offers_the_hold_task():
+  settings = [c for c in _code_cells() if "NUM_ENVS = " in c]
+  assert len(settings) == 1
+  assert f"#   {HOLD}" in settings[0]
+  assert f"| `{HOLD}` |" in NOTEBOOK.read_text()
+  # The steer table plus the unloaded deck foot, at the env's weights.
+  scope: dict = {"TASK": HOLD}
+  exec(_reward_weights_cell(), scope)
+  weights = scope["REWARD_WEIGHTS"]
+  rewards = pupper_skate_split_hold_env_cfg().rewards
+  assert set(weights) == set(rewards)
+  for name, weight in weights.items():
+    assert weight == pytest.approx(rewards[name].weight), name
+  assert weights["deck_foot_unloaded"] == -2.0
+  steer: dict = {"TASK": "Mjlab-SkateSplit-Steer-Pupper-v3"}
+  exec(_reward_weights_cell(), steer)
+  assert weights == {**steer["REWARD_WEIGHTS"], "deck_foot_unloaded": -2.0}
+  assert "board_progress" not in weights
+
+
+def test_hold_trains_the_unloaded_deck_foot_at_minus_2():
+  # The train cell's own loop, on the registered Hold cfg.
+  train = [c for c in _code_cells() if "launch_training(" in c]
+  assert len(train) == 1
+  lines = train[0].splitlines()
+  start = lines.index("for name, weight in REWARD_WEIGHTS.items():")
+  apply = "\n".join(lines[start : start + 3])
+  scope: dict = {"TASK": HOLD, "env_cfg": load_env_cfg(HOLD)}
+  exec(_reward_weights_cell(), scope)
+  exec(apply, scope)
+  term = scope["env_cfg"].rewards["deck_foot_unloaded"]
+  assert term.func is mdp.deck_foot_unloaded
+  assert term.weight == -2.0

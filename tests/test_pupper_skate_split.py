@@ -92,6 +92,7 @@ from mjlab.tasks.pupper_skate.pupper_skate_split_env_cfg import (
   pupper_skate_split_balance_env_cfg,
   pupper_skate_split_course_env_cfg,
   pupper_skate_split_grip_env_cfg,
+  pupper_skate_split_hold_env_cfg,
   pupper_skate_split_ramp_env_cfg,
   pupper_skate_split_ride_env_cfg,
   pupper_skate_split_steer_env_cfg,
@@ -3509,3 +3510,72 @@ def test_back_carve_policy_exports_a_backward_carve_clip():
   env.close()
   assert policy["command_clip"]["vx"] == [-0.3, 0.0]
   assert policy["command_clip"]["wz"] == [-0.6, 0.6]
+
+
+##
+# Steer Hold: the flat steer task plus the unloaded-deck-foot charge.
+##
+
+HOLD_TASK = "Mjlab-SkateSplit-Steer-Hold-Pupper-v3"
+
+
+def test_hold_task_is_steer_plus_the_unloaded_deck_foot_charge():
+  for play in (False, True):
+    hold = pupper_skate_split_hold_env_cfg(play=play)
+    steer = pupper_skate_split_steer_env_cfg(play=play)
+    term = hold.rewards["deck_foot_unloaded"]
+    assert term.func is mdp.deck_foot_unloaded
+    assert term.weight == -2.0
+    assert term.params == {"sensor_name": "deck_feet_contact", "min_load": 4.0}
+    assert set(hold.rewards) == set(steer.rewards) | {"deck_foot_unloaded"}
+    for name, other in steer.rewards.items():
+      assert hold.rewards[name] == other, name
+    assert hold.terminations == steer.terminations
+    assert hold.events == steer.events
+    assert hold.commands == steer.commands
+    assert hold.episode_length_s == steer.episode_length_s
+    # No slope and none of the Long changes.
+    assert "slope_gravity" not in hold.events
+    assert "against_floor" not in hold.rewards["tilt"].params
+    assert hold.rewards["board_creep"].params["rate_cap"] == BOARD_CREEP_CAP
+    grip = hold.events["deck_foot_friction"].params["ranges"]
+    assert grip == DECK_FOOT_FRICTION_RANGE
+
+
+def test_hold_leaves_the_other_tasks_as_they_were():
+  for play in (False, True):
+    # Built after a Hold config, so a shared rewards dict would show.
+    pupper_skate_split_hold_env_cfg(play=play)
+    term = pupper_skate_split_grip_env_cfg(play=play).rewards["deck_foot_unloaded"]
+    assert term.func is mdp.deck_foot_unloaded
+    assert term.weight == -2.0
+    assert term.params == {"sensor_name": "deck_feet_contact", "min_load": 4.0}
+    grip = pupper_skate_split_grip_env_cfg(play=play)
+    assert grip.events["slope_gravity"].params == {
+      "pitch_range_deg": (0.0, 0.0) if play else (-5.0, 5.0),
+      "cross_range_deg": (0.0, 0.0) if play else (-1.0, 1.0),
+      "flat_share": 0.3,
+    }
+    assert grip.rewards["board_creep"].params["rate_cap"] == 0.005
+    assert grip.events["deck_foot_friction"].params["ranges"] == (0.3, 1.4)
+    for cfg in (
+      pupper_skate_split_steer_env_cfg(play=play),
+      pupper_skate_split_course_env_cfg(play=play),
+      pupper_skate_split_course_env_cfg(play=play, slope=True),
+      pupper_skate_split_ramp_env_cfg(play=play),
+      pupper_skate_split_back_env_cfg(play=play),
+      pupper_skate_split_back_carve_env_cfg(play=play),
+      pupper_skate_split_ride_env_cfg(play=play),
+      pupper_skate_split_balance_env_cfg(play=play),
+    ):
+      assert "deck_foot_unloaded" not in cfg.rewards
+    steer = pupper_skate_split_steer_env_cfg(play=play)
+    assert "slope_gravity" not in steer.events
+    assert steer.rewards["board_creep"].params["rate_cap"] == BOARD_CREEP_CAP
+    assert steer.events["deck_foot_friction"].params["ranges"] == (
+      DECK_FOOT_FRICTION_RANGE
+    )
+
+
+def test_hold_task_is_registered():
+  assert HOLD_TASK in list_tasks()

@@ -238,6 +238,9 @@ BACK_BOARD_PROGRESS_WEIGHT = 4.0
 # DECK_FOOT_MIN_LOAD, 0 to 1.
 DECK_FOOT_MIN_LOAD = 4.0
 DECK_FOOT_UNLOADED_WEIGHT = -2.0
+# Steer Hold: the same charge on the flat steer task, with no slope and none of
+# the Long changes. Grip v17 crept less than v10 but slope training cost flat
+# endurance, and the charge had never been trained without the slope.
 
 # Split tasks: strict friction on the contacts. MuJoCo's soft contacts let a
 # loaded foot slip slowly under a steady sideways load; real grip tape holds.
@@ -1074,9 +1077,25 @@ def pupper_skate_split_grip_env_cfg(play: bool = False) -> ManagerBasedRlEnvCfg:
   ``feet_on_deck`` counts). Everything else is the Slope task's.
   """
   cfg = pupper_skate_split_course_env_cfg(play=play, slope=True)
+  _add_deck_foot_unloaded(cfg)
+  return cfg
+
+
+def _add_deck_foot_unloaded(cfg: ManagerBasedRlEnvCfg) -> None:
+  """Add the charge on a deck foot that carries under DECK_FOOT_MIN_LOAD."""
   cfg.rewards["deck_foot_unloaded"] = RewardTermCfg(
     func=mdp.deck_foot_unloaded,
     weight=DECK_FOOT_UNLOADED_WEIGHT,
     params={"sensor_name": "deck_feet_contact", "min_load": DECK_FOOT_MIN_LOAD},
   )
+
+
+def pupper_skate_split_hold_env_cfg(play: bool = False) -> ManagerBasedRlEnvCfg:
+  """The flat steer task plus a charge on a deck foot that loses its load.
+
+  The Grip task's ``deck_foot_unloaded`` term without the slope or the Long
+  changes. Everything else is the steer task's.
+  """
+  cfg = pupper_skate_split_steer_env_cfg(play=play)
+  _add_deck_foot_unloaded(cfg)
   return cfg
