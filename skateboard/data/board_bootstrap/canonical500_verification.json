@@ -1,0 +1,210 @@
+{
+  "verification": "PASS",
+  "scope": "Independent artifact integrity, native checkpoint/optimizer lineage, exact exported arrays and per-trial physical-stage audit verification; no forward pass or simulation",
+  "artifact_manifest_sha256": "029399d7acefc7af1b3dd97235eaaf79b3560f2040fa0ab31c3a866b6e10bbd3",
+  "downloaded_manifest_entries_verified": {
+    "source-manifest.json": "a1f48ba1f57c18eda5a23de89ddcf9a6e5c9ae154b24d05217abab88a56d91ea",
+    "runtime.json": "2d29e22381a19e88e534707ab9a6d7ab6054dc048d0842ea5830cbc5a40ac75c",
+    "audit.json": "a1a2c59a24b0aeb4c11a65059832cc4d42519755d6745adaf474e4d632e5beac",
+    "nominal_audit.json": "93aced889389bf859a68101c2929f12cfe206318777e7ebd10fad2386b09f5e8",
+    "warp-cache.json": "790f30f9ba7f948ae07ec05c64aaa21860e68399c8783f61994788cb43d11220",
+    "phase-timings.jsonl": "26857a12e2936f134e0a0dbf8e55728a06bb4f5be846b025fdc3bf35f03b4c60",
+    "stage_gate.json": "e4dbcdd5666398eed52c1988335e22a18af091f3435a582dcc95abff3a0c0801",
+    "status.json": "50cf51ba150e69b53303e8d46ad0fac0d56f5f9c980b87f12703fe27f0ead274",
+    "checkpoints/model_498.pt": "3abd1220d12755bb9755fd1b00e905b1548ed34a40355b3788ababee37e4a174",
+    "train/policy.json": "6e4a87cfe0db24d0beaaeb1da6125bd3ab1762a85b1bd17606c23903d39a37a6",
+    "train/run.json": "9d5cef1c566008ea7558bb0e82178da77d6504d9a8416a4af8f368a2c1413b8d"
+  },
+  "additional_manifest_entries_verified_from_input451_directory": {
+    "input_policy_provenance.json": "2fb70edb7847749aa0ba59d2e249eb91f2e9751746a24bc607537af0bcf306cd",
+    "input_policy.json": "b989c0039d54b1eda978e3061ccaef2e6e111c6f74f0cd55cda7236c99f05ff8",
+    "input_audit.json": "07b43a753fc36ec6b117f950474e4c79a97796ffb06b558cb9e8c4e872989207",
+    "input_nominal_audit.json": "b283c0addeacb593aa405d7762d62ab68fbf964329f7e451bbab040fb418f9ac"
+  },
+  "manifest_entries_not_locally_verified": [
+    "bootstrap.json",
+    "checkpoint_provenance.json",
+    "checkpoints/model_450.pt",
+    "checkpoints/model_460.pt",
+    "checkpoints/model_470.pt",
+    "checkpoints/model_480.pt",
+    "checkpoints/model_490.pt",
+    "continuation-registration.json",
+    "continuation-submission.json",
+    "image-identity.json",
+    "job-id.txt",
+    "partition.txt",
+    "smoke/smoke.json",
+    "source-archive.txt",
+    "submission-argv.json"
+  ],
+  "manifest_scope_note": "All11 downloaded manifest-listed artifacts verified. The manifest itself is hashed separately; other remote artifacts were not claimed locally verified.",
+  "source_revision": "5711d3f3b57e3b2dbdaf718bdce91ad7674eb379",
+  "source_manifest_sha256": "a1f48ba1f57c18eda5a23de89ddcf9a6e5c9ae154b24d05217abab88a56d91ea",
+  "checkpoint_sha256": "3abd1220d12755bb9755fd1b00e905b1548ed34a40355b3788ababee37e4a174",
+  "policy_sha256": "6e4a87cfe0db24d0beaaeb1da6125bd3ab1762a85b1bd17606c23903d39a37a6",
+  "native_iteration_label": 498,
+  "native_training_state": {
+    "schema_version": 1,
+    "curriculum_stage": "one_foot_fixed",
+    "policy_stage": "one_foot_fixed",
+    "source_checkpoint_stage": "one_foot_fixed",
+    "source_checkpoint_sha256": "2e98db20b835fbcd08a3e573b87ea4b94958938a8c9374668e97cebf186d020d",
+    "actor_updates_completed": 500,
+    "actor_updates_since_load": 49,
+    "scheduler_learning_rate": 0.00011390625000000003,
+    "status": "ppo_candidate_unaudited",
+    "hardware_qualified": false
+  },
+  "optimizer_verification": {
+    "full_actor_critic_optimizer_present": true,
+    "all_model_and_optimizer_tensors_finite": true,
+    "same_parameter_ids_as_input451": true,
+    "state_parameter_count": 17,
+    "input_step_min_max": [
+      9020.0,
+      9020.0
+    ],
+    "final_step_min_max": [
+      10000.0,
+      10000.0
+    ],
+    "per_parameter_step_increment": 980,
+    "expected_increment_basis": "49 PPO cycles x5 epochs x4 minibatches",
+    "scheduler_and_optimizer_learning_rates": [
+      0.00011390625000000003
+    ]
+  },
+  "export_arrays_exactly_match_native": [
+    {
+      "layer": 0,
+      "native_weight_shape": [
+        512,
+        268
+      ],
+      "all_weights_and_biases_exact": true
+    },
+    {
+      "layer": 1,
+      "native_weight_shape": [
+        256,
+        512
+      ],
+      "all_weights_and_biases_exact": true
+    },
+    {
+      "layer": 2,
+      "native_weight_shape": [
+        128,
+        256
+      ],
+      "all_weights_and_biases_exact": true
+    },
+    {
+      "layer": 3,
+      "native_weight_shape": [
+        12,
+        128
+      ],
+      "all_weights_and_biases_exact": true
+    }
+  ],
+  "lineage": {
+    "input_actual_updates": 451,
+    "additional_updates": 49,
+    "output_actual_updates": 500,
+    "input_sha256": "2e98db20b835fbcd08a3e573b87ea4b94958938a8c9374668e97cebf186d020d",
+    "export_source_sha256": "3abd1220d12755bb9755fd1b00e905b1548ed34a40355b3788ababee37e4a174",
+    "export_per_load_updates": 0,
+    "export_reload_note": "Standalone export reloads the final500 checkpoint, resetting per-load count while preserving cumulative500 and policy stage."
+  },
+  "audits": {
+    "randomized": {
+      "trials": 64,
+      "all_per_trial_strict_and_retained_flags_true": true,
+      "physical_verdict": "PASS",
+      "observed_seconds_min_max": [
+        14.999999999999769,
+        14.999999999999769
+      ],
+      "completion_seconds_min_mean_max": [
+        2.0400000000000014,
+        2.1125000000000016,
+        2.660000000000002
+      ],
+      "max_torque_saturation_fraction": 0.0013333333333333333,
+      "joint_limit_trials": 0,
+      "post_goal_stability_losses": 0,
+      "guard_covered_trials": 36,
+      "guard_verdict": "FAIL",
+      "combined_verdict": "FAIL",
+      "false_ready_trials": 0,
+      "fixed_root_runtime_verified": true,
+      "easier_start_fraction": 0.0,
+      "full_floor_start": false,
+      "full_floor_free_board": false
+    },
+    "nominal": {
+      "trials": 1,
+      "all_per_trial_strict_and_retained_flags_true": true,
+      "physical_verdict": "PASS",
+      "observed_seconds_min_max": [
+        14.999999999999769,
+        14.999999999999769
+      ],
+      "completion_seconds_min_mean_max": [
+        2.2000000000000015,
+        2.2000000000000015,
+        2.2000000000000015
+      ],
+      "max_torque_saturation_fraction": 0.0013333333333333333,
+      "joint_limit_trials": 0,
+      "post_goal_stability_losses": 0,
+      "guard_covered_trials": 1,
+      "guard_verdict": "PASS",
+      "combined_verdict": "PASS",
+      "false_ready_trials": 0,
+      "fixed_root_runtime_verified": true,
+      "easier_start_fraction": 0.0,
+      "full_floor_start": false,
+      "full_floor_free_board": false
+    }
+  },
+  "declared_partial_stage_gate_satisfied": true,
+  "checkpoint_usable_for_owner_selected_next_stage_training": true,
+  "stage_advancement_selected_by_this_review": false,
+  "comparison_to_input451": {
+    "random_physical": "64/64 ->64/64",
+    "nominal_physical": "1/1 ->1/1",
+    "random_guard_coverage": "39/64 ->36/64",
+    "random_guard_coverage_change_trials": -3,
+    "nominal_guard": "PASS ->PASS",
+    "random_false_ready_trials": "0 ->0",
+    "interpretation": "No demonstrated physical-stage improvement; observed readiness coverage is3 trials lower. Single development batch is not evidence of a statistically established degradation."
+  },
+  "qualification": {
+    "stage_gate_declares_qualified": false,
+    "full_floor_mount": false,
+    "free_board_mount": false,
+    "controller_readiness": false,
+    "rider_handoff": "not_evaluated",
+    "hardware_qualified": false
+  },
+  "caveats": [
+    "Partial one-foot starts on a fixed board with no audit easier mixture; not floor/full-free success.",
+    "Randomized guard and combined verdicts FAIL; saved aggregate metrics do not identify the failed readiness predicate.",
+    "Retention is through15s after policy activation, not15 additional seconds after goal completion.",
+    "Development seed10; protected seeds not evaluated.",
+    "v3 status requested_resources reports stale template60min; do not use it as actual allocation evidence.",
+    "No checkpoint loading into a live environment or numerical forward executed by this verification."
+  ],
+  "input_artifacts_unchanged": true,
+  "verification_cost": {
+    "wall_s": 2.056302958051674,
+    "cpu_s": 1.564523,
+    "control_steps": 0,
+    "physics_steps": 0,
+    "optimizer_updates": 0,
+    "actor_forwards": 0
+  }
+}

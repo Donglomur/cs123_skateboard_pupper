@@ -1,0 +1,119 @@
+{
+  "schema_version": 1,
+  "source_repo": "RUNTIME_SOURCE_REPO_REQUIRED",
+  "source_revision": "RUNTIME_VERIFIED_SOURCE_REVISION_REQUIRED",
+  "cohorts": {
+    "nominal_seed10": {
+      "id": "nominal_seed10",
+      "seed": 10,
+      "nominal": true,
+      "num_worlds": 1,
+      "split_by_world_id": {
+        "0": "positive_control"
+      }
+    },
+    "randomized_seed20": {
+      "id": "randomized_seed20",
+      "seed": 20,
+      "nominal": false,
+      "num_worlds": 32,
+      "split_by_world_id": {
+        "0": "train",
+        "1": "train",
+        "2": "train",
+        "3": "train",
+        "4": "train",
+        "5": "train",
+        "6": "train",
+        "7": "train",
+        "8": "train",
+        "9": "train",
+        "10": "train",
+        "11": "train",
+        "12": "train",
+        "13": "train",
+        "14": "train",
+        "15": "train",
+        "16": "train",
+        "17": "train",
+        "18": "train",
+        "19": "train",
+        "20": "train",
+        "21": "train",
+        "22": "train",
+        "23": "train",
+        "24": "heldout",
+        "25": "heldout",
+        "26": "heldout",
+        "27": "heldout",
+        "28": "heldout",
+        "29": "heldout",
+        "30": "heldout",
+        "31": "heldout"
+      }
+    }
+  },
+  "protocol": {
+    "stage": "board-floor-fixed",
+    "prefix_controls": 328,
+    "maximum_suffix_calls": 422,
+    "controls": 750,
+    "physics_steps": 3750,
+    "home_hold_seconds": 0,
+    "easier_start_fraction": 0,
+    "optimizer_updates": 0,
+    "native_audit_loop_unchanged": true,
+    "instant_shell_stop": false,
+    "qcross_handling": "native_audit_latch_and_whole_trajectory_rejection"
+  },
+  "inputs": {
+    "trajectory": {
+      "path": "composed_scale06_bridge08.npz",
+      "sha256": "4cd814758e20d42fbde805020d4e1928fcd1ea71ec8c43f4be4b4586ab160e31"
+    },
+    "policy": {
+      "path": "RUNTIME_CANONICAL_POLICY_REQUIRED",
+      "sha256": "6e4a87cfe0db24d0beaaeb1da6125bd3ab1762a85b1bd17606c23903d39a37a6"
+    },
+    "native_checkpoint": {
+      "path": "RUNTIME_CANONICAL_NATIVE_CHECKPOINT_REQUIRED",
+      "sha256": "3abd1220d12755bb9755fd1b00e905b1548ed34a40355b3788ababee37e4a174"
+    },
+    "verification": {
+      "path": "canonical500_verification.json",
+      "sha256": "498fcc615978c33986535af9fbd2baa07d46f370d482fc4aeb7921e53b380165"
+    },
+    "source_manifest": {
+      "path": "RUNTIME_VERIFIED_SOURCE_MANIFEST_REQUIRED",
+      "sha256": "RUNTIME_VERIFIED_SOURCE_MANIFEST_SHA256_REQUIRED"
+    },
+    "rider": {
+      "path": "../../policies/split_steer_v6_max0.3_policy.json",
+      "sha256": "d7164e00aeb5bfb67e7744c45ad149698af89ce21866f337a9e82c874c0d09d1"
+    },
+    "collector": {
+      "path": "../../tools/collect_mount_demonstrations.py",
+      "sha256": "8377d36a3a92800033046bf4727fe6a4849edd4baf33a470556b7955e1f51223"
+    }
+  },
+  "execution": {
+    "authorized": false,
+    "state": "PREPARATION_ONLY_UNSELECTED",
+    "selected_cohort": null,
+    "attempts": 1,
+    "automatic_retry": false,
+    "full_child_wall_seconds": null,
+    "device": null,
+    "cpu_threads": 2,
+    "external_supervisor_registration": null,
+    "output": null
+  },
+  "study_selection_pending": [
+    "nominal GPU backend positive-control admission",
+    "randomized collection execution",
+    "minimum eligible train/heldout thresholds",
+    "BC training budget and PPO continuation",
+    "external complete-child supervisor/SSH/Sherlock execution"
+  ],
+  "qualification_scope": "Unselected packaged template. Runtime helper must resolve verified source/canonical inputs and supervisor/positive-control bindings. No Mac paths or implicit execution."
+}
