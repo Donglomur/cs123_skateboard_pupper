@@ -23,3 +23,4 @@ class RunConfig:
   max_wall_seconds: float = 300.0
   max_control_steps: int = 1400
   max_physics_steps: int = 7000
+  record_replay: bool = False

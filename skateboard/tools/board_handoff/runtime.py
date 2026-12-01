@@ -182,6 +182,56 @@ def _build_bridge(config, report, budget):
   return bridge
 
 
+def _start_replay(config, loaded, report, raw, budget):
+  """Opt-in copies only; the default path does not import recording code."""
+  if not config.record_replay:
+    return None
+  from .replay_capture import ReplayCapture
+
+  manifest = loaded["manifest"]
+  recorder = ReplayCapture(
+    raw,
+    Path(config.output_dir) / "replay",
+    control_dt_s=DT,
+    max_control_steps=config.max_control_steps,
+    provenance={
+      "protocol": PROTOCOL,
+      "task": TASK,
+      "seed": config.seed,
+      "nominal": True,
+      "mount": manifest["mount"],
+      "rider": manifest["rider"],
+      "mount_training_state": loaded["mount"].get("board_aware_training_state", {}),
+      "mount_skill": loaded["mount"].get("mount_skill", {}),
+      "runtime": report["runtime"],
+    },
+  )
+  recorder.capture(budget.control_steps, budget.physics_steps)
+  return recorder
+
+
+def _finish_replay(recorder, config, report):
+  """Bind the saved bundle without masking an existing trial failure."""
+  if recorder is None:
+    return True
+  try:
+    report["replay"] = recorder.finish(
+      Path(config.output_dir) / "trace.jsonl",
+      Path(config.output_dir) / "manifest.json",
+    )
+  except Exception as error:
+    report["replay"] = {
+      "enabled": True,
+      "capture_complete": False,
+      "error": repr(error),
+    }
+  complete = report["replay"].get("capture_complete") is True
+  if not complete and report.get("status") == "completed":
+    report["status"] = "failed"
+    report["error"] = "Replay recording is incomplete; inspect report.replay"
+  return complete
+
+
 def execute(config, preflight_data):
   """Reserve a new output directory, then execute exactly one bounded trial.
 
@@ -373,6 +423,7 @@ def run_trial(config, loaded, budget, report, bridge, buttons):
   raw = cast(Any, None)
   env = cast(Any, None)
   actor = original_audit = transport = None
+  replay_recorder = None
   original_result = None
   riding_at = armed_at = confirmed_at = None
   accepted_confirmation_eligible = False
@@ -490,7 +541,10 @@ def run_trial(config, loaded, budget, report, bridge, buttons):
 
   def step(action):
     budget.control()
-    return env.step(torch.as_tensor(action, dtype=torch.float32, device=raw.device))
+    result = env.step(torch.as_tensor(action, dtype=torch.float32, device=raw.device))
+    if replay_recorder is not None:
+      replay_recorder.capture(budget.control_steps, budget.physics_steps)
+    return result
 
   def count_startup(phase, state):
     safety = startup_safety[phase]
@@ -589,6 +643,9 @@ def run_trial(config, loaded, budget, report, bridge, buttons):
       np.testing.assert_allclose(arr(-bias[0, ctrl, 2]), 0.25, rtol=0, atol=1e-7)
       report["status"] = "running"
       report["before_settle"] = physical_state()
+      replay_recorder = _start_replay(config, loaded, report, raw, budget)
+      if replay_recorder is not None:
+        stack.callback(replay_recorder.seal)
       for settle_tick in range(round(HOME_SETTLE_S / DT)):
         button_state = buttons.advance(settle_tick)
         for event in button_state["changes"]:
@@ -948,6 +1005,7 @@ def run_trial(config, loaded, budget, report, bridge, buttons):
       mount_control_step=np.asarray(histories["mount_control_step"], np.int64),
       rider_control_step=np.asarray(histories["rider_control_step"], np.int64),
     )
+    replay_complete = _finish_replay(replay_recorder, config, report)
     if original_audit is not None and original_result is None:
       original_result = original_audit.summary("combined")
     enough_retention = (
@@ -981,6 +1039,7 @@ def run_trial(config, loaded, budget, report, bridge, buttons):
     )
     report["passed"] = bool(
       report["status"] == "completed"
+      and replay_complete
       and original_result
       and all(startup_phase_passed(phase) for phase in startup_safety)
       and original_result["physical_verdict"]

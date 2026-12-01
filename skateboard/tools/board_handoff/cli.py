@@ -179,6 +179,11 @@ def parse_config(argv=None):
     help="per-run wall limit, including compilation/setup (default: 300)",
   )
   parser.add_argument(
+    "--record-replay",
+    action="store_true",
+    help="record complete poses and private model for later offline video",
+  )
+  parser.add_argument(
     "--check",
     action="store_true",
     help="validate without compiling, writing or constructing a simulator",
@@ -218,6 +223,7 @@ def parse_config(argv=None):
     events_path=event_path,
     events_sha256=events_hash,
     max_wall_seconds=args.max_wall_seconds,
+    record_replay=args.record_replay,
   )
   return config, args.check
 
@@ -382,6 +388,11 @@ def preflight(config):
       "max_physics_steps": config.max_physics_steps,
       "max_wall_seconds": config.max_wall_seconds,
     },
+    "replay_capture": {
+      "enabled": config.record_replay,
+      "schema_version": 1,
+      "purpose": "offline recorded-pose replay; no dynamics continuation",
+    },
     "source_hashes": {str(path): digest for path, digest in tracked.items()},
     "bridge_probe": probe,
     "scope": "Nominal simulator diagnostic; interface validation is not physical success or hardware qualification",
@@ -405,6 +416,7 @@ def main(argv=None):
         json.dumps(
           {
             "interface_check_passed": True,
+            "record_replay": config.record_replay,
             "physics_steps": 0,
             "writes": 0,
             "rider": data["rider_label"],

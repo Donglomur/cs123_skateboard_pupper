@@ -134,3 +134,45 @@ retention still require validation with a successful mounting policy.
 Host/interface tests and a successful `--check` do not establish mounting or
 handoff success. The initial zero-step harness failure and its termination-buffer
 repair are preserved in the experiment record.
+
+## Record poses for an offline video
+
+Add `--record-replay` to the button command for a trial you intend to record.
+Recording is off by default. `--record-replay --check` still performs a read-only
+preflight; it does not create a recording or run physics.
+
+The recording stores the initial pose and each completed 20 ms step, including
+the board's seven articulated joints, a private compiled model, and changes to
+the selected world's model fields. It adds memory and file-writing work within
+the same wall-time budget. It does not request new observations or change
+commands, policy history, or random sampling. Native confirmation that enabling
+recording preserves the trajectory remains part of the next authorized trial.
+
+After a recorded trial finishes, check and render its saved poses:
+
+```bash
+uv run --frozen --extra cpu python skateboard/tools/replay_button_mount.py \
+  --run outputs/mount-to-v6 --output outputs/mount-to-v6.mp4 --check
+
+uv run --frozen --extra cpu python skateboard/tools/replay_button_mount.py \
+  --run outputs/mount-to-v6 --output outputs/mount-to-v6.mp4
+```
+
+The offline command verifies saved artifact hashes and the report's recording
+and manifest bindings before opening graphics. It requires the recorded MuJoCo
+version and an available offscreen graphics/FFmpeg setup. It loads a private model and displays the
+recorded poses; it does not create an environment, run an actor, reset a trial,
+or step physics. Captions show the recorded controller phase, training metadata,
+selected rider and trial result. A recorded failed trial remains labeled failed.
+The video is a pose replay, not a continuation checkpoint or new success audit.
+
+Older traces lack full board articulation and cannot be reconstructed by this
+command. Incomplete or mismatched recordings are refused. A failure within a
+control step, nonfinite state, or unexpected reset can leave an incomplete
+recording, so every failed trial is not necessarily renderable. The current
+audit disables automatic resets.
+
+A static toy fixture exercised the actual MuJoCo offscreen renderer and H.264
+encoder without stepping physics. No complete native board-aware replay bundle
+or successful learned mount-to-rider video has been validated yet; the earlier
+scripted-mount video is a different experiment.
