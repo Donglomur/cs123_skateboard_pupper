@@ -168,6 +168,34 @@ history: it timed out at 15 s with no stable-goal dwell and one joint-limit
 trial. The new candidate passed without limits or saturation. This was a
 separate evaluation; corrected-history samples were not added to training.
 
+Reproduce the corrected settled-entry diagnostic with the public audit:
+
+```bash
+uv run python skateboard/tools/mount_audit.py \
+  --stage mount --policy logs/mount_demo/warm_entry_01/policy.json \
+  --output logs/mount_demo/warm_entry_01/settled.json \
+  --nominal --home-hold-seconds 1 \
+  --criterion physical --num-envs 1 --seed 10 --device cpu
+```
+
+The public command reproduced the recorded 14.26 s result, all 45 aggregate
+metrics, and the exact initial measured-history hash with the original candidate.
+To record that same attempt, pass the same entry options to the renderer:
+
+```bash
+uv run python skateboard/tools/render_mount.py \
+  --stage mount --policy logs/mount_demo/warm_entry_01/policy.json \
+  --output logs/mount_demo/warm_entry_01/settled.mp4 \
+  --nominal --home-hold-seconds 1 \
+  --num-envs 1 --env-index 0 --seed 10 --device cpu
+```
+
+Reports and videos label these options as entry diagnostics. The policy still
+has 15 seconds after activation, with the unchanged 1.5-second goal dwell.
+A failed HOME hold aborts the attempt without a reset or retry. Omitting both
+entry options retains the registered randomized-reset audit. These commands
+do not execute the controller's measured-target hold, fade, or rider handoff.
+
 The controller startup diagnostic additionally used a one-second HOME settle
 before the measured-pose hold, fed back effective applied actions, and allowed
 15 s after inference began. It failed despite deck contacts at the deadline.

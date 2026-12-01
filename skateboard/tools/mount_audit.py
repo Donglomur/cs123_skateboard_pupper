@@ -21,11 +21,18 @@ Physical retention and readiness-guard results are reported separately.
 --criterion physical selects the unchanged physical retention checks for the
 exit status; the default combined additionally requires the guard to detect all
 retained mounts without false readiness. A guard that never fires cannot pass.
+
+--nominal removes startup physical randomization and placement noise while
+preserving actor noise and IMU latency. --home-hold-seconds 1 holds HOME before
+policy activation, then repeats a newly measured frame into the actor history.
+These are development entry diagnostics, not randomized qualification or the
+controller's startup/fade sequence. Policy time still runs from zero to 15 s.
 """
 
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import math
 import os
@@ -106,6 +113,7 @@ class FirstEpisodeAudit:
   peak_torque_use: np.ndarray = field(init=False)
   board_travel: np.ndarray = field(init=False)
   termination_counts: dict[str, int] = field(default_factory=dict)
+  entry_protocol: dict[str, Any] = field(default_factory=dict)
 
   def __post_init__(self) -> None:
     if self.num_envs < 1 or not math.isfinite(self.step_dt) or self.step_dt <= 0:
@@ -334,6 +342,167 @@ def configure_audit(cfg: Any) -> float:
   return dwell
 
 
+def configure_entry(cfg: Any, *, nominal: bool = False) -> None:
+  """Select a diagnostic reset without changing observation noise or latency.
+
+  Nominal means the registered pose with no startup physical randomization or
+  placement noise. It does not mean noise-free observations. Default False is
+  an exact no-op on the registered audit configuration.
+  """
+  if nominal:
+    cfg.events = {
+      name: term for name, term in cfg.events.items() if term.mode != "startup"
+    }
+    cfg.events["reset_mount"].params.update(
+      xy_noise=0.0, yaw_noise=0.0, relative_yaw_noise=0.0
+    )
+
+
+def entry_protocol(nominal: bool, home_hold_seconds: float) -> dict[str, Any]:
+  """Describe the entry separately from the unchanged policy-time audit."""
+  if not math.isfinite(home_hold_seconds) or home_hold_seconds < 0:
+    raise ValueError("home_hold_seconds must be finite and nonnegative")
+  diagnostic = nominal or home_hold_seconds > 0
+  return {
+    "nominal": nominal,
+    "home_hold_seconds": home_hold_seconds,
+    "scope": (
+      "development entry diagnostic; not randomized qualification or controller startup"
+      if diagnostic
+      else "registered randomized-reset audit; no controller startup or rider handoff"
+    ),
+    "policy_horizon_s": TIMEOUT_S,
+    "video_clock_origin": "policy_activation",
+    "home_hold": {
+      "requested_seconds": home_hold_seconds,
+      "actual_seconds": 0.0,
+      "completed": home_hold_seconds == 0,
+      "status": "not_requested" if home_hold_seconds == 0 else "pending",
+      "failed_trials": 0,
+      "unattempted_trials": 0,
+    },
+  }
+
+
+def hold_home_before_policy(
+  raw: Any, env: Any, seconds: float
+) -> tuple[dict[str, Any], np.ndarray]:
+  """Hold HOME in continuous physics, then seed history from a measured frame.
+
+  No entity, actuator, action, command, termination or IMU latency reset occurs.
+  A failed first attempt aborts the whole batch before any policy call; surviving
+  worlds are explicitly unattempted. Only a successful hold clears the episode
+  clock and observation-manager history. This is not the controller's fade-in.
+  """
+  import torch
+
+  from mjlab.asset_zoo.robots.pupper_v3.pupper_constants import PUPPER_EFFORT_LIMIT
+
+  info = entry_protocol(False, seconds)["home_hold"]
+  failed = np.zeros(raw.num_envs, dtype=bool)
+  if seconds == 0:
+    return info, failed
+  if raw.cfg.auto_reset:
+    raise ValueError("HOME hold requires an audit with auto_reset=False")
+  steps = max(1, math.ceil(seconds / raw.step_dt - 1e-9))
+  zeros = torch.zeros(
+    (raw.num_envs, raw.action_manager.total_action_dim), device=raw.device
+  )
+  joint_limit_ever = np.zeros(raw.num_envs, dtype=bool)
+  saturated = np.zeros(raw.num_envs, dtype=int)
+  peak_torque = np.zeros(raw.num_envs)
+  reasons: dict[str, int] = {}
+  completed_steps = 0
+  original_horizon = raw.cfg.episode_length_s
+  # Prehold time does not consume the policy's 15 s horizon. Physical failure
+  # terms still run on every warmup step, even for holds longer than 15 s.
+  raw.cfg.episode_length_s = max(original_horizon, (steps + 1) * raw.step_dt)
+  robot = raw.scene["robot"]
+
+  def array(tensor):
+    return tensor.detach().cpu().numpy().copy()
+
+  try:
+    with torch.no_grad():
+      for step in range(steps):
+        _, _, done, _ = env.step(zeros)
+        completed_steps = step + 1
+        q, dq = array(robot.data.joint_pos), array(robot.data.joint_vel)
+        bounds = array(robot.data.joint_pos_limits)
+        torque = (
+          np.max(np.abs(array(robot.data.actuator_force)), axis=1) / PUPPER_EFFORT_LIMIT
+        )
+        finite = (
+          np.isfinite(q).all(axis=1) & np.isfinite(dq).all(axis=1) & np.isfinite(torque)
+        )
+        limits = np.any(
+          (q < bounds[..., 0] - 1e-4) | (q > bounds[..., 1] + 1e-4), axis=1
+        )
+        joint_limit_ever |= limits
+        saturated += finite & (torque >= 0.95)
+        peak_torque = np.maximum(peak_torque, np.where(finite, torque, 0.0))
+        failed = array(done).astype(bool) | ~finite | limits
+        info["actual_seconds"] = (step + 1) * raw.step_dt
+        for name in raw.termination_manager.active_terms:
+          count = int(np.count_nonzero(array(raw.termination_manager.get_term(name))))
+          if count:
+            reasons[name] = reasons.get(name, 0) + count
+        if not finite.all():
+          reasons["home_hold_nonfinite"] = int((~finite).sum())
+        if limits.any():
+          reasons["home_hold_joint_limit"] = int(limits.sum())
+        if failed.any():
+          break
+  finally:
+    raw.cfg.episode_length_s = original_horizon
+  info.update(
+    joint_limit_trials=int(joint_limit_ever.sum()),
+    joint_limit_per_trial=joint_limit_ever.tolist(),
+    torque_saturated_fraction_per_trial=(saturated / completed_steps).tolist(),
+    peak_torque_fraction=peak_torque.tolist(),
+    terminations=reasons,
+  )
+  if failed.any():
+    info.update(
+      status="aborted",
+      completed=False,
+      failed_trials=int(failed.sum()),
+      unattempted_trials=int((~failed).sum()),
+    )
+    return info, failed
+
+  # Preserve physical/action prehistory and the monotonic simulation counter.
+  # compute() without update_history=True can return unseeded history after a
+  # reset; explicitly repeat this actual measured frame across the history.
+  raw.episode_length_buf.zero_()
+  raw.observation_manager.reset()
+  observed = raw.observation_manager.compute(update_history=True)
+  actor = observed["actor"]
+  if not isinstance(actor, torch.Tensor) or actor.shape != (raw.num_envs, 48 * 20):
+    raise RuntimeError("HOME activation needs the measured 48 x 20 actor history")
+  frames = array(actor).reshape(raw.num_envs, 20, 48)
+  repeated = np.array_equal(frames, np.repeat(frames[:, -1:, :], 20, axis=1))
+  nonzero = np.any(frames != 0, axis=(1, 2))
+  if not np.isfinite(frames).all() or not nonzero.all() or not repeated:
+    raise RuntimeError(
+      "HOME activation history must repeat a finite, nonzero measured frame"
+    )
+  info.update(
+    status="completed",
+    completed=True,
+    history_seed={
+      "protocol": "observation_manager.reset then compute(update_history=True), without a physics or actuator reset",
+      "observation_sampling": "one additional noisy measurement advances the existing IMU observation buffer at unchanged physics time, matching the corrected-entry diagnostic",
+      "all20frames_repeat": repeated,
+      "all_zero": False,
+      "measured_frame": frames[:, -1].tolist(),
+      "actor_history_sha256": hashlib.sha256(frames.tobytes()).hexdigest(),
+      "common_step_counter": int(raw.common_step_counter),
+    },
+  )
+  return info, failed
+
+
 def reset_finished_envs(raw: Any, env_ids: Any) -> None:
   """Reset ended worlds without advancing live trials' observation histories.
 
@@ -516,7 +685,9 @@ def validate_mount_export(policy: dict[str, Any], raw: Any) -> None:
       )
 
 
-def _load_policy(task: str, path: Path, num_envs: int, seed: int, device: str):
+def _load_policy(
+  task: str, path: Path, num_envs: int, seed: int, device: str, *, nominal: bool = False
+):
   """Load without the riding tools' hard-floor or command overrides."""
   from dataclasses import asdict
 
@@ -531,6 +702,7 @@ def _load_policy(task: str, path: Path, num_envs: int, seed: int, device: str):
   cfg = load_env_cfg(task, play=True)
   cfg.scene.num_envs, cfg.seed = num_envs, seed
   goal_dwell = configure_audit(cfg)
+  configure_entry(cfg, nominal=nominal)
   agent_cfg = load_rl_cfg(task)
   raw = ManagerBasedRlEnv(cfg=cfg, device=device)
   env = RslRlVecEnvWrapper(raw, clip_actions=agent_cfg.clip_actions)
@@ -568,6 +740,8 @@ def run_audit(
   *,
   criterion: str = "combined",
   on_frame: Callable[[Any, FirstEpisodeAudit, int], bool] | None = None,
+  nominal: bool = False,
+  home_hold_seconds: float = 0.0,
 ) -> dict[str, Any]:
   """Evaluate one batch; optional frame callback can stop a selected-trial video.
 
@@ -577,6 +751,7 @@ def run_audit(
   """
   if criterion not in ("physical", "combined"):
     raise ValueError("criterion must be physical or combined")
+  protocol = entry_protocol(nominal, home_hold_seconds)
   import torch
 
   from mjlab.asset_zoo.robots.pupper_v3.pupper_constants import (
@@ -589,8 +764,9 @@ def run_audit(
   rider_default = np.asarray(rider["default_joint_pos"], dtype=float)
   if rider_default.shape != (12,) or not np.isfinite(rider_default).all():
     raise ValueError("rider policy must declare 12 finite default joint positions")
+  load_options = {"nominal": True} if nominal else {}
   raw, env, policy, goal_dwell = _load_policy(
-    TASKS[stage], policy_path, num_envs, seed, device
+    TASKS[stage], policy_path, num_envs, seed, device, **load_options
   )
 
   def snapshot(tensor):
@@ -601,11 +777,27 @@ def run_audit(
     robot, board = raw.scene["robot"], raw.scene["board"]
     if tuple(robot.joint_names) != JOINT_NAMES:
       raise ValueError("rider readiness comparison requires the Pupper joint order")
+    warm_failed = np.zeros(num_envs, dtype=bool)
+    if home_hold_seconds > 0:
+      protocol["home_hold"], warm_failed = hold_home_before_policy(
+        raw, env, home_hold_seconds
+      )
+      if warm_failed.any():
+        protocol["video_clock_origin"] = "pre_activation_failure"
     start_board = snapshot(board.data.root_link_pos_w[:, :2])
     stats = FirstEpisodeAudit(num_envs, raw.step_dt, goal_dwell)
+    stats.entry_protocol = protocol
+    stats.failed |= warm_failed
+    stats.finished |= warm_failed
+    if warm_failed.any():
+      stats.joint_limit_ever |= np.asarray(
+        protocol["home_hold"]["joint_limit_per_trial"], dtype=bool
+      )
+      stats.termination_counts.update(protocol["home_hold"]["terminations"])
     obs = env.get_observations()
     max_steps = math.ceil(TIMEOUT_S / raw.step_dt)
     keep_running = on_frame(raw, stats, 0) if on_frame is not None else True
+    keep_running = keep_running and not warm_failed.any()
     with torch.no_grad():
       for step in range(max_steps):
         if not keep_running:
@@ -669,6 +861,7 @@ def run_audit(
           # The accumulator has latched these first-episode outcomes already.
           reset_finished_envs(raw, reset_ids)
     result = stats.summary(criterion)
+    result["entry_protocol"] = protocol
     reset_params = raw.cfg.events["reset_mount"].params
     result["aligned_start_distribution"] = {
       name: reset_params[name]
@@ -694,6 +887,17 @@ def main(argv: list[str] | None = None) -> int:
   parser.add_argument("--seed", default=0, type=int)
   parser.add_argument("--device", default="auto", help="auto, cpu, or cuda:N")
   parser.add_argument(
+    "--nominal",
+    action="store_true",
+    help="diagnostic: remove startup physical and placement randomization; keep actor noise/latency",
+  )
+  parser.add_argument(
+    "--home-hold-seconds",
+    type=float,
+    default=0.0,
+    help="diagnostic: hold HOME before activation; policy still receives a fresh 15 s horizon",
+  )
+  parser.add_argument(
     "--criterion",
     choices=("physical", "combined"),
     default="combined",
@@ -708,6 +912,8 @@ def main(argv: list[str] | None = None) -> int:
   args = parser.parse_args(argv)
   if args.num_envs < 1:
     parser.error("--num-envs must be positive")
+  if not math.isfinite(args.home_hold_seconds) or args.home_hold_seconds < 0:
+    parser.error("--home-hold-seconds must be finite and nonnegative")
   for path in (args.policy, args.rider_policy):
     if not path.is_file():
       parser.error(f"file does not exist: {path}")
@@ -730,6 +936,8 @@ def main(argv: list[str] | None = None) -> int:
     device,
     args.rider_policy,
     criterion=args.criterion,
+    nominal=args.nominal,
+    home_hold_seconds=args.home_hold_seconds,
   )
   report = {
     "task": TASKS[args.stage],
@@ -741,6 +949,7 @@ def main(argv: list[str] | None = None) -> int:
     "timeout_s": TIMEOUT_S,
     "goal_dwell_s": result["goal_dwell_s"],
     "criterion": args.criterion,
+    "entry_protocol": result["entry_protocol"],
     "proxy_dwell_s": GUARD_DWELL_S,
     "proxy_limits": GUARD_LIMITS,
     "acceptance": {
@@ -763,7 +972,7 @@ def main(argv: list[str] | None = None) -> int:
   print(
     f"MOUNT AUDIT ({args.criterion}): {result['verdict']}; "
     f"physical {result['physical_verdict']}; guard {result['guard_verdict']}; "
-    "rider handoff NOT EVALUATED"
+    f"{result['entry_protocol']['scope']}; rider handoff NOT EVALUATED"
   )
   return 0 if result["verdict"] == "PASS" else 1
 

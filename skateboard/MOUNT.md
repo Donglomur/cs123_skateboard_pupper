@@ -200,6 +200,12 @@ uv run --no-dev python skateboard/tools/mount_audit.py \
 
 Use `skateboard/tools/render_mount.py` with the same stage, policy, seed, batch
 size and selected environment index to record the first attempt without resets.
+Audit and render also accept `--nominal --home-hold-seconds 1` to reproduce the
+separately labeled settled-entry diagnostic. This keeps sensor noise and IMU
+latency, holds HOME in continuous physics, then seeds the measured history
+without resetting the robot. The 15-second policy horizon is unchanged; a
+failed prehold is recorded without a retry. See the explicit commands in
+[mount_demos/README.md](mount_demos/README.md#additional-warm-entry-research-dataset).
 Final qualification should cover multiple reserved seeds and full floor starts;
 a settle-stage pass or a nominal demonstration is not sufficient.
 

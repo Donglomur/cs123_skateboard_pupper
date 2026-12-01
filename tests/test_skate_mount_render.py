@@ -47,6 +47,20 @@ def test_cli_rejects_out_of_bounds_trial_before_simulation(cli_paths, selection)
 def test_cli_accepts_last_trial_in_explicit_batch(cli_paths):
   args = rm.parse_args(cli_paths + ["--num-envs", "8", "--env-index", "7"])
   assert (args.num_envs, args.env_index) == (8, 7)
+  assert args.nominal is False
+  assert args.home_hold_seconds == 0.0
+
+
+@pytest.mark.parametrize("duration", ["-0.01", "nan", "inf", "-inf"])
+def test_cli_rejects_invalid_home_hold_before_simulation(cli_paths, duration):
+  with pytest.raises(SystemExit) as error:
+    rm.parse_args(cli_paths + ["--home-hold-seconds=" + duration])
+  assert error.value.code == 2
+
+
+def test_cli_accepts_explicit_zero_home_hold(cli_paths):
+  args = rm.parse_args(cli_paths + ["--home-hold-seconds", "0"])
+  assert args.home_hold_seconds == 0.0
 
 
 def test_sidecar_may_not_overwrite_exported_policy(cli_paths, tmp_path):
@@ -187,6 +201,154 @@ def test_sidecar_keeps_failed_selected_outcome_and_partial_batch_scope(
   assert "--num-envs 2" in report["reproduce_command"]
   assert "--env-index 1" in report["reproduce_command"]
   assert "--seed 23" in report["reproduce_command"]
+  assert "--nominal" not in report["reproduce_command"]
+  assert "--home-hold-seconds" not in report["reproduce_command"]
+  assert report["entry_diagnostic"] is False
+  assert report["policy_activated"] is True
+  assert report["video_clock_origin"] == "policy_activation"
+
+
+def _entry_protocol(nominal, hold_seconds, *, aborted=False):
+  return {
+    "nominal": nominal,
+    "home_hold_seconds": hold_seconds,
+    "scope": "diagnostic_entry_conditions",
+    "policy_horizon_s": 15.0,
+    "video_clock_origin": "pre_activation_failure" if aborted else "policy_activation",
+    "home_hold": {
+      "requested_seconds": hold_seconds,
+      "actual_seconds": 0.02 if aborted else hold_seconds,
+      "completed": not aborted,
+      "status": "aborted"
+      if aborted
+      else "completed"
+      if hold_seconds
+      else "not_requested",
+      "failed_trials": 1 if aborted else 0,
+      "unattempted_trials": 1 if aborted else 0,
+      "history_seed": "measured_home_hold" if hold_seconds and not aborted else None,
+    },
+  }
+
+
+@pytest.mark.parametrize(
+  "options,expected",
+  [
+    (["--nominal"], {"nominal": True}),
+    (["--home-hold-seconds", "1.25"], {"home_hold_seconds": 1.25}),
+    (
+      ["--nominal", "--home-hold-seconds", "1"],
+      {"nominal": True, "home_hold_seconds": 1.0},
+    ),
+  ],
+)
+def test_entry_options_forwarded_and_diagnostic_scope_preserved(
+  cli_paths, fake_rollout, monkeypatch, tmp_path, options, expected
+):
+  f = fake_rollout
+  entry = _entry_protocol(
+    expected.get("nominal", False), expected.get("home_hold_seconds", 0.0)
+  )
+
+  def run_audit(stage, policy, num_envs, seed, device, rider, *, on_frame, **kwargs):
+    assert kwargs == expected
+    f.stats.entry_protocol = entry
+    assert on_frame(f.raw, f.stats, 0)
+    f.stats.finished[0] = True
+    f.stats.elapsed[0] = 0.02
+    assert not on_frame(f.raw, f.stats, 1)
+    return {"entry_protocol": entry, "verdict": "FAIL"}
+
+  monkeypatch.setattr(rm.mount_audit, "run_audit", run_audit)
+  assert rm.main(cli_paths + ["--device", "cpu"] + options) == 0
+  report = json.loads((tmp_path / "video.json").read_text())
+  assert report["entry_protocol"] == entry
+  assert report["entry_diagnostic"] is True
+  assert report["policy_activated"] is True
+  assert report["video_clock_origin"] == "policy_activation"
+  assert report["video_scope"] == "first_policy_episode_from_activation"
+  assert report["selected_outcome"]["entry_scope"] == entry["scope"]
+  assert report["selected_outcome"]["policy_activated"] is True
+  assert report["selected_outcome"]["entry_aborted"] is False
+  assert "ENTRY DIAGNOSTIC" in report["entry_note"]
+  lines = rm._annotation_lines(report["selected_outcome"], 0)
+  assert lines[0].startswith("ENTRY DIAGNOSTIC:")
+  if expected.get("nominal"):
+    assert "--nominal" in report["reproduce_command"]
+  if expected.get("home_hold_seconds"):
+    assert (
+      "--home-hold-seconds " + str(expected["home_hold_seconds"])
+      in report["reproduce_command"]
+    )
+    assert "omitted" in report["entry_note"]
+    assert "not controller fade" in lines[-1]
+
+
+def test_explicit_zero_hold_preserves_default_audit_call_seam(
+  cli_paths, fake_rollout, monkeypatch
+):
+  f = fake_rollout
+
+  def run_audit(stage, policy, num_envs, seed, device, rider, *, on_frame):
+    f.stats.finished[0] = True
+    on_frame(f.raw, f.stats, 0)
+    return {"verdict": "FAIL"}
+
+  monkeypatch.setattr(rm.mount_audit, "run_audit", run_audit)
+  assert rm.main(cli_paths + ["--device", "cpu", "--home-hold-seconds", "0"]) == 0
+
+
+def test_aborted_hold_records_unattempted_selected_world_without_activation(
+  cli_paths, fake_rollout, monkeypatch, tmp_path
+):
+  f = fake_rollout
+  entry = _entry_protocol(False, 1.0, aborted=True)
+
+  def run_audit(stage, policy, num_envs, seed, device, rider, *, on_frame, **kwargs):
+    assert kwargs == {"home_hold_seconds": 1.0}
+    f.stats.entry_protocol = entry
+    f.stats.failed[0] = True
+    f.stats.finished[0] = True
+    # Env 1 survives the failed batch entry check and is never activated.
+    assert not f.stats.failed[1] and not f.stats.finished[1]
+    assert not on_frame(f.raw, f.stats, 0)
+    assert not on_frame(f.raw, f.stats, 1)
+    return {"entry_protocol": entry, "verdict": "FAIL", "unfinished_trials": 1}
+
+  monkeypatch.setattr(rm.mount_audit, "run_audit", run_audit)
+  assert (
+    rm.main(
+      cli_paths
+      + [
+        "--device",
+        "cpu",
+        "--num-envs",
+        "2",
+        "--env-index",
+        "1",
+        "--home-hold-seconds",
+        "1",
+      ]
+    )
+    == 0
+  )
+  report = json.loads((tmp_path / "video.json").read_text())
+  assert report["frame_count"] == 1
+  assert report["entry_protocol"] == entry
+  assert report["policy_activated"] is False
+  assert report["video_clock_origin"] == "pre_activation_failure"
+  assert report["video_scope"] == "pre_activation_failure_only"
+  selected = report["selected_outcome"]
+  assert selected["policy_activated"] is False
+  assert selected["entry_aborted"] is True
+  assert selected["elapsed_s"] == 0.0
+  assert selected["failed"] is False
+  assert selected["finished"] is False
+  lines = rm._annotation_lines(selected, 1)
+  assert any("ENTRY ABORTED" in line for line in lines)
+  assert any("Policy NOT ACTIVATED" in line for line in lines)
+  assert not any("RUNNING" in line or "first episode" in line for line in lines)
+  assert all(f.resources.values())
 
 
 def test_changed_checkpoint_cannot_receive_validated_video_provenance(

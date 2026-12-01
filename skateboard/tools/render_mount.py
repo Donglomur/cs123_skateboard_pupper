@@ -10,7 +10,9 @@ terminal state are recorded; the selected environment is never shown after a
 reset. The accompanying JSON identifies the policy by SHA256 and records the
 selected outcome. Other trials can remain unfinished when this video ends, so
 its partial batch report is not a complete policy qualification. No transfer to
-the rider is performed.
+the rider is performed. Optional nominal/HOME-settled entry diagnostics are
+labeled separately. A successful HOME hold precedes the video: its clock starts
+at policy activation. This hold does not reproduce the controller's fade-in.
 """
 
 from __future__ import annotations
@@ -44,6 +46,15 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
   parser.add_argument("--seed", type=int, default=0)
   parser.add_argument("--device", default="auto", help="auto, cpu, or cuda:N")
   parser.add_argument(
+    "--nominal", action="store_true", help="Record a labeled nominal-entry diagnostic"
+  )
+  parser.add_argument(
+    "--home-hold-seconds",
+    type=float,
+    default=0.0,
+    help="Diagnostic HOME hold before activation; omitted from video, not controller fade",
+  )
+  parser.add_argument(
     "--rider-policy",
     type=Path,
     default=mount_audit.DEFAULT_RIDER,
@@ -52,6 +63,8 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
   args = parser.parse_args(argv)
   if args.num_envs < 1:
     parser.error("--num-envs must be positive")
+  if not math.isfinite(args.home_hold_seconds) or args.home_hold_seconds < 0:
+    parser.error("--home-hold-seconds must be finite and nonnegative")
   if not 0 <= args.env_index < args.num_envs:
     parser.error("--env-index must be between zero and --num-envs minus one")
   if args.output.suffix.lower() != ".mp4":
@@ -138,6 +151,9 @@ def _write_image(path: Path, frame: np.ndarray) -> None:
 def _selected_state(raw: Any, stats: Any, env_index: int, step: int) -> dict[str, Any]:
   metrics = _metrics(raw)
   completion = float(stats.completion_time[env_index])
+  entry = getattr(stats, "entry_protocol", {})
+  hold = entry.get("home_hold", {})
+  entry_aborted = hold.get("status") == "aborted"
   terminations = [
     name
     for name in raw.termination_manager.active_terms
@@ -148,6 +164,12 @@ def _selected_state(raw: Any, stats: Any, env_index: int, step: int) -> dict[str
     "elapsed_s": float(stats.elapsed[env_index]),
     "finished": bool(stats.finished[env_index]),
     "failed": bool(stats.failed[env_index]),
+    "entry_aborted": entry_aborted,
+    "policy_activated": not entry_aborted,
+    "entry_scope": entry.get("scope", "standard_reset_benchmark"),
+    "video_clock_origin": entry.get("video_clock_origin", "policy_activation"),
+    "nominal": bool(entry.get("nominal", False)),
+    "home_hold_seconds": float(entry.get("home_hold_seconds", 0.0)),
     "goal_completed": math.isfinite(completion),
     "goal_completion_time_s": completion if math.isfinite(completion) else None,
     "stable_now": bool(_array(metrics["stable"])[env_index]),
@@ -164,11 +186,58 @@ def _selected_state(raw: Any, stats: Any, env_index: int, step: int) -> dict[str
   }
 
 
+def _annotation_lines(state: dict[str, Any], env_index: int) -> tuple[str, ...]:
+  def contacts(name):
+    return "/".join("1" if flag else "0" for flag in state[name])
+
+  status = (
+    "ENTRY ABORTED"
+    if state.get("entry_aborted", False)
+    else "FAILED"
+    if state["failed"]
+    else "FINISHED"
+    if state["finished"]
+    else "RUNNING"
+  )
+  terminal = ", ".join(state["terminations"]) or "none"
+  episode_label = (
+    "entry check only" if state.get("entry_aborted", False) else "first episode"
+  )
+  lines = (
+    f"Env {env_index} | t={state['elapsed_s']:.2f}s | {status} | "
+    f"goal reached: {state['goal_completed']} | {episode_label}",
+    f"Deck F/B {contacts('deck_contacts')} | ground F/B {contacts('ground_contacts')} | "
+    f"stable dwell {state['stable_dwell_s']:.2f}/{state['required_goal_dwell_s']:.2f}s",
+    f"Termination: {terminal} | rider handoff NOT EVALUATED",
+  )
+  entry_labels = []
+  if state.get("nominal", False):
+    entry_labels.append("nominal")
+  hold_seconds = state.get("home_hold_seconds", 0.0)
+  if hold_seconds > 0:
+    entry_labels.append(f"HOME hold {hold_seconds:.2f} s")
+  if entry_labels:
+    lines = ("ENTRY DIAGNOSTIC: " + ", ".join(entry_labels), *lines)
+  if state.get("entry_aborted", False):
+    lines += ("Policy NOT ACTIVATED; pre-activation failure frame only",)
+  if hold_seconds > 0:
+    clock = (
+      "pre-activation failure"
+      if state.get("entry_aborted", False)
+      else "policy activation"
+    )
+    lines += (f"Clock: {clock}; HOME hold omitted; not controller fade",)
+  return lines
+
+
 def _annotate(frame: np.ndarray, state: dict[str, Any], env_index: int) -> np.ndarray:
   from PIL import Image, ImageDraw, ImageFont
 
+  lines = _annotation_lines(state, env_index)
   # A separate footer keeps the complete robot/board image visible.
-  canvas = Image.new("RGB", (frame.shape[1], frame.shape[0] + 90), (12, 16, 21))
+  canvas = Image.new(
+    "RGB", (frame.shape[1], frame.shape[0] + 12 + 26 * len(lines)), (12, 16, 21)
+  )
   canvas.paste(Image.fromarray(frame), (0, 0))
   draw = ImageDraw.Draw(canvas)
   try:
@@ -176,20 +245,6 @@ def _annotate(frame: np.ndarray, state: dict[str, Any], env_index: int) -> np.nd
   except TypeError:  # Pillow <10.1 does not accept a font size.
     font = ImageFont.load_default()
 
-  def contacts(name):
-    return "/".join("1" if flag else "0" for flag in state[name])
-
-  status = (
-    "FAILED" if state["failed"] else "FINISHED" if state["finished"] else "RUNNING"
-  )
-  terminal = ", ".join(state["terminations"]) or "none"
-  lines = (
-    f"Env {env_index} | t={state['elapsed_s']:.2f}s | {status} | "
-    f"goal reached: {state['goal_completed']} | first episode",
-    f"Deck F/B {contacts('deck_contacts')} | ground F/B {contacts('ground_contacts')} | "
-    f"stable dwell {state['stable_dwell_s']:.2f}/{state['required_goal_dwell_s']:.2f}s",
-    f"Termination: {terminal} | rider handoff NOT EVALUATED",
-  )
   for line, text in enumerate(lines):
     draw.text(
       (12, frame.shape[0] + 7 + 26 * line), text, font=font, fill=(235, 239, 244)
@@ -235,7 +290,9 @@ class FirstEpisodeVideo:
       _write_image(self.initial_still, frame)
     self.last_frame = frame.copy()
     self.frame_count += 1
-    self.stopped = bool(stats.finished[self.env_index])
+    self.stopped = self.last_state["entry_aborted"] or bool(
+      stats.finished[self.env_index]
+    )
     return not self.stopped
 
   def close(self) -> None:
@@ -262,6 +319,11 @@ def main(argv: list[str] | None = None) -> int:
       "cuda:0" if torch.cuda.is_available() and os.getenv("FORCE_CPU") != "1" else "cpu"
     )
   recorder = FirstEpisodeVideo(args.output, args.env_index)
+  entry_options: dict[str, Any] = {}
+  if args.nominal:
+    entry_options["nominal"] = True
+  if args.home_hold_seconds > 0:
+    entry_options["home_hold_seconds"] = args.home_hold_seconds
   try:
     audit = mount_audit.run_audit(
       args.stage,
@@ -271,6 +333,7 @@ def main(argv: list[str] | None = None) -> int:
       device,
       args.rider_policy,
       on_frame=recorder,
+      **entry_options,
     )
   finally:
     recorder.close()
@@ -299,6 +362,12 @@ def main(argv: list[str] | None = None) -> int:
     "--rider-policy",
     str(args.rider_policy.resolve()),
   ]
+  if args.nominal:
+    command.append("--nominal")
+  if args.home_hold_seconds > 0:
+    command.extend(["--home-hold-seconds", str(args.home_hold_seconds)])
+  entry_protocol = audit.get("entry_protocol", {})
+  entry_aborted = entry_protocol.get("home_hold", {}).get("status") == "aborted"
   report = {
     "task": mount_audit.TASKS[args.stage],
     "stage": args.stage,
@@ -314,6 +383,23 @@ def main(argv: list[str] | None = None) -> int:
     "initial_still": str(recorder.initial_still.resolve()),
     "final_still": str(recorder.final_still.resolve()),
     "selected_outcome": recorder.last_state,
+    "entry_protocol": entry_protocol,
+    "entry_diagnostic": bool(args.nominal or args.home_hold_seconds > 0),
+    "policy_activated": not entry_aborted,
+    "video_clock_origin": entry_protocol.get("video_clock_origin", "policy_activation"),
+    "video_scope": (
+      "pre_activation_failure_only"
+      if entry_aborted
+      else "first_policy_episode_from_activation"
+    ),
+    "entry_note": (
+      "ENTRY DIAGNOSTIC: pre-activation HOME hold is omitted from the video; "
+      "this does not reproduce controller fade-in."
+      if args.home_hold_seconds > 0
+      else "ENTRY DIAGNOSTIC: nominal entry; not the randomized reset benchmark."
+      if args.nominal
+      else "Standard randomized reset benchmark."
+    ),
     "audit_at_video_stop": audit,
     "batch_report_scope": "partial if other trials are unfinished when selected trial ends",
     "handoff": "not_evaluated",
@@ -321,8 +407,9 @@ def main(argv: list[str] | None = None) -> int:
   }
   sidecar = args.output.with_suffix(".json")
   sidecar.write_text(json.dumps(report, indent=2, allow_nan=False) + "\n")
+  frame_scope = "pre-activation failure" if entry_aborted else "first-episode"
   print(
-    f"Recorded {args.output}: {recorder.frame_count} first-episode frames; details {sidecar}"
+    f"Recorded {args.output}: {recorder.frame_count} {frame_scope} frames; details {sidecar}"
   )
   # A recording of a failed attempt is a successful rendering operation.
   return 0

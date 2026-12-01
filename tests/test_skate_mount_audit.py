@@ -512,3 +512,281 @@ def test_json_loader_rejects_scale_change_that_network_parity_cannot_detect(
   path.write_text(json.dumps(policy))
   with pytest.raises(ValueError, match="action_scale"):
     ma._load_policy(ma.TASKS["mount"], path, 1, 10, "cpu")
+
+
+def test_nominal_configuration_changes_only_startup_physics_and_placement():
+  import mjlab.tasks  # noqa: F401
+  from mjlab.tasks.registry import load_env_cfg
+
+  cfg = load_env_cfg(ma.TASKS["mount"], play=True)
+  original = copy.deepcopy(cfg)
+  ma.configure_entry(cfg)
+  assert cfg == original
+  startup = {name for name, term in cfg.events.items() if term.mode == "startup"}
+  assert startup
+  ma.configure_entry(cfg, nominal=True)
+  assert set(cfg.events) == set(original.events) - startup
+  for name, term in cfg.events.items():
+    if name != "reset_mount":
+      assert term == original.events[name]
+  assert cfg.observations == original.observations
+  assert cfg.actions == original.actions
+  assert cfg.scene == original.scene
+  for name in ("xy_noise", "yaw_noise", "relative_yaw_noise"):
+    assert cfg.events["reset_mount"].params[name] == 0.0
+  assert cfg.episode_length_s == original.episode_length_s == 15.0
+  assert cfg.terminations["mount_success"].params["dwell_s"] == 1.5
+
+
+@pytest.mark.parametrize("seconds", [-0.01, float("inf"), float("nan")])
+def test_invalid_home_hold_is_rejected_before_loading_a_policy(seconds, monkeypatch):
+  def forbidden_loader(*args, **kwargs):
+    raise AssertionError("invalid duration reached policy loading")
+
+  monkeypatch.setattr(ma, "_load_policy", forbidden_loader)
+  with pytest.raises(ValueError, match="finite and nonnegative"):
+    ma.run_audit("mount", Path("unused.pt"), 1, 10, "cpu", home_hold_seconds=seconds)
+  with pytest.raises(SystemExit) as error:
+    ma.main(
+      [
+        "--policy",
+        "unused.json",
+        "--output",
+        "unused-report.json",
+        "--home-hold-seconds",
+        str(seconds),
+      ]
+    )
+  assert error.value.code == 2
+
+
+def test_zero_home_hold_does_not_touch_environment_or_history():
+  raw = SimpleNamespace(num_envs=2)
+  info, failed = ma.hold_home_before_policy(raw, object(), 0.0)
+  assert info["status"] == "not_requested"
+  assert info["actual_seconds"] == 0.0
+  assert info["completed"]
+  assert not failed.any()
+
+
+@pytest.mark.parametrize("invalid_position", [1.001, float("nan")])
+def test_warmup_joint_limit_or_nonfinite_state_cannot_be_erased(invalid_position):
+  import torch
+
+  def forbidden(*args, **kwargs):
+    raise AssertionError("failed entry reset its history")
+
+  data = SimpleNamespace(
+    joint_pos=torch.full((1, 12), invalid_position),
+    joint_vel=torch.zeros(1, 12),
+    joint_pos_limits=torch.tensor([[[-1.0, 1.0]] * 12]),
+    actuator_force=torch.zeros(1, 12),
+  )
+  raw = SimpleNamespace(
+    num_envs=1,
+    step_dt=0.02,
+    device="cpu",
+    cfg=SimpleNamespace(auto_reset=False, episode_length_s=15.0),
+    action_manager=SimpleNamespace(total_action_dim=12),
+    observation_manager=SimpleNamespace(reset=forbidden),
+    scene={"robot": SimpleNamespace(data=data)},
+    termination_manager=SimpleNamespace(active_terms=[]),
+  )
+  env = SimpleNamespace(step=lambda _: ({}, None, torch.zeros(1), {}))
+  info, failed = ma.hold_home_before_policy(raw, env, 1.0)
+  assert failed.tolist() == [True]
+  assert info["status"] == "aborted" and info["actual_seconds"] == 0.02
+  assert info["failed_trials"] == 1 and not info["completed"]
+  reason = (
+    "home_hold_nonfinite"
+    if not np.isfinite(invalid_position)
+    else "home_hold_joint_limit"
+  )
+  assert info["terminations"][reason] == 1
+  assert raw.cfg.episode_length_s == 15.0
+
+
+@pytest.fixture
+def nominal_entry_env():
+  import mjlab.tasks  # noqa: F401
+  from mjlab.envs import ManagerBasedRlEnv
+  from mjlab.rl import RslRlVecEnvWrapper
+  from mjlab.tasks.registry import load_env_cfg
+
+  cfg = load_env_cfg(ma.TASKS["mount"], play=True)
+  cfg.scene.num_envs, cfg.seed = 2, 10
+  ma.configure_audit(cfg)
+  ma.configure_entry(cfg, nominal=True)
+  raw = ManagerBasedRlEnv(cfg=cfg, device="cpu")
+  wrapped = RslRlVecEnvWrapper(raw)
+  try:
+    yield raw, wrapped
+  finally:
+    wrapped.close()
+
+
+def test_home_hold_seeds_measured_history_without_resetting_physical_prehistory(
+  nominal_entry_env, monkeypatch
+):
+  import torch
+
+  raw, wrapped = nominal_entry_env
+  before_seed = {}
+  compute_calls = []
+  original_reset = raw.observation_manager.reset
+  original_compute = raw.observation_manager.compute
+
+  def physical_state():
+    state = {
+      "qpos": raw.sim.data.qpos.clone(),
+      "qvel": raw.sim.data.qvel.clone(),
+      "ctrl": raw.sim.data.ctrl.clone(),
+      "actions": raw.action_manager.action.clone(),
+      "previous_actions": raw.action_manager.prev_action.clone(),
+    }
+    for index, actuator in enumerate(raw.scene["robot"].actuators):
+      delay = actuator._delay_buffer
+      if delay is not None:
+        state[f"delay_{index}"] = delay._buffer.buffer.clone()
+        state[f"delay_count_{index}"] = delay._step_count.clone()
+    return state
+
+  def observation_reset(*args, **kwargs):
+    before_seed.update(physical_state())
+    return original_reset(*args, **kwargs)
+
+  def compute(update_history=False):
+    if before_seed:
+      compute_calls.append(update_history)
+    return original_compute(update_history=update_history)
+
+  def forbidden_reset(*args, **kwargs):
+    raise AssertionError("HOME hold or history seeding reset the physical environment")
+
+  monkeypatch.setattr(raw, "_reset_idx", forbidden_reset)
+  monkeypatch.setattr(raw.observation_manager, "reset", observation_reset)
+  monkeypatch.setattr(raw.observation_manager, "compute", compute)
+  counter = raw.common_step_counter
+  info, failed = ma.hold_home_before_policy(raw, wrapped, 1.0)
+  assert not failed.any() and info["completed"]
+  assert info["actual_seconds"] == 1.0
+  assert raw.common_step_counter == counter + 50
+  assert not raw.episode_length_buf.any()
+  assert raw.cfg.episode_length_s == 15.0
+  assert compute_calls == [True]
+  assert any(
+    name.startswith("delay_count_") and tensor.min() > 0
+    for name, tensor in before_seed.items()
+  )
+  after_seed = physical_state()
+  for name, tensor in before_seed.items():
+    torch.testing.assert_close(after_seed[name], tensor, rtol=0, atol=0)
+  obs = wrapped.get_observations()["actor"]
+  assert compute_calls == [True, False]  # Cached; no extra measured frame is pushed.
+  frames = obs.reshape(2, 20, 48)
+  assert torch.isfinite(frames).all() and frames.any()
+  torch.testing.assert_close(
+    frames, frames[:, -1:, :].expand_as(frames), rtol=0, atol=0
+  )
+  np.testing.assert_array_equal(
+    frames[:, -1].numpy(), info["history_seed"]["measured_frame"]
+  )
+
+
+def test_home_hold_refuses_zero_activation_history(nominal_entry_env, monkeypatch):
+  import torch
+
+  raw, wrapped = nominal_entry_env
+  original_compute = raw.observation_manager.compute
+
+  def compute(update_history=False):
+    if raw.common_step_counter > 0 and not raw.episode_length_buf.any():
+      return {"actor": torch.zeros((2, 960))}
+    return original_compute(update_history=update_history)
+
+  monkeypatch.setattr(raw.observation_manager, "compute", compute)
+  with pytest.raises(RuntimeError, match="nonzero measured frame"):
+    ma.hold_home_before_policy(raw, wrapped, 0.04)
+
+
+def test_first_warmup_failure_aborts_without_policy_retry_or_clock_reset(
+  nominal_entry_env, monkeypatch
+):
+  import torch
+
+  raw, wrapped = nominal_entry_env
+  actual_step = wrapped.step
+  steps = []
+
+  def failing_step(action):
+    result = actual_step(action)
+    steps.append(action.clone())
+    raw.reset_terminated[0] = True
+    return result[0], result[1], torch.tensor([1, 0]), result[3]
+
+  def forbidden(*args, **kwargs):
+    raise AssertionError("failed warmup was reset or given a policy attempt")
+
+  monkeypatch.setattr(wrapped, "step", failing_step)
+  monkeypatch.setattr(raw, "_reset_idx", forbidden)
+  monkeypatch.setattr(raw.observation_manager, "reset", forbidden)
+  monkeypatch.setattr(ma, "_load_policy", lambda *args: (raw, wrapped, forbidden, 1.5))
+  callbacks = []
+  result = ma.run_audit(
+    "mount",
+    Path("unused.pt"),
+    2,
+    10,
+    "cpu",
+    home_hold_seconds=1.0,
+    on_frame=lambda _raw, stats, step: callbacks.append((step, stats.entry_protocol))
+    or True,
+  )
+  assert len(steps) == 1 and not steps[0].any()
+  assert raw.episode_length_buf.tolist() == [1, 1]
+  assert result["failed_trials"] == 1 and result["unfinished_trials"] == 1
+  assert result["completed_trials"] == 0
+  assert result["observed_seconds"] == [0.0, 0.0]
+  assert result["verdict"] == "FAIL"
+  protocol = result["entry_protocol"]
+  assert protocol["home_hold"]["status"] == "aborted"
+  assert protocol["home_hold"]["unattempted_trials"] == 1
+  assert protocol["video_clock_origin"] == "pre_activation_failure"
+  assert callbacks == [(0, protocol)]
+
+
+def test_nominal_entry_cli_is_explicitly_scoped(tmp_path, monkeypatch):
+  policy = tmp_path / "policy.json"
+  policy.write_text("{}")
+  output = tmp_path / "audit.json"
+  calls = []
+
+  def audit(*args, **kwargs):
+    calls.append(kwargs)
+    result = ma.FirstEpisodeAudit(1, 0.02, 1.5).summary()
+    result["entry_protocol"] = ma.entry_protocol(
+      kwargs["nominal"], kwargs["home_hold_seconds"]
+    )
+    return result
+
+  monkeypatch.setattr(ma, "run_audit", audit)
+  assert (
+    ma.main(
+      [
+        "--policy",
+        str(policy),
+        "--output",
+        str(output),
+        "--nominal",
+        "--home-hold-seconds",
+        "1",
+        "--device",
+        "cpu",
+      ]
+    )
+    == 1
+  )
+  assert calls[0]["nominal"] and calls[0]["home_hold_seconds"] == 1.0
+  report = json.loads(output.read_text())
+  assert report["timeout_s"] == 15.0 and report["goal_dwell_s"] == 1.5
+  assert "not randomized qualification" in report["entry_protocol"]["scope"]
