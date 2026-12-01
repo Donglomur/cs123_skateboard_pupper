@@ -495,6 +495,16 @@ class ReplayTests(unittest.TestCase):
       replay._destination(self.fixture.output, self.fixture.run)
     self.assertEqual(target.read_bytes(), b"preserve")
 
+  def test_live_caption_distinguishes_interactive_result_from_qualification(self):
+    self.fixture.manifest["buttons"] = {"mode": "live"}
+    self.fixture.report["interactive_criteria_met"] = True
+    self.fixture.seal()
+    lines = "\n".join(replay._caption_lines(self.load(), 3))
+    self.assertIn("INTERACTIVE criteria met", lines)
+    self.assertIn("no deterministic qualification", lines)
+    self.assertIn("recorded live controls", lines)
+    self.assertNotIn("Original trial: PASS", lines)
+
   def fake_model(self, bundle):
     model = types.SimpleNamespace(**bundle.metadata["dimensions"])
     model.actuator_biasprm = np.zeros((12, 10), np.float64)

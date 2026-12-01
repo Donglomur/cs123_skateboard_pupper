@@ -114,6 +114,7 @@ class ReplayRuntimeTests(unittest.TestCase):
       "torch": SimpleNamespace(float32="f32", as_tensor=lambda value, **_: value),
       "raw": SimpleNamespace(device="cpu"),
       "replay_recorder": recorder,
+      "live_session": None,
     }
     scope["budget"] = cast(Any, budget)
     cast(Any, budget).control = control

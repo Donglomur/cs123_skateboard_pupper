@@ -11,6 +11,7 @@ import platform
 import sys
 import types
 from pathlib import Path
+from typing import Any
 
 from .settings import RunConfig
 
@@ -126,8 +127,8 @@ def parse_config(argv=None):
   parser = argparse.ArgumentParser(
     description=(
       "Validate or run a nominal MuJoCo board-aware mount to real v6/v13 rider. "
-      "--check is read-only; running requires explicit software-button mode. "
-      "No hardware or interactive gamepad is used."
+      "--check is read-only; choose automated events or live local buttons. "
+      "No robot hardware, walking teleoperation or steering is used."
     )
   )
   parser.add_argument(
@@ -163,9 +164,15 @@ def parse_config(argv=None):
   )
   parser.add_argument(
     "--buttons",
-    choices=("auto", "events"),
+    choices=("auto", "events", "live"),
     default=None,
-    help="auto: simulated operator confirms after physical dwell; events: software-button JSON",
+    help="auto: simulated operator; events: button JSON; live: local keyboard/gamepad",
+  )
+  parser.add_argument(
+    "--device", choices=("keyboard", "gamepad"), help="required for --buttons live"
+  )
+  parser.add_argument(
+    "--gamepad-id", type=int, help="explicit GLFW device index 0..15 for live gamepad"
   )
   parser.add_argument(
     "--events",
@@ -191,7 +198,7 @@ def parse_config(argv=None):
   args = parser.parse_args(argv)
   require(
     args.buttons is not None or args.check,
-    "running requires --buttons auto or --buttons events",
+    "running requires --buttons auto, events or live",
   )
   require(args.seed >= 0, "seed must be nonnegative")
   require(
@@ -202,6 +209,18 @@ def parse_config(argv=None):
   require(
     (args.buttons == "events") == (args.events is not None),
     "--buttons events and --events must be supplied together",
+  )
+  require(
+    (args.buttons == "live") == (args.device is not None),
+    "--buttons live requires --device; other modes do not accept --device",
+  )
+  require(
+    (args.device == "gamepad") == (args.gamepad_id is not None),
+    "--device gamepad requires --gamepad-id; other devices do not accept it",
+  )
+  require(
+    args.gamepad_id is None or 0 <= args.gamepad_id <= 15,
+    "--gamepad-id must be in 0..15",
   )
   event_path = resolved(args.events) if args.events is not None else None
   events, events_hash = (
@@ -224,6 +243,8 @@ def parse_config(argv=None):
     events_sha256=events_hash,
     max_wall_seconds=args.max_wall_seconds,
     record_replay=args.record_replay,
+    live_device=args.device,
+    gamepad_id=args.gamepad_id,
   )
   return config, args.check
 
@@ -366,9 +387,13 @@ def preflight(config):
     probe.get("compiler_available", False),
     "C++17 compiler was not found; install one before running",
   )
-  manifest = {
+  manifest: dict[str, Any] = {
     "format_version": 1,
-    "protocol": "board_aware_cpp_nominal_neutral_handoff_v1",
+    "protocol": (
+      "board_aware_cpp_live_neutral_handoff_v1"
+      if config.button_mode == "live"
+      else "board_aware_cpp_nominal_neutral_handoff_v1"
+    ),
     "task": TASK,
     "seed": config.seed,
     "nominal": True,
@@ -397,6 +422,17 @@ def preflight(config):
     "bridge_probe": probe,
     "scope": "Nominal simulator diagnostic; interface validation is not physical success or hardware qualification",
   }
+  if config.button_mode == "live":
+    manifest["buttons"].update(
+      device=config.live_device,
+      gamepad_id=config.gamepad_id,
+      pause="physics pauses after 50 HOME steps until a fresh Square/M press",
+      freshness="local monotonic poll age; no HID packet timestamp",
+    )
+    manifest["scope"] = (
+      "Interactive nominal simulation; no deterministic qualification, walking "
+      "teleoperation, steering or hardware readiness claim"
+    )
   return {
     "mount": mount,
     "rider": rider,
@@ -435,9 +471,13 @@ def main(argv=None):
     print(
       json.dumps(
         {
-          "result": "PASS" if status == 0 else "FAIL",
+          "result": (
+            "INTERACTIVE_CRITERIA_MET" if status == 0 else "INTERACTIVE_NOT_MET"
+          )
+          if config.button_mode == "live"
+          else ("PASS" if status == 0 else "FAIL"),
           "report": str(config.output_dir / "report.json"),
-          "scope": "nominal simulator diagnostic",
+          "scope": data["manifest"]["scope"],
         },
         indent=2,
       )

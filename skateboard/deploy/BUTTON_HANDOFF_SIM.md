@@ -98,8 +98,59 @@ any mount. Set the times for the sequence being tested. Events must be on the
 20 ms grid, use exactly one Square rise at 1.0 s, and change the button level.
 Held and early L1 presses pass unchanged to C++ and cannot become a later fresh
 edge. An accepted press lacking the full physical confirmation evidence fails
-the trial. An `estop` press ends the trial; releasing it does not retry. This
-first CLI has no interactive gamepad or keyboard steering.
+the trial. An `estop` press ends the trial; releasing it does not retry.
+
+## Press the buttons locally
+
+Use `--buttons live --device keyboard` for a local window:
+
+```bash
+uv run --frozen --extra cpu python skateboard/tools/button_mount.py \
+  --deploy-repo ../pupper_gait_deploy \
+  --mount /path/to/floor_free/policy.json \
+  --rider skateboard/policies/split_steer_v6_max0.3_policy.json \
+  --output outputs/live-mount-to-v6 \
+  --buttons live --device keyboard --record-replay
+```
+
+Add `--check` to validate this command without opening a window, checking a
+connected device, compiling, writing files or constructing the simulator.
+For a gamepad, replace `--device keyboard` with `--device gamepad --gamepad-id 0`,
+using the GLFW index of the intended controller. The command never selects a
+device automatically. It requires an available local GLFW/OpenGL display and
+a standard mapped gamepad when gamepad mode is selected.
+
+| Action | Keyboard | Standard gamepad |
+| --- | --- | --- |
+| Mount | M | Square / X |
+| Confirm rider | C | L1 / left bumper |
+| Stop | Escape | Right-stick press |
+
+Release the buttons and center the sticks first. The simulation completes its
+same 50 HOME steps, then visibly pauses with the physical state unchanged while
+waiting for a fresh mount press. Waiting consumes wall time, but no physics,
+observations or policy history. The mount press resumes the unchanged measured
+hold and fade. Release and press confirmation only when the window prompts you;
+early or held confirmation is discarded. The prompt requires both controller
+readiness and the full physical placement dwell. Rider commands remain neutral.
+
+Window closure, lost focus, a disconnected gamepad, stop, or a poll gap longer
+than 250 ms ends the attempt. Reconnection does not resume it. This freshness
+check measures the local input pump; GLFW supplies no hardware packet timestamp.
+Rendering uses a private model and never applies mouse forces or resets to the
+simulation. Slow rendering can slow wall-clock playback; it cannot skip control
+steps or shorten the mounting deadline. The wall budget includes waiting.
+
+Live reports use `interactive_criteria_met` and an explicit interactive result;
+they do not set the automated `passed` result. Input packets and consumed button
+samples are preserved in `live_input.jsonl`. A recorded video omits wall time
+spent paused and labels its live-control outcome separately. The existing
+`auto` and `events` modes remain the reproducible qualification paths.
+
+This mode starts beside the board in the calibrated pose. **Walking teleoperation
+and rider steering are not implemented.** Host tests do not establish gamepad
+mapping on a physical device, live native trajectory parity, a successful learned
+mount, or robot readiness. No new mounting weights are supplied.
 
 ## Outputs and limits
 

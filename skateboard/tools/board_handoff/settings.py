@@ -24,3 +24,5 @@ class RunConfig:
   max_control_steps: int = 1400
   max_physics_steps: int = 7000
   record_replay: bool = False
+  live_device: str | None = None
+  gamepad_id: int | None = None

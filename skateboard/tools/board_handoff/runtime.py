@@ -53,12 +53,21 @@ class Budget:
     self.started = clock()
     self.control_steps = self.physics_steps = 0
     self.interrupted = None
+    self.health_check = None
 
   def check(self):
     if self.interrupted or (self.interrupt_file and self.interrupt_file.exists()):
       raise InterruptedError(self.interrupted or "interrupt sentinel exists")
     if self.clock() - self.started >= self.limits["max_wall_seconds"]:
       raise TimeoutError("configured wall budget exhausted")
+    if self.health_check is not None:
+      self.health_check()
+      # Live polling/logging can itself spend wall time or receive a stop. Do
+      # not issue another physical step merely because it was fresh on entry.
+      if self.interrupted or (self.interrupt_file and self.interrupt_file.exists()):
+        raise InterruptedError(self.interrupted or "interrupt sentinel exists")
+      if self.clock() - self.started >= self.limits["max_wall_seconds"]:
+        raise TimeoutError("configured wall budget exhausted")
 
   def control(self):
     self.check()
@@ -195,7 +204,7 @@ def _start_replay(config, loaded, report, raw, budget):
     control_dt_s=DT,
     max_control_steps=config.max_control_steps,
     provenance={
-      "protocol": PROTOCOL,
+      "protocol": manifest.get("protocol", PROTOCOL),
       "task": TASK,
       "seed": config.seed,
       "nominal": True,
@@ -232,6 +241,23 @@ def _finish_replay(recorder, config, report):
   return complete
 
 
+def _start_live(config, raw, budget, report, mount):
+  if config.button_mode != "live":
+    return None
+  from .live_session import LiveSession
+
+  return LiveSession(raw, config, budget, report, mount)
+
+
+def _live_guard(original, live):
+  return original if live is None else live.guard(original)
+
+
+def _fault_live_actor(live, actor):
+  if live is not None and live.stop_reason:
+    actor.fail(live.stop_reason)
+
+
 def execute(config, preflight_data):
   """Reserve a new output directory, then execute exactly one bounded trial.
 
@@ -241,13 +267,13 @@ def execute(config, preflight_data):
   """
   output = Path(config.output_dir)
   output.mkdir(parents=True, exist_ok=False)
-  manifest = json_safe(preflight_data["manifest"])
+  manifest = cast(dict[str, Any], json_safe(preflight_data["manifest"]))
   manifest_text = json.dumps(manifest, indent=2, allow_nan=False) + "\n"
   manifest_sha = hashlib.sha256(manifest_text.encode()).hexdigest()
   with (output / "attempt.json").open("x") as stream:
     json.dump(
       {
-        "protocol": PROTOCOL,
+        "protocol": manifest.get("protocol", PROTOCOL),
         "attempt_consumed": True,
         "no_automatic_retry": True,
         "manifest_sha256": manifest_sha,
@@ -266,8 +292,8 @@ def execute(config, preflight_data):
   budget = Budget(limits)
   tracked = {Path(p): h for p, h in preflight_data["tracked"].items()}
   tracked[output / "manifest.json"] = manifest_sha
-  report = {
-    "protocol": PROTOCOL,
+  report: dict[str, Any] = {
+    "protocol": preflight_data["manifest"]["protocol"],
     "status": "setup_failed",
     "passed": False,
     "attempt_consumed": True,
@@ -294,6 +320,16 @@ def execute(config, preflight_data):
     "source_hashes": tracked,
     "source_hashes_unchanged": False,
   }
+  if config.button_mode == "live":
+    report.update(
+      interactive_criteria_met=False,
+      evaluation_mode="interactive_not_deterministic_qualification",
+      scope=preflight_data["manifest"]["scope"],
+    )
+    report["limits"][0] = (
+      "Joystick freshness is local monotonic poll age; device transport latency "
+      "is unverified. Board and proprioception still come from simulation."
+    )
   bridge = None
   handlers = {}
   try:
@@ -304,10 +340,12 @@ def execute(config, preflight_data):
     for path, expected in tracked.items():
       require(sha(path) == expected, f"source changed since preflight: {path}")
     budget.check()
-    require(config.button_mode in ("auto", "events"), "unknown software button mode")
+    require(config.button_mode in ("auto", "events", "live"), "unknown button mode")
     events = (
       config.events
       if config.button_mode == "events"
+      else ()
+      if config.button_mode == "live"
       else (
         {"tick": round(HOME_SETTLE_S / DT), "button": "square", "pressed": True},
         {"tick": round(HOME_SETTLE_S / DT) + 1, "button": "square", "pressed": False},
@@ -339,11 +377,23 @@ def execute(config, preflight_data):
     except OSError:
       report["source_hashes_unchanged"] = False
     report["passed"] = bool(report["passed"] and report["source_hashes_unchanged"])
+    if config.button_mode == "live":
+      report["interactive_criteria_met"] = bool(
+        report.get("interactive_criteria_met")
+        and report["source_hashes_unchanged"]
+        and report["status"] == "completed"
+      )
+      report["passed"] = False
     report["control_steps_attempted"] = budget.control_steps
     report["physics_steps_attempted"] = budget.physics_steps
     report["wall_seconds"] = budget.clock() - budget.started
     write_json(output / "report.json", report)
-  return 0 if report["passed"] else 1
+  outcome = (
+    report["interactive_criteria_met"]
+    if config.button_mode == "live"
+    else report["passed"]
+  )
+  return 0 if outcome else 1
 
 
 def run_trial(config, loaded, budget, report, bridge, buttons):
@@ -424,6 +474,7 @@ def run_trial(config, loaded, budget, report, bridge, buttons):
   env = cast(Any, None)
   actor = original_audit = transport = None
   replay_recorder = None
+  live_session = None
   original_result = None
   riding_at = armed_at = confirmed_at = None
   accepted_confirmation_eligible = False
@@ -544,6 +595,8 @@ def run_trial(config, loaded, budget, report, bridge, buttons):
     result = env.step(torch.as_tensor(action, dtype=torch.float32, device=raw.device))
     if replay_recorder is not None:
       replay_recorder.capture(budget.control_steps, budget.physics_steps)
+    if live_session is not None:
+      live_session.frame(raw)
     return result
 
   def count_startup(phase, state):
@@ -643,6 +696,10 @@ def run_trial(config, loaded, budget, report, bridge, buttons):
       np.testing.assert_allclose(arr(-bias[0, ctrl, 2]), 0.25, rtol=0, atol=1e-7)
       report["status"] = "running"
       report["before_settle"] = physical_state()
+      live_session = _start_live(config, raw, budget, report, mount)
+      if live_session is not None:
+        stack.callback(live_session.close)
+        buttons = live_session
       replay_recorder = _start_replay(config, loaded, report, raw, budget)
       if replay_recorder is not None:
         stack.callback(replay_recorder.seal)
@@ -677,7 +734,11 @@ def run_trial(config, loaded, budget, report, bridge, buttons):
         "HOME settle torque-saturation fraction exceeds .05",
       )
       square_tick = round(HOME_SETTLE_S / DT)
-      button_state = buttons.advance(square_tick)
+      button_state = (
+        live_session.wait_square(square_tick)
+        if live_session is not None
+        else buttons.advance(square_tick)
+      )
       for event in button_state["changes"]:
         button_log.append(
           {**event, "source": config.button_mode, "phase": "square_activation"}
@@ -696,6 +757,8 @@ def run_trial(config, loaded, budget, report, bridge, buttons):
         "measured Square target exceeds limits",
       )
       report["held_target"] = held
+      if live_session is not None:
+        live_session.set_phase("Holding the starting pose")
       gains[0, ctrl, 0], bias[0, ctrl, 1], bias[0, ctrl, 2] = 7.5, -7.5, -0.25
       actor = stack.enter_context(
         BoardAwareHandoffActor(
@@ -713,6 +776,7 @@ def run_trial(config, loaded, budget, report, bridge, buttons):
         report["last_controller_transition"] = actor.latest
 
       stack.callback(save_controller_state)
+      stack.callback(_fault_live_actor, live_session, actor)
       transport = stack.enter_context(
         ExactTargetTransport(action_term, home, lower, upper)
       )
@@ -723,7 +787,7 @@ def run_trial(config, loaded, budget, report, bridge, buttons):
         measured,
         board_stamp_s=0.0,
         contact_stamp_s=0.0,
-        guard=guard_inputs(),
+        guard=_live_guard(guard_inputs(), live_session),
       )
       original_audit = mount_audit.FirstEpisodeAudit(1, DT, dwell)
       original_audit.entry_protocol = {
@@ -752,7 +816,7 @@ def run_trial(config, loaded, budget, report, bridge, buttons):
           and previous_state["physical_metrics"]["stable"]
           and not previous_state["failure"]
         )
-        guard = guard_inputs()
+        guard = _live_guard(guard_inputs(), live_session)
         current_proprio = mount_audit.readiness_proxy(
           *[
             np.asarray([guard[k]])
@@ -781,6 +845,9 @@ def run_trial(config, loaded, budget, report, bridge, buttons):
           if config.button_mode == "auto"
           else button_state["l1"]
         )
+        if live_session is not None:
+          button_state = {**button_state, "raw_l1": button_state["l1"]}
+          confirm = live_session.confirm_button(button_state, confirmation_eligible)
         l1_rising = bool(confirm and not previous_l1)
         for event in button_state["changes"]:
           button_log.append(
@@ -818,6 +885,11 @@ def run_trial(config, loaded, budget, report, bridge, buttons):
           now,
           measured,
           confirm_button=confirm,
+          **(
+            {"sticks_neutral": button_state["sticks_neutral"]}
+            if live_session is not None
+            else {}
+          ),
           emergency_stop=button_state["estop"],
           board_stamp_s=now,
           contact_stamp_s=now,
@@ -894,6 +966,21 @@ def run_trial(config, loaded, budget, report, bridge, buttons):
             "C++ neutral arming happened early",
           )
           armed_at = elapsed
+        if live_session is not None:
+          live_session.set_phase(
+            {
+              "MOUNTING": "Mounting",
+              "READY": (
+                "Ready: release, then press L1 or C to ride"
+                if confirmation_eligible
+                else "Waiting for a steady position"
+              ),
+              "BLENDING": "Starting the rider",
+              "RIDING": "Riding: keep the sticks centered",
+            }.get(transition["stage"], "Holding the starting pose")
+            if transition["policy"] != "HOLD"
+            else "Holding the starting pose"
+          )
         transport.arm(target, commit=actor.commit_applied, fail=actor.fail)
         _, _, done, _ = step(plant_action[None])
         require(
@@ -933,7 +1020,7 @@ def run_trial(config, loaded, budget, report, bridge, buttons):
             final_dwell = final_dwell + DT if stable else 0.0
           current_record["post_inference_time_s"] = post
           if post <= DEADLINE_S + 1e-9:
-            post_guard = guard_inputs()
+            post_guard = _live_guard(guard_inputs(), live_session)
             proxy = mount_audit.readiness_proxy(
               *[
                 np.asarray([post_guard[k]])
@@ -1058,3 +1145,6 @@ def run_trial(config, loaded, budget, report, bridge, buttons):
       and total_samples
       and saturation_samples / total_samples <= 0.05
     )
+    if config.button_mode == "live":
+      report["interactive_criteria_met"] = report["passed"]
+      report["passed"] = False

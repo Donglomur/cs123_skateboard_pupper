@@ -588,16 +588,28 @@ def _caption_lines(bundle, frame):
   state = snapshot.get("stage", "inactive")
   policy = controller.get("policy", "HOLD")
   result = "PASS" if bundle.report.get("passed") is True else "FAIL / NOT PASSED"
+  live = bundle.manifest.get("buttons", {}).get("mode") == "live"
+  if live:
+    result = (
+      "INTERACTIVE criteria met"
+      if bundle.report.get("interactive_criteria_met") is True
+      else "INTERACTIVE criteria not met"
+    )
   trained = (
     ("untrained" if updates == 0 else "updated PPO candidate")
     if type(updates) is int and updates >= 0
     else "training unknown"
   )
   return [
-    "OFFLINE STATE PLAYBACK | nominal simulation only | no hardware qualification",
+    (
+      "OFFLINE STATE PLAYBACK | interactive simulation | no deterministic qualification"
+      if live
+      else "OFFLINE STATE PLAYBACK | nominal simulation only | no hardware qualification"
+    ),
     f"t={bundle.states['control_time_s'][frame]:.2f}s | {phase} | controller {state} | {policy}",
     f"Mount: {trained}; {status}; actor updates={updates} | rider: {provenance['rider']['label']}",
-    f"Original trial: {result} ({bundle.report.get('status', 'unknown')}) | recorded software buttons",
+    f"Original trial: {result} ({bundle.report.get('status', 'unknown')}) | "
+    + ("recorded live controls" if live else "recorded software buttons"),
   ]
 
 
