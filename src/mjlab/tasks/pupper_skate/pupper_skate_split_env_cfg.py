@@ -215,6 +215,11 @@ COURSE_DECK_FOOT_FRICTION_RANGE: tuple[float, float] = (0.3, 1.4)
 COURSE_SLOPE_PITCH_RANGE_DEG: tuple[float, float] = (-5.0, 5.0)
 COURSE_SLOPE_CROSS_RANGE_DEG: tuple[float, float] = (-1.0, 1.0)
 COURSE_SLOPE_FLAT_SHARE = 0.3
+# Steer Ramp: the slope alone, on steer's own settings. Slope v16 rode the
+# slopes but lost the flat ride, and the Long run (the Long changes without the
+# slope) lost it too, so the Long changes are left out. v16 stalls at +5; a
+# ramp is built to at most 3 degrees, so 4 is the margin.
+RAMP_SLOPE_PITCH_RANGE_DEG: tuple[float, float] = (-4.0, 4.0)
 # Steer Back: the steer task ridden backward, as its own policy. Steer v10
 # asked for -0.2 m/s moved the board at -0.02 and reset ten times in 10 s. The
 # speed range is the forward ride's, mirrored. Back v1 (0 to -0.3) learned to
@@ -979,18 +984,36 @@ def pupper_skate_split_course_env_cfg(
   grip = cfg.events["deck_foot_friction"]
   grip.params = {**grip.params, "ranges": COURSE_DECK_FOOT_FRICTION_RANGE}
   if slope:
-    cfg.events["slope_gravity"] = EventTermCfg(
-      mode="startup",
-      func=mdp.slope_gravity,
-      params={
-        "pitch_range_deg": (0.0, 0.0) if play else COURSE_SLOPE_PITCH_RANGE_DEG,
-        "cross_range_deg": (0.0, 0.0) if play else COURSE_SLOPE_CROSS_RANGE_DEG,
-        "flat_share": COURSE_SLOPE_FLAT_SHARE,
-      },
-    )
-    # The stance's tilt is a pose against the floor, not against gravity.
-    tilt = cfg.rewards["tilt"]
-    tilt.params = {**tilt.params, "against_floor": True}
+    _add_slope(cfg, play, COURSE_SLOPE_PITCH_RANGE_DEG)
+  return cfg
+
+
+def _add_slope(
+  cfg: ManagerBasedRlEnvCfg, play: bool, pitch_range_deg: tuple[float, float]
+) -> None:
+  """Add a uniform slope per env (tilted gravity, flat in play) to ``cfg``."""
+  cfg.events["slope_gravity"] = EventTermCfg(
+    mode="startup",
+    func=mdp.slope_gravity,
+    params={
+      "pitch_range_deg": (0.0, 0.0) if play else pitch_range_deg,
+      "cross_range_deg": (0.0, 0.0) if play else COURSE_SLOPE_CROSS_RANGE_DEG,
+      "flat_share": COURSE_SLOPE_FLAT_SHARE,
+    },
+  )
+  # The stance's tilt is a pose against the floor, not against gravity.
+  tilt = cfg.rewards["tilt"]
+  tilt.params = {**tilt.params, "against_floor": True}
+
+
+def pupper_skate_split_ramp_env_cfg(play: bool = False) -> ManagerBasedRlEnvCfg:
+  """The steer task on a slope (RAMP_SLOPE_PITCH_RANGE_DEG), on steer's settings.
+
+  The Slope task's two slope pieces (the ``slope_gravity`` event and ``tilt``
+  against the floor) without the Long changes.
+  """
+  cfg = pupper_skate_split_steer_env_cfg(play=play)
+  _add_slope(cfg, play, RAMP_SLOPE_PITCH_RANGE_DEG)
   return cfg
 
 

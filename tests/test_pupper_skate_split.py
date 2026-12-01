@@ -73,6 +73,7 @@ from mjlab.tasks.pupper_skate.pupper_skate_split_env_cfg import (
   DECK_FOOT_UNLOADED_WEIGHT,
   FLOOR_FOOT_FRICTION_RANGE,
   HOLD_BOARD_GAIN,
+  RAMP_SLOPE_PITCH_RANGE_DEG,
   SPLIT_CONTACT_CONE,
   SPLIT_CONTACT_IMPRATIO,
   SPLIT_RIDE_DECK_HEIGHT_RANGE,
@@ -90,6 +91,7 @@ from mjlab.tasks.pupper_skate.pupper_skate_split_env_cfg import (
   pupper_skate_split_balance_env_cfg,
   pupper_skate_split_course_env_cfg,
   pupper_skate_split_grip_env_cfg,
+  pupper_skate_split_ramp_env_cfg,
   pupper_skate_split_ride_env_cfg,
   pupper_skate_split_steer_env_cfg,
 )
@@ -3251,3 +3253,82 @@ def test_only_the_grip_task_charges_an_unloaded_deck_foot():
 
 def test_grip_task_is_registered():
   assert GRIP_TASK in list_tasks()
+
+
+##
+# Steer Ramp: the steer task plus the slope pieces only, on v10's settings.
+##
+
+RAMP_TASK = "Mjlab-SkateSplit-Steer-Ramp-Pupper-v3"
+
+
+def test_ramp_constants():
+  assert RAMP_SLOPE_PITCH_RANGE_DEG == (-4.0, 4.0)
+
+
+def test_ramp_task_is_steer_plus_the_slope_pieces():
+  for play in (False, True):
+    ramp = pupper_skate_split_ramp_env_cfg(play=play)
+    steer = pupper_skate_split_steer_env_cfg(play=play)
+    # None of the Long changes: steer's episodes, creep cap and deck grip.
+    assert ramp.episode_length_s == steer.episode_length_s
+    assert ramp.rewards["board_creep"] == steer.rewards["board_creep"]
+    assert ramp.rewards["board_creep"].params["rate_cap"] == BOARD_CREEP_CAP
+    grip = ramp.events["deck_foot_friction"]
+    assert grip == steer.events["deck_foot_friction"]
+    assert grip.params["ranges"] == DECK_FOOT_FRICTION_RANGE
+    # The slope, pinned flat in play.
+    term = ramp.events["slope_gravity"]
+    assert term.mode == "startup"
+    assert term.func is mdp.slope_gravity
+    assert term.params == {
+      "pitch_range_deg": (0.0, 0.0) if play else (-4.0, 4.0),
+      "cross_range_deg": (0.0, 0.0) if play else (-1.0, 1.0),
+      "flat_share": 0.3,
+    }
+    # The tilt against the floor, and nothing else changed.
+    tilt = ramp.rewards["tilt"]
+    steer_tilt = steer.rewards["tilt"]
+    assert tilt.params == {**steer_tilt.params, "against_floor": True}
+    assert tilt.weight == steer_tilt.weight
+    assert tilt.func is steer_tilt.func
+    assert set(ramp.rewards) == set(steer.rewards)
+    for name, other in steer.rewards.items():
+      if name != "tilt":
+        assert ramp.rewards[name] == other, name
+    assert ramp.terminations == steer.terminations
+    assert set(ramp.events) == set(steer.events) | {"slope_gravity"}
+    for name, other in steer.events.items():
+      assert ramp.events[name] == other, name
+    assert ramp.commands == steer.commands
+
+
+def test_ramp_leaves_slope_and_grip_as_they_were():
+  for play in (False, True):
+    # Built after a Ramp config, so shared state would show.
+    pupper_skate_split_ramp_env_cfg(play=play)
+    for cfg in (
+      pupper_skate_split_course_env_cfg(play=play, slope=True),
+      pupper_skate_split_grip_env_cfg(play=play),
+    ):
+      assert cfg.events["slope_gravity"].mode == "startup"
+      assert cfg.events["slope_gravity"].params == {
+        "pitch_range_deg": (0.0, 0.0) if play else (-5.0, 5.0),
+        "cross_range_deg": (0.0, 0.0) if play else (-1.0, 1.0),
+        "flat_share": 0.3,
+      }
+      assert cfg.rewards["tilt"].params["against_floor"] is True
+      assert cfg.rewards["board_creep"].params["rate_cap"] == 0.005
+      assert cfg.events["deck_foot_friction"].params["ranges"] == (0.3, 1.4)
+      if not play:
+        assert cfg.episode_length_s == 40.0
+    long = pupper_skate_split_course_env_cfg(play=play)
+    assert "slope_gravity" not in long.events
+    assert "against_floor" not in long.rewards["tilt"].params
+    steer = pupper_skate_split_steer_env_cfg(play=play)
+    assert "slope_gravity" not in steer.events
+    assert "against_floor" not in steer.rewards["tilt"].params
+
+
+def test_ramp_task_is_registered():
+  assert RAMP_TASK in list_tasks()

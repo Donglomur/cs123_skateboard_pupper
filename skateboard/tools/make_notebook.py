@@ -322,7 +322,11 @@ out = [
     " the forward ride. |\n"
     "| `Mjlab-SkateSplit-Steer-Grip-Pupper-v3` | Steer Slope plus a charge on"
     " a deck foot that carries under 4 N, the load it drops to before it"
-    " scuffs along the deck. |\n\n"
+    " scuffs along the deck. |\n"
+    "| `Mjlab-SkateSplit-Steer-Ramp-Pupper-v3` | Steer on a slope without the"
+    " Long changes: steer's 20 s episodes, creep charge and deck grip, plus a"
+    " uniform slope per env (4 degrees up to 4 down, 1 across, 30% flat) and"
+    " the tilt reward against the floor. Steer's reward weights. |\n\n"
     "Train a stance's balance task before its ride task.\n"
   ),
   code(
@@ -337,6 +341,8 @@ out = [
     "#   Mjlab-SkateSplit-Steer-Slope-Pupper-v3  split: steer Long on slopes\n"
     "#   Mjlab-SkateSplit-Steer-Back-Pupper-v3  split: steer backward, straight\n"
     "#   Mjlab-SkateSplit-Steer-Grip-Pupper-v3  split: steer Slope, loaded deck feet\n"
+    "#   Mjlab-SkateSplit-Steer-Ramp-Pupper-v3  split: steer on slopes, flat"
+    " settings\n"
     'TASK = "Mjlab-Skate-Balance-Pupper-v3"\n'
     "NUM_ENVS = 4096  # halve it if you hit GPU OOM\n"
     "ITERATIONS = 1500\n"

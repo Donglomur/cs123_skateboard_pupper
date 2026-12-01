@@ -17,6 +17,7 @@ from mjlab.tasks.pupper_skate.pupper_skate_split_env_cfg import (
   pupper_skate_split_balance_env_cfg,
   pupper_skate_split_course_env_cfg,
   pupper_skate_split_grip_env_cfg,
+  pupper_skate_split_ramp_env_cfg,
   pupper_skate_split_ride_env_cfg,
   pupper_skate_split_steer_env_cfg,
 )
@@ -323,3 +324,25 @@ def test_only_the_back_split_table_carries_board_progress(task):
   scope: dict = {"TASK": task}
   exec(_reward_weights_cell(), scope)
   assert "board_progress" not in scope["REWARD_WEIGHTS"]
+
+
+def test_notebook_offers_the_ramp_task():
+  ramp = "Mjlab-SkateSplit-Steer-Ramp-Pupper-v3"
+  settings = [c for c in _code_cells() if "NUM_ENVS = " in c]
+  assert len(settings) == 1
+  assert f"#   {ramp}" in settings[0]
+  assert f"| `{ramp}` |" in NOTEBOOK.read_text()
+  # The ramp task trains on the steer table, at the env's weights, with no
+  # extra term.
+  scope: dict = {"TASK": ramp}
+  exec(_reward_weights_cell(), scope)
+  weights = scope["REWARD_WEIGHTS"]
+  rewards = pupper_skate_split_ramp_env_cfg().rewards
+  assert set(weights) == set(rewards)
+  for name, weight in weights.items():
+    assert weight == pytest.approx(rewards[name].weight), name
+  steer: dict = {"TASK": "Mjlab-SkateSplit-Steer-Pupper-v3"}
+  exec(_reward_weights_cell(), steer)
+  assert weights == steer["REWARD_WEIGHTS"]
+  assert "deck_foot_unloaded" not in weights
+  assert "board_progress" not in weights
