@@ -19,6 +19,19 @@ PACKAGE_DIR = Path(__file__).resolve().parent
 DEFAULT_SIM_REPO = PACKAGE_DIR.parents[2]
 DT = 0.02
 TASK = "Mjlab-SkateSplit-MountBoard-Pupper-v3"
+ENTRY_MODES = ("nominal", "walking", "walking-preparation")
+# The first WALKING target is committed at tick 200; Mount eligibility checks
+# that committed phase before preparing the next control, at tick 201.
+WALK_MOUNT_FIRST_TICK = 201
+# Source/profile and local build admission replace a single machine's dylib hash.
+# The explicit setup command is separate; preflight never compiles or loads it.
+WALK_POLICY_SHA256 = "647f45d4020a4890014063ca71515231a7bd2477d9aff927571b521fc39a5833"
+JOINT_NAMES = [
+  f"leg_{position}_{side}_{joint}"
+  for position in ("front", "back")
+  for side in ("r", "l")
+  for joint in (1, 2, 3)
+]
 
 
 def require(condition, message):
@@ -70,8 +83,11 @@ def finite_json_snapshot(path):
   return value, hashlib.sha256(payload).hexdigest()
 
 
-def load_events(path, *, with_sha=False):
-  """A 50 Hz software-button stream, measured from initial HOME settling."""
+def load_events(path, *, with_sha=False, entry_mode="nominal", max_control_steps=1400):
+  """A 50 Hz button stream on the global, uninterrupted plant clock."""
+  require(entry_mode in ENTRY_MODES, "unknown entry mode")
+  request_tick = 50 if entry_mode == "nominal" else 450
+  horizon = 28.0 if entry_mode == "nominal" else max_control_steps * DT
   value, digest = finite_json_snapshot(path)
   require(
     isinstance(value, dict)
@@ -92,8 +108,8 @@ def load_events(path, *, with_sha=False):
     )
     now, button, pressed = event["time_s"], event["button"], event["pressed"]
     require(
-      type(now) in (int, float) and 0 <= now < 28 and math.isfinite(now),
-      "button time_s must be finite and in [0,28)",
+      type(now) in (int, float) and 0 <= now < horizon and math.isfinite(now),
+      f"button time_s must be finite and in [0,{horizon:g})",
     )
     tick = round(now / DT)
     require(
@@ -116,10 +132,16 @@ def load_events(path, *, with_sha=False):
     if button == "square" and pressed:
       square_rises.append(tick)
     result.append({"tick": tick, "button": button, "pressed": pressed})
-  require(
-    square_rises == [50],
-    "this protocol requires exactly one Square press at time_s=1.0",
-  )
+  if entry_mode == "walking":
+    require(
+      len(square_rises) == 1 and square_rises[0] >= WALK_MOUNT_FIRST_TICK,
+      "walking events require exactly one Mount press at tick 201 (4.02 s) or later, after the first WALKING target commits",
+    )
+  else:
+    require(
+      square_rises == [request_tick],
+      f"this protocol requires exactly one Square press at time_s={request_tick * DT:.1f}",
+    )
   return (tuple(result), digest) if with_sha else tuple(result)
 
 
@@ -128,7 +150,7 @@ def parse_config(argv=None):
     description=(
       "Validate or run a nominal MuJoCo board-aware mount to real v6/v13 rider. "
       "--check is read-only; choose automated events or live local buttons. "
-      "No robot hardware, walking teleoperation or steering is used."
+      "Walking entry is opt-in and developmental; no robot hardware is used."
     )
   )
   parser.add_argument(
@@ -144,7 +166,33 @@ def parse_config(argv=None):
     help="companion checkout containing the board-aware controller patch",
   )
   parser.add_argument(
-    "--mount", type=Path, required=True, help="contract-4 floor_free mount JSON"
+    "--mount",
+    type=Path,
+    help="contract-4 floor_free mount JSON; omitted only for walking-preparation",
+  )
+  parser.add_argument(
+    "--entry-mode",
+    choices=ENTRY_MODES,
+    default="nominal",
+    help="nominal: existing HOME entry; walking: native walker then mount; walking-preparation: HOLD-only entry diagnostic",
+  )
+  parser.add_argument(
+    "--walk-policy",
+    type=Path,
+    help="pinned legacy walking JSON for a walking entry mode",
+  )
+  parser.add_argument(
+    "--walk-library", type=Path, help="existing reviewed native walking shared library"
+  )
+  parser.add_argument(
+    "--walk-manifest",
+    type=Path,
+    help="existing successful native walking admission receipt",
+  )
+  parser.add_argument(
+    "--walk-backend",
+    type=Path,
+    help="admitted backend receipt from explicit setup; replaces --walk-library/--walk-manifest",
   )
   parser.add_argument(
     "--rider", type=Path, required=True, help="actual capped v6 or v13 JSON"
@@ -182,8 +230,20 @@ def parse_config(argv=None):
   parser.add_argument(
     "--max-wall-seconds",
     type=float,
-    default=300.0,
-    help="per-run wall limit, including compilation/setup (default: 300)",
+    default=None,
+    help="per-run wall limit, including compilation/setup (default: 300; preparation: 180)",
+  )
+  parser.add_argument(
+    "--max-control-steps",
+    type=int,
+    default=None,
+    help="explicit control-step cap (default: 1400; preparation: 650)",
+  )
+  parser.add_argument(
+    "--max-physics-steps",
+    type=int,
+    default=None,
+    help="explicit physics-step cap (default: 7000; preparation: 3250)",
   )
   parser.add_argument(
     "--record-replay",
@@ -196,15 +256,64 @@ def parse_config(argv=None):
     help="validate without compiling, writing or constructing a simulator",
   )
   args = parser.parse_args(argv)
+  preparation = args.entry_mode == "walking-preparation"
+  walking = args.entry_mode != "nominal"
+  require(
+    (args.mount is None) == preparation,
+    "--mount is required except in walking-preparation, which accepts no mount policy",
+  )
+  if args.walk_backend is not None:
+    require(
+      walking
+      and args.walk_policy is not None
+      and args.walk_library is None
+      and args.walk_manifest is None,
+      "--walk-backend requires walking mode and --walk-policy; do not combine legacy artifact flags",
+    )
+    from skateboard.tools.legacy_walk.native_package import verify_admitted_backend
+
+    verified = verify_admitted_backend(
+      resolved(args.walk_backend), resolved(args.walk_policy)
+    )
+    args.walk_manifest = verified.manifest_path
+    args.walk_library = verified.library_path
+  walking_paths = (args.walk_policy, args.walk_library, args.walk_manifest)
+  require(
+    all(path is not None for path in walking_paths)
+    if walking
+    else all(path is None for path in walking_paths),
+    "walking requires --walk-policy and --walk-backend (or explicit library/admission paths); nominal accepts none",
+  )
+  wall_limit = (
+    args.max_wall_seconds
+    if args.max_wall_seconds is not None
+    else (180.0 if preparation else 300.0)
+  )
+  control_limit = (
+    args.max_control_steps
+    if args.max_control_steps is not None
+    else (650 if preparation else 1400)
+  )
+  physics_limit = (
+    args.max_physics_steps
+    if args.max_physics_steps is not None
+    else (3250 if preparation else 7000)
+  )
   require(
     args.buttons is not None or args.check,
     "running requires --buttons auto, events or live",
   )
   require(args.seed >= 0, "seed must be nonnegative")
   require(
-    math.isfinite(args.max_wall_seconds) and args.max_wall_seconds > 0,
+    math.isfinite(wall_limit) and wall_limit > 0,
     "max-wall-seconds must be finite and positive",
   )
+  require(control_limit > 0 and physics_limit > 0, "step limits must be positive")
+  if preparation:
+    require(
+      control_limit <= 650 and physics_limit <= 3250 and wall_limit <= 180,
+      "walking-preparation is capped at 650 controls, 3250 physics steps and 180 s",
+    )
   require(bool(args.compiler.strip()), "compiler must be a nonempty executable name")
   require(
     (args.buttons == "events") == (args.events is not None),
@@ -224,12 +333,19 @@ def parse_config(argv=None):
   )
   event_path = resolved(args.events) if args.events is not None else None
   events, events_hash = (
-    load_events(event_path, with_sha=True) if event_path is not None else ((), None)
+    load_events(
+      event_path,
+      with_sha=True,
+      entry_mode=args.entry_mode,
+      max_control_steps=control_limit,
+    )
+    if event_path is not None
+    else ((), None)
   )
   config = RunConfig(
     sim_repo=resolved(args.sim_repo),
     deploy_repo=resolved(args.deploy_repo),
-    mount_path=resolved(args.mount),
+    mount_path=resolved(args.mount) if args.mount is not None else None,
     rider_path=resolved(args.rider),
     output_dir=resolved(args.output),
     cache_dir=resolved(args.cache_dir)
@@ -241,10 +357,16 @@ def parse_config(argv=None):
     events=events,
     events_path=event_path,
     events_sha256=events_hash,
-    max_wall_seconds=args.max_wall_seconds,
+    max_wall_seconds=wall_limit,
+    max_control_steps=control_limit,
+    max_physics_steps=physics_limit,
     record_replay=args.record_replay,
     live_device=args.device,
     gamepad_id=args.gamepad_id,
+    entry_mode=args.entry_mode,
+    walk_policy_path=resolved(args.walk_policy) if walking else None,
+    walk_library_path=resolved(args.walk_library) if walking else None,
+    walk_manifest_path=resolved(args.walk_manifest) if walking else None,
   )
   return config, args.check
 
@@ -282,14 +404,64 @@ def source_paths(config):
     for name in ("skateboard/tools/mount_audit.py", "pyproject.toml", "uv.lock")
   )
   paths.add(PACKAGE_DIR.parent / "button_mount.py")
+  if config.entry_mode != "nominal":
+    for name in ("legacy_walk", "teleop_mount"):
+      directory = PACKAGE_DIR.parent / name
+      require(directory.is_dir(), f"walking source package is missing: {name}")
+      paths.update(
+        path.resolve()
+        for path in directory.rglob("*")
+        if path.is_file()
+        and "__pycache__" not in path.parts
+        and path.suffix in (".py", ".cpp", ".h", ".json")
+      )
   paths.update(
     config.deploy_repo / name for name in load_controller_contract()["files"]
   )
   return paths
 
 
+def walking_preflight(config):
+  """Check relocated source/build/golden admission without loading its library."""
+  from skateboard.tools.legacy_walk.native_package import verify_admitted_backend
+
+  artifacts = (
+    config.walk_policy_path,
+    config.walk_library_path,
+    config.walk_manifest_path,
+  )
+  require(
+    None not in artifacts and len(set(artifacts)) == 3,
+    "walking policy, library and receipt must be three distinct artifact paths",
+  )
+  verified = verify_admitted_backend(config.walk_manifest_path, config.walk_policy_path)
+  require(
+    verified.library_path == config.walk_library_path,
+    "walking library differs from its admitted backend receipt",
+  )
+  return {
+    "policy_path": str(config.walk_policy_path),
+    "policy_sha256": WALK_POLICY_SHA256,
+    "library_path": str(verified.library_path),
+    "library_sha256": verified.library_sha256,
+    "binding_manifest_path": str(verified.manifest_path),
+    "binding_manifest_sha256": verified.manifest_sha256,
+    "source_manifest_sha256": verified.source_manifest_sha256,
+    "backend": "source-pinned admitted native Eigen float32; no fallback or runtime build",
+    "control_hz": 50,
+    "history": {"frames": 20, "frame_size": 36, "order": "newest_first"},
+    "scope": "Exact 18-vector native reference admission; no directional, mount or hardware qualification",
+  }, dict(verified.tracked)
+
+
 def preflight(config):
   """Check paths, immutable controller interface and policy pair without writes."""
+  require(config.entry_mode in ENTRY_MODES, "unknown entry mode")
+  preparation = config.entry_mode == "walking-preparation"
+  require(
+    (config.mount_path is None) == preparation,
+    "only walking-preparation omits the mount policy",
+  )
   require(
     platform.system() in ("Darwin", "Linux"), "host bridge supports macOS and Linux"
   )
@@ -336,18 +508,22 @@ def preflight(config):
       f"companion source mismatch: {relative}; apply the matching board-aware controller patch",
     )
   validator = load_validator(config.deploy_repo)
-  mount, mount_hash = finite_json_snapshot(config.mount_path)
+  mount, mount_hash = (
+    (None, None) if preparation else finite_json_snapshot(config.mount_path)
+  )
   rider, rider_hash = finite_json_snapshot(config.rider_path)
   require(
-    isinstance(mount, dict) and isinstance(rider, dict), "policies must be JSON objects"
+    (preparation or isinstance(mount, dict)) and isinstance(rider, dict),
+    "policies must be JSON objects",
   )
-  require(
-    mount.get("contract_version") == 4,
-    "--mount must be a board-aware contract-4 export",
-  )
-  validator.validate_mount_pair(
-    mount, rider, mount.get("board_aware_mount", {}).get("joint_names")
-  )
+  if not preparation:
+    require(
+      mount.get("contract_version") == 4,
+      "--mount must be a board-aware contract-4 export",
+    )
+    validator.validate_mount_pair(
+      mount, rider, mount.get("board_aware_mount", {}).get("joint_names")
+    )
   labels = [
     name
     for name, expected in contract["rider_sha256"].items()
@@ -356,7 +532,16 @@ def preflight(config):
   require(
     len(labels) == 1, "--rider must be the shipped capped v6 or v13 policy, unchanged"
   )
-  paths = source_paths(config) | {config.mount_path, config.rider_path}
+  if preparation:
+    # The companion validator is byte-pinned above. Its rider-only contract is
+    # reused directly; inventing a mount policy to validate a pair is forbidden.
+    validator._policy_contract(rider, JOINT_NAMES, "rider", mounting=False)
+  walking, walking_snapshots = (
+    walking_preflight(config) if config.entry_mode != "nominal" else (None, {})
+  )
+  paths = source_paths(config) | {config.rider_path} | set(walking_snapshots)
+  if config.mount_path is not None:
+    paths.add(config.mount_path)
   if config.events_path is not None:
     paths.add(config.events_path)
   require(
@@ -366,7 +551,9 @@ def preflight(config):
     "--output must not contain an input or source file",
   )
   tracked = {path: sha(path) for path in sorted(paths)}
-  snapshots = {config.mount_path: mount_hash, config.rider_path: rider_hash}
+  snapshots = {config.rider_path: rider_hash, **walking_snapshots}
+  if config.mount_path is not None:
+    snapshots[config.mount_path] = mount_hash
   snapshots.update(
     {
       config.deploy_repo / name: expected
@@ -399,7 +586,9 @@ def preflight(config):
     "nominal": True,
     "sim_repo": str(config.sim_repo),
     "deploy_repo": str(config.deploy_repo),
-    "mount": {"path": str(config.mount_path), "sha256": mount_hash},
+    "mount": None
+    if preparation
+    else {"path": str(config.mount_path), "sha256": mount_hash},
     "rider": {"label": labels[0], "path": str(config.rider_path), "sha256": rider_hash},
     "buttons": {
       "mode": config.button_mode,
@@ -433,7 +622,61 @@ def preflight(config):
       "Interactive nominal simulation; no deterministic qualification, walking "
       "teleoperation, steering or hardware readiness claim"
     )
-  return {
+  if config.entry_mode != "nominal":
+    manifest.update(
+      protocol=(
+        "board_aware_cpp_walking_preparation_v1"
+        if preparation
+        else "board_aware_cpp_walking_neutral_handoff_v1"
+      ),
+      entry_mode=config.entry_mode,
+      walking=walking,
+      entry={
+        "plant_reset": "initial reset only; one continuous plant through walking, alignment and C++ control",
+        "history": "walking 20x36, mount 4x67 and rider 20x48 remain separate",
+        "alignment_controls": 100,
+        "cpp_hold_controls": 100,
+        "cpp_clock": "committed C++ controls times 0.02, activated at local zero",
+        "post_hold_gate": "literal source reset placement envelope; checked before mount inference",
+        "preparation_scope": "native 0.45 m reach and physical stability; not learned coverage",
+        "preparation_observation_horizon_s": (
+          15.0 if preparation else max(15.0, config.max_control_steps * DT + DT)
+        ),
+        "mount_deadline_s": 15.0,
+        "mount_deadline_origin": "first mount inference; never extended by preparation",
+        "hold_only": preparation,
+        "mount_inference_allowed": not preparation,
+      },
+      development_profile={
+        "version": "nominal_walk_mount_development_v1",
+        "body_command_caps": {"vx_m_s": 0.10, "vy_m_s": 0.05, "yaw_rad_s": 0.25},
+        "stick_deadzone": 0.05,
+        "wall_deadman_s": 0.25,
+        "release_walk_enable": "zero commands; stabilization continues",
+        "mount_request_gate": "after the first WALKING target commits",
+        "earliest_mount_tick": WALK_MOUNT_FIRST_TICK,
+        "earliest_mount_time_s": round(WALK_MOUNT_FIRST_TICK * DT, 2),
+        "directional_tracking_qualified": False,
+      },
+      scope=(
+        "Native walking/alignment/actual C++ HOLD entry diagnostic; no mount or rider inference, learned mounting, directional tracking or hardware qualification"
+        if preparation
+        else "Developmental walking-to-mount simulator flow; no randomized, directional tracking or hardware qualification"
+      ),
+    )
+    manifest["buttons"]["clock"] = (
+      "50Hz global plant ticks from initial walking activation"
+    )
+    manifest["buttons"]["automatic_mount_tick"] = (
+      450 if config.button_mode == "auto" else None
+    )
+    if config.button_mode == "live":
+      manifest["buttons"].update(
+        pause="none; walking and stabilization continue while waiting for Mount",
+        walking_enable="keyboard Space / gamepad RB",
+        walking_axes="keyboard W/S forward, A/D left, Q/E yaw; gamepad (-leftY,-leftX,-rightX)",
+      )
+  result = {
     "mount": mount,
     "rider": rider,
     "rider_label": labels[0],
@@ -441,6 +684,9 @@ def preflight(config):
     "manifest": manifest,
     "bridge_probe": probe,
   }
+  if walking is not None:
+    result["walking"] = walking
+  return result
 
 
 def main(argv=None):
@@ -457,7 +703,11 @@ def main(argv=None):
             "writes": 0,
             "rider": data["rider_label"],
             "button_mode": config.button_mode,
-            "mount_sha256": data["manifest"]["mount"]["sha256"],
+            "mount_sha256": (
+              None
+              if data["manifest"]["mount"] is None
+              else data["manifest"]["mount"]["sha256"]
+            ),
             "controller": load_controller_contract()["controller"],
             "scope": data["manifest"]["scope"],
           },

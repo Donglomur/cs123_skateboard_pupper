@@ -36,18 +36,26 @@ class LiveInput:
   """
 
   def __init__(
-    self, *, stale_after_s: float = 0.25, neutral_threshold: float = 0.05
+    self,
+    *,
+    stale_after_s: float = 0.25,
+    neutral_threshold: float = 0.05,
+    walking: bool = False,
   ) -> None:
     stale, neutral = _number(stale_after_s), _number(neutral_threshold)
     if stale is None or stale <= 0 or neutral is None or not 0 <= neutral <= 1:
       raise ValueError("invalid live-input freshness or neutral threshold")
+    if type(walking) is not bool:
+      raise ValueError("walking input must be explicitly enabled")
+    self.walking = walking
+    self._buttons = (*_BUTTONS, "walk_enable") if walking else _BUTTONS
     self.stale_after_s = stale
     self.neutral_threshold = neutral
     self.stop_reason: str | None = None
     self._last_clock: float | None = None
     self._last_update: float | None = None
     self._sequence = 0
-    self._levels: dict[str, bool] = dict.fromkeys(_BUTTONS, False)
+    self._levels: dict[str, bool] = dict.fromkeys(self._buttons, False)
     self._axes = (0.0, 0.0, 0.0)
     self._connected = False
     self._focused = False
@@ -130,8 +138,8 @@ class LiveInput:
       self._stop("invalid_levels")
       return
     button_levels = cast(Mapping[str, object], levels)
-    if set(button_levels) != set(_BUTTONS) or any(
-      type(button_levels[name]) is not bool for name in _BUTTONS
+    if set(button_levels) != set(self._buttons) or any(
+      type(button_levels[name]) is not bool for name in self._buttons
     ):
       self._stop("invalid_levels")
       return
@@ -149,7 +157,7 @@ class LiveInput:
     self._sequence += 1
     self._last_update = stamp
     previous = self._levels
-    self._levels = {name: bool(button_levels[name]) for name in _BUTTONS}
+    self._levels = {name: bool(button_levels[name]) for name in self._buttons}
     if self._levels["estop"]:
       self._stop("emergency_stop")
     neutral = all(abs(value) <= self.neutral_threshold for value in self._axes)
@@ -157,7 +165,7 @@ class LiveInput:
       self._baseline_ready = True
     if self._mount_wait and self._baseline_ready and not self._levels["square"]:
       self._square_armed = True
-    for button in _BUTTONS:
+    for button in self._buttons:
       if previous[button] == self._levels[button]:
         continue
       eligible = self._baseline_ready and (button != "square" or self._square_armed)
@@ -265,6 +273,13 @@ class LiveInput:
     if self.stop_reason is not None:
       result.update(square=False, l1=False, estop=True, rises=[], sticks_neutral=False)
       result["input"] = self._metadata(stamp)
+    if self.walking:
+      # Enable is a sampled level, never a queued or pulsed button event.
+      result["walk_enable"] = bool(
+        self._baseline_ready
+        and self._levels["walk_enable"]
+        and self.stop_reason is None
+      )
     if valid_tick:
       self._last_tick = cast(int, tick)
       self._last_snapshot = copy.deepcopy(result)

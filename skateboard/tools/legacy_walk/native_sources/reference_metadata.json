@@ -1,0 +1,227 @@
+{
+  "abi_version": 1,
+  "alignment_bytes": 16,
+  "backend": "eigen",
+  "eigen_default_matrix_is_row_major": false,
+  "eigen_float_packet_size": 4,
+  "eigen_tree": "bdda52e308f4a83c6247d8ea836d8696ab693a89",
+  "eigen_version": [
+    3,
+    4,
+    90
+  ],
+  "handle_semantics": "monotonic process-local token; no token reuse; serialized forward/destroy; native errors poison",
+  "input_absolute_bound": 100.0,
+  "input_size": 720,
+  "macros": {
+    "EIGEN_ARM64_USE_SVE": {
+      "defined": false,
+      "expansion": null
+    },
+    "EIGEN_DEFAULT_TO_ROW_MAJOR": {
+      "defined": false,
+      "expansion": null
+    },
+    "EIGEN_DONT_ALIGN": {
+      "defined": false,
+      "expansion": null
+    },
+    "EIGEN_DONT_ALIGN_STATICALLY": {
+      "defined": false,
+      "expansion": null
+    },
+    "EIGEN_DONT_VECTORIZE": {
+      "defined": false,
+      "expansion": null
+    },
+    "EIGEN_FAST_MATH": {
+      "defined": true,
+      "expansion": "1"
+    },
+    "EIGEN_HAS_SINGLE_INSTRUCTION_MADD": {
+      "defined": true,
+      "expansion": ""
+    },
+    "EIGEN_IDEAL_MAX_ALIGN_BYTES": {
+      "defined": true,
+      "expansion": "16"
+    },
+    "EIGEN_MAJOR_VERSION": {
+      "defined": true,
+      "expansion": "4"
+    },
+    "EIGEN_MAX_ALIGN_BYTES": {
+      "defined": true,
+      "expansion": "16"
+    },
+    "EIGEN_MAX_STATIC_ALIGN_BYTES": {
+      "defined": true,
+      "expansion": "16"
+    },
+    "EIGEN_MINOR_VERSION": {
+      "defined": true,
+      "expansion": "90"
+    },
+    "EIGEN_UNALIGNED_VECTORIZE": {
+      "defined": true,
+      "expansion": "1"
+    },
+    "EIGEN_USE_BLAS": {
+      "defined": false,
+      "expansion": null
+    },
+    "EIGEN_USE_MKL": {
+      "defined": false,
+      "expansion": null
+    },
+    "EIGEN_USE_MKL_ALL": {
+      "defined": false,
+      "expansion": null
+    },
+    "EIGEN_VECTORIZE": {
+      "defined": true,
+      "expansion": ""
+    },
+    "EIGEN_VECTORIZE_AVX": {
+      "defined": false,
+      "expansion": null
+    },
+    "EIGEN_VECTORIZE_AVX2": {
+      "defined": false,
+      "expansion": null
+    },
+    "EIGEN_VECTORIZE_FMA": {
+      "defined": false,
+      "expansion": null
+    },
+    "EIGEN_VECTORIZE_NEON": {
+      "defined": true,
+      "expansion": ""
+    },
+    "EIGEN_VECTORIZE_SSE": {
+      "defined": false,
+      "expansion": null
+    },
+    "EIGEN_VECTORIZE_SVE": {
+      "defined": false,
+      "expansion": null
+    },
+    "EIGEN_WORLD_VERSION": {
+      "defined": true,
+      "expansion": "3"
+    },
+    "FP_FAST_FMAF": {
+      "defined": true,
+      "expansion": "1"
+    },
+    "NDEBUG": {
+      "defined": true,
+      "expansion": "1"
+    },
+    "RTNEURAL_DEFAULT_ALIGNMENT": {
+      "defined": true,
+      "expansion": "16"
+    },
+    "RTNEURAL_NO_DEBUG": {
+      "defined": false,
+      "expansion": null
+    },
+    "RTNEURAL_USE_EIGEN": {
+      "defined": true,
+      "expansion": "1"
+    },
+    "RTNEURAL_USE_XSIMD": {
+      "defined": false,
+      "expansion": null
+    },
+    "_OPENMP": {
+      "defined": false,
+      "expansion": null
+    },
+    "__APPLE__": {
+      "defined": true,
+      "expansion": "1"
+    },
+    "__ARM_FEATURE_FMA": {
+      "defined": true,
+      "expansion": "1"
+    },
+    "__ARM_NEON": {
+      "defined": true,
+      "expansion": "1"
+    },
+    "__ARM_NEON__": {
+      "defined": true,
+      "expansion": "1"
+    },
+    "__FAST_MATH__": {
+      "defined": false,
+      "expansion": null
+    },
+    "__FINITE_MATH_ONLY__": {
+      "defined": true,
+      "expansion": "0"
+    },
+    "__FP_FAST_FMAF": {
+      "defined": true,
+      "expansion": "1"
+    },
+    "__GNUC_MINOR__": {
+      "defined": true,
+      "expansion": "2"
+    },
+    "__GNUC__": {
+      "defined": true,
+      "expansion": "4"
+    },
+    "__OPTIMIZE__": {
+      "defined": true,
+      "expansion": "1"
+    },
+    "__VERSION__": {
+      "defined": true,
+      "expansion": "\"Apple LLVM 17.0.0 (clang-1700.0.13.5)\""
+    },
+    "__aarch64__": {
+      "defined": true,
+      "expansion": "1"
+    },
+    "__apple_build_version__": {
+      "defined": true,
+      "expansion": "17000013"
+    },
+    "__arm64__": {
+      "defined": true,
+      "expansion": "1"
+    },
+    "__clang__": {
+      "defined": true,
+      "expansion": "1"
+    },
+    "__clang_version__": {
+      "defined": true,
+      "expansion": "\"17.0.0 (clang-1700.0.13.5)\""
+    },
+    "__cplusplus": {
+      "defined": true,
+      "expansion": "201703L"
+    }
+  },
+  "metadata_runs_inference": false,
+  "model": "RTNeural dynamic Model<float>",
+  "output_absolute_bound": 1.0,
+  "output_size": 12,
+  "parser": "parseJson<float>(validated JSON document, true)",
+  "policy_sha256_required_by_python": "647f45d4020a4890014063ca71515231a7bd2477d9aff927571b521fc39a5833",
+  "rtneural_tree": "a6bc18b10ffbcbe43229f24859ec10163ef432da",
+  "scalar": "float32",
+  "scope": "Selected host arithmetic reference; no deployed robot equivalence or walking qualification.",
+  "selected_source": {
+    "eigen_tree": "bdda52e308f4a83c6247d8ea836d8696ab693a89",
+    "json_tree": "54e02ed4712a5c990555bbb89a918daec18f6cb4",
+    "monorepo_commit": "6f96c5e79faa05492992c19918f8cd90b9243281",
+    "repository": "https://github.com/Nate711/pupperv3-monorepo",
+    "rtneural_tree": "a6bc18b10ffbcbe43229f24859ec10163ef432da",
+    "verification": "The external frozen build manifest verifies these selected source identities."
+  }
+}

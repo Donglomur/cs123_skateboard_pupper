@@ -1,0 +1,166 @@
+{
+  "binding": {
+    "native_abi_sources": "native_walk_abi.cpp and native_walk_abi.h copied unchanged",
+    "original_binding_manifest_sha256": "566250e90662150d42ea4f658e5fb5c016d1f1cea1aab8d056cfda0b06aa8797",
+    "reference_build_receipt_sha256": "073dc11465aba29b818b6f329b0f61322415192f0c7fc2783fa0080f5756f7de",
+    "reference_compile_flags": [
+      "-std=c++17",
+      "-O2",
+      "-g0",
+      "-DNDEBUG",
+      "-dynamiclib",
+      "-fPIC",
+      "-DRTNEURAL_USE_EIGEN=1",
+      "-DRTNEURAL_DEFAULT_ALIGNMENT=16"
+    ],
+    "reference_compiler_version": "Apple clang version 17.0.0 (clang-1700.0.13.5)\nTarget: arm64-apple-darwin24.6.0\nThread model: posix\nInstalledDir: /Applications/Xcode.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin\n",
+    "reference_library_sha256": "694fba6a148a626f95f586038876c4742360123038586e072d99bec7b4946835",
+    "reference_platform": "Apple ARM64; NEON float32 packet size4; Eigen column-major; original metadata retained",
+    "relocation_is_not_binary_or_cross_platform_equivalence": true
+  },
+  "eigen_macro_version": "3.4.90",
+  "eigen_separate_upstream_commit": null,
+  "eigen_tree": "bdda52e308f4a83c6247d8ea836d8696ab693a89",
+  "excluded_acquisition_context": [
+    {
+      "bytes": 352,
+      "exclusion_reason": "Acquisition context only; not needed by native ABI compilation; package.xml has unresolved TODO license declaration.",
+      "git_blob_sha1": "0fddfad37f0f2d979c7a4ef30b48dc09ceb6941e",
+      "monorepo_path": "ros2_ws/build.sh",
+      "path": "source/monorepo/ros2_ws/build.sh",
+      "sha256": "75a122d056ee970235e633f6862339f8f6ccc42e840692d0a0b49b2e73915372",
+      "source_url": "https://github.com/Nate711/pupperv3-monorepo/blob/6f96c5e79faa05492992c19918f8cd90b9243281/ros2_ws/build.sh"
+    },
+    {
+      "bytes": 112,
+      "exclusion_reason": "Acquisition context only; not needed by native ABI compilation; package.xml has unresolved TODO license declaration.",
+      "git_blob_sha1": "795e6c8fc40a74a24af13704e634ed28d84ae7a4",
+      "monorepo_path": "ros2_ws/src/neural_controller/.gitmodules",
+      "path": "source/monorepo/ros2_ws/src/neural_controller/.gitmodules",
+      "sha256": "9221d7b6eeb80a6c74315821d9736e7d7061856ebed14ea020a7ab13e15a9355",
+      "source_url": "https://github.com/Nate711/pupperv3-monorepo/blob/6f96c5e79faa05492992c19918f8cd90b9243281/ros2_ws/src/neural_controller/.gitmodules"
+    },
+    {
+      "bytes": 2095,
+      "exclusion_reason": "Acquisition context only; not needed by native ABI compilation; package.xml has unresolved TODO license declaration.",
+      "git_blob_sha1": "8023ea6ad395822f458338ebc6e453934177e369",
+      "monorepo_path": "ros2_ws/src/neural_controller/CMakeLists.txt",
+      "path": "source/monorepo/ros2_ws/src/neural_controller/CMakeLists.txt",
+      "sha256": "915301f600f2f0deae4ed8935446ffe159b7007590ffc6bc6fbbeb021c652805",
+      "source_url": "https://github.com/Nate711/pupperv3-monorepo/blob/6f96c5e79faa05492992c19918f8cd90b9243281/ros2_ws/src/neural_controller/CMakeLists.txt"
+    },
+    {
+      "bytes": 918,
+      "exclusion_reason": "Acquisition context only; not needed by native ABI compilation; package.xml has unresolved TODO license declaration.",
+      "git_blob_sha1": "e6fe8d3839e51629316d611d06366ddab5ef7fc8",
+      "monorepo_path": "ros2_ws/src/neural_controller/package.xml",
+      "path": "source/monorepo/ros2_ws/src/neural_controller/package.xml",
+      "sha256": "321224ae08289e88b69aa5e8d52b8e6341ae2efd65b2ed120ca2282584b70bbc",
+      "source_url": "https://github.com/Nate711/pupperv3-monorepo/blob/6f96c5e79faa05492992c19918f8cd90b9243281/ros2_ws/src/neural_controller/package.xml"
+    }
+  ],
+  "external_policy": {
+    "not_bundled": true,
+    "path_hint": "legacy_walk_policy.json",
+    "sha256": "647f45d4020a4890014063ca71515231a7bd2477d9aff927571b521fc39a5833"
+  },
+  "fixtures": {
+    "binding_golden_report_sha256": "2cb170cbd051d19bf137cc229cc8c708ee30ce38cf8433e5ff424ddddb780172",
+    "binding_golden_status": "bit_exact_pass",
+    "calls": 18,
+    "different_platform_must_not_inherit_bit_exact_result": true,
+    "generation": "zero history, legacy bootstrap history, 16 deterministic synthetic histories; original frozen float64 values quantized once before per-vector backend calls; no measured trajectories",
+    "inputs": {
+      "dtype": "little-endian IEEE754 float32",
+      "path": "fixtures/inputs_float32.bin",
+      "sha256": "34a2863a8e06b5b7d248fa8c76474b7d3547b5653e9f083efcdc8c1f83ae0be9",
+      "shape": [
+        18,
+        720
+      ]
+    },
+    "model_loads": 1,
+    "native_metadata": "reference_metadata.json is the exact native_metadata object extracted from original binding golden report and serialized sorted/indented; object unchanged",
+    "original_native_comparator_final_manifest_sha256": "f8315ec53bcb400b95b211bbec35bb9e336bd25b485118d79ca8e657bde5740f",
+    "outputs": {
+      "dtype": "little-endian IEEE754 float32",
+      "path": "fixtures/native_float_outputs.bin",
+      "sha256": "df5ce243e37b658f2fc2a1447d0277302521785938c7d799e322c0f149828743",
+      "shape": [
+        18,
+        12
+      ]
+    },
+    "prior_cross_backend_parity_failures_preserved": true
+  },
+  "json_header_version": "3.11.1",
+  "json_tree": "54e02ed4712a5c990555bbb89a918daec18f6cb4",
+  "license_texts": [
+    {
+      "copy_kind": "verbatim existing local package text",
+      "license_url": "https://www.mozilla.org/en-US/MPL/2.0/",
+      "local_package_relative_path": "ml_dtypes-0.5.3.dist-info/licenses/LICENSE.eigen",
+      "not_recovered_from_pinned_vendor_tree": true,
+      "path": "licenses/MPL-2.0.txt",
+      "source_sha256": "3f3d9e0024b1921b067d6f7f88deb4a60cbe7a78e76c64e3f1d7fc3b779b9d04"
+    },
+    {
+      "copy_kind": "verbatim existing local package text",
+      "license_url": "https://www.apache.org/licenses/LICENSE-2.0",
+      "local_package_relative_path": "absl_py-2.3.1.dist-info/licenses/LICENSE",
+      "not_recovered_from_pinned_vendor_tree": true,
+      "path": "licenses/Apache-2.0.txt",
+      "source_sha256": "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30"
+    },
+    {
+      "copy_kind": "assembled unchanged original JSON header notice + one blank line + verbatim existing local generic MIT terms",
+      "license_url": "https://opensource.org/license/mit",
+      "not_an_upstream_standalone_license_file": true,
+      "notice_source": "RTNeural/modules/json/json.hpp:6-7",
+      "notice_text": "// SPDX-FileCopyrightText: 2013-2022 Niels Lohmann <https://nlohmann.me>\n// SPDX-License-Identifier: MIT\n",
+      "path": "licenses/nlohmann-json-MIT.txt",
+      "terms_local_package_relative_path": "sniffio-1.3.1.dist-info/LICENSE.MIT",
+      "terms_source_sha256": "3e6dae555eb92787fc82d1d48355677f454c7f65aeb38d3f9e72bf9a3daf034b"
+    }
+  ],
+  "monorepo_commit": "6f96c5e79faa05492992c19918f8cd90b9243281",
+  "original_archive": {
+    "bytes": 2142328,
+    "path": "archives/RTNeural-tree-a6bc18b10ffbcbe43229f24859ec10163ef432da.tar.gz",
+    "sha256": "95a540b41491edad9a3393a90d7c11c22da08fcd2e5b524951e81becd743d7b0",
+    "url": "https://codeload.github.com/Nate711/pupperv3-monorepo/tar.gz/a6bc18b10ffbcbe43229f24859ec10163ef432da"
+  },
+  "original_source_manifest_sha256": "63928bb758d1175b06576d3b3c220a8be09f904e6ebf1fa9f65dc672163d5fe7",
+  "remaining_limits": [
+    "No exact deployed robot revision or dependency pin is known.",
+    "No compiler-proven minimal preprocessor closure was generated.",
+    "Source redistribution notice inventory is not a legal-completeness claim.",
+    "Four monorepo ROS acquisition-context files have unresolved licensing and their code payloads are excluded; only original hashes and URLs are retained.",
+    "New build and golden verification remain separate unexecuted actions."
+  ],
+  "repository": "https://github.com/Nate711/pupperv3-monorepo",
+  "rtneural_separate_upstream_commit": null,
+  "rtneural_tree": "a6bc18b10ffbcbe43229f24859ec10163ef432da",
+  "schema_version": 1,
+  "scope": "selected upstream simulation arithmetic reference; deployed robot dependency revisions unknown",
+  "staging_execution": {
+    "compilations": 0,
+    "downloads": 0,
+    "inferences": 0,
+    "model_loads": 0,
+    "original_artifacts_modified": false,
+    "physics_steps": 0
+  },
+  "vendor_archive": {
+    "bytes": 1297886,
+    "content_unchanged": true,
+    "deterministic_format": "USTAR regular files only; sorted relative paths; mode0644 uid/gid/mtime0; empty uname/gname; gzip level9 mtime0 empty filename",
+    "extra_license_members": 1,
+    "members": 456,
+    "original_verified_source_set": "All 455 RTNeural subtree files retained unchanged with source/ prefix removed; 4 monorepo ROS context files excluded and identified separately",
+    "path": "vendor.tar.gz",
+    "sha256": "8f0f31cc852ff4f3037f2b449497c13a1dda1611eba64ddbb7832739be874852",
+    "source_file_members": 455,
+    "uncompressed_file_bytes": 8306841
+  }
+}

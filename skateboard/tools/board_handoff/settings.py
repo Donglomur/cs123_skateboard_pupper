@@ -10,7 +10,7 @@ from pathlib import Path
 class RunConfig:
   sim_repo: Path
   deploy_repo: Path
-  mount_path: Path
+  mount_path: Path | None
   rider_path: Path
   output_dir: Path
   cache_dir: Path
@@ -26,3 +26,7 @@ class RunConfig:
   record_replay: bool = False
   live_device: str | None = None
   gamepad_id: int | None = None
+  entry_mode: str = "nominal"
+  walk_policy_path: Path | None = None
+  walk_library_path: Path | None = None
+  walk_manifest_path: Path | None = None

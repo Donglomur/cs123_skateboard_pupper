@@ -29,6 +29,7 @@ class LiveDisplay:
     width: int = 960,
     height: int = 720,
     clock: Callable[[], float] = time.monotonic,
+    walking: bool = False,
   ) -> None:
     self._main_thread()
     if LiveDisplay._active:
@@ -45,6 +46,8 @@ class LiveDisplay:
       raise ValueError("window must be at least 320 by 240 pixels")
     if not callable(clock):
       raise ValueError("clock must be a session-provided callable")
+    if type(walking) is not bool:
+      raise ValueError("walking input must be explicitly enabled")
 
     # Native imports occur only when an explicitly requested live session starts.
     import glfw
@@ -53,11 +56,15 @@ class LiveDisplay:
 
     self._glfw, self._mj, self._np = glfw, mujoco, np
     self._device, self._gamepad_id, self._clock = device, gamepad_id, clock
+    self._walking = walking
     self._window = self._context = self._scene = None
     self._initialized = self._closed = False
     self._connected, self._focused = True, True
     self._window_closed = self._device_lost = False
     self._levels = {"square": False, "l1": False, "estop": False}
+    if walking:
+      self._levels["walk_enable"] = False
+    self._motion_keys: set[int] = set()
     self._escape = False
     self._axes = [0.0, 0.0, 0.0]
     self._updates: list[dict[str, Any]] = []
@@ -237,6 +244,26 @@ class LiveDisplay:
     glfw = self._glfw
     if action not in (glfw.PRESS, glfw.RELEASE) or not self._focused:
       return
+    if self._walking and self._device == "keyboard":
+      motion = (glfw.KEY_W, glfw.KEY_S, glfw.KEY_A, glfw.KEY_D, glfw.KEY_Q, glfw.KEY_E)
+      if key in motion:
+        if action == glfw.PRESS:
+          self._motion_keys.add(key)
+        else:
+          self._motion_keys.discard(key)
+        held = self._motion_keys
+        # Same raw left_x/left_y/right_x convention as a GLFW gamepad.
+        self._axes = [
+          float((glfw.KEY_D in held) - (glfw.KEY_A in held)),
+          float((glfw.KEY_S in held) - (glfw.KEY_W in held)),
+          float((glfw.KEY_E in held) - (glfw.KEY_Q in held)),
+        ]
+        self._queue()
+        return
+      if key == glfw.KEY_SPACE:
+        self._levels["walk_enable"] = action == glfw.PRESS
+        self._queue()
+        return
     name = {glfw.KEY_M: "square", glfw.KEY_C: "l1", glfw.KEY_ESCAPE: "estop"}.get(key)
     if name is None or (self._device == "gamepad" and name != "estop"):
       return
@@ -255,6 +282,7 @@ class LiveDisplay:
         self._levels = {name: False for name in self._levels}
         self._escape = False
         self._axes = [0.0, 0.0, 0.0]
+        self._motion_keys.clear()
       self._queue()
 
   def _on_close(self, _window):
@@ -307,6 +335,10 @@ class LiveDisplay:
         "estop": self._escape
         or state.buttons[glfw.GAMEPAD_BUTTON_RIGHT_THUMB] == glfw.PRESS,
       }
+      if self._walking:
+        levels["walk_enable"] = (
+          state.buttons[glfw.GAMEPAD_BUTTON_RIGHT_BUMPER] == glfw.PRESS
+        )
     except (AttributeError, IndexError, TypeError, ValueError):
       self._lose_device()
       return
@@ -353,7 +385,14 @@ class LiveDisplay:
       controls,
       f"Phase: {self._status.get('phase', 'Waiting')}",
     ]
-    if self._device == "keyboard":
+    if self._walking:
+      lines.append(
+        "Hold Space: walk   W/S: forward/back   A/D: left/right   Q/E: turn"
+        if self._device == "keyboard"
+        else "Hold RB: walk   Left stick: move   Right stick: turn"
+      )
+      lines.append("Release walking enable: zero command; stabilization continues")
+    elif self._device == "keyboard":
       lines.append("Keyboard motion stays neutral")
     for name, label in (
       ("policy", "Policy"),

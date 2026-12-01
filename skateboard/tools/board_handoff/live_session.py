@@ -33,7 +33,9 @@ class LiveSession:
 
       display_factory = LiveDisplay
     self.clock, self.sleep, self.budget, self.report = clock, sleep, budget, report
-    self.input = LiveInput()
+    self.walking = getattr(config, "entry_mode", "nominal") != "nominal"
+    self.input = LiveInput(walking=True) if self.walking else LiveInput()
+    self._walking_mount_ready = False
     self.display = None
     self.log = None
     self._closed = False
@@ -44,7 +46,7 @@ class LiveSession:
     self._packets = self._samples = 0
     self._waiting_wall_s = 0.0
     self._confirm_blocked = self._confirm_active = False
-    training = mount.get("board_aware_training_state", {})
+    training = (mount or {}).get("board_aware_training_state", {})
     updates = training.get("actor_updates_completed")
     self.status = {
       "phase": "Standing",
@@ -56,11 +58,13 @@ class LiveSession:
     }
     self.path = Path(config.output_dir) / "live_input.jsonl"
     try:
+      display_options = {"walking": True} if self.walking else {}
       self.display = display_factory(
         raw,
         device=config.live_device,
         gamepad_id=config.gamepad_id,
         clock=clock,
+        **display_options,
       )
       self.log = self.path.open("x")
       self.display.update(raw, self.status)
@@ -109,7 +113,7 @@ class LiveSession:
       self.display.redraw(self.status)
       self._last_redraw = now
 
-  def advance(self, tick):
+  def advance(self, tick, *, mount_ready=None):
     if type(tick) is not int or tick < 0:
       raise ValueError("live input tick must be a nonnegative integer")
     if self._last_tick is not None and tick not in (
@@ -124,12 +128,45 @@ class LiveSession:
         self.budget.check()
         self.sleep(min(0.005, max(0.0, due - self.clock())))
     self.budget.check()
+    if self.walking:
+      if type(mount_ready) is not bool:
+        raise ValueError("walking input requires current startup-complete status")
+      if self._walking_mount_ready and not mount_ready:
+        raise ValueError("walking startup readiness cannot be revoked")
+      if mount_ready and not self._walking_mount_ready:
+        # Polling above drains all startup events. Arm without pausing physics;
+        # a held or queued startup Mount cannot become an eligible later edge.
+        self.input.begin_mount_wait()
+        self._walking_mount_ready = True
     result = self._consume(tick)
     if tick != self._last_tick:
       self._last_tick, self._last_tick_wall = tick, self.clock()
     return result
 
+  def operator_input(self, sample):
+    """Map the exact consumed sample, without polling or advancing any clock."""
+    if not self.walking:
+      raise ValueError("walking operator input is unavailable in nominal mode")
+    if sample.get("tick") != self._last_tick:
+      raise ValueError("operator input requires the current consumed control sample")
+    from skateboard.tools.teleop_mount.coordinator import OperatorInput
+
+    metadata = sample["input"]
+    left_x, left_y, right_x = metadata["axes"]
+    return OperatorInput(
+      time_s=metadata["last_update_monotonic_s"],
+      sticks=(-left_y, -left_x, -right_x),
+      walk_enable=sample["walk_enable"],
+      mount=sample["square"],
+      confirm=sample["l1"],
+      stop=sample["estop"],
+      connected=metadata["connected"],
+      focused=metadata["focused"],
+    )
+
   def wait_square(self, tick):
+    if self.walking:
+      raise ValueError("walking Mount input must not pause the physical loop")
     if self._last_tick != tick - 1:
       raise ValueError("mount wait must follow the last HOME control tick")
     # Drain presses accumulated during the last HOME step/render while they
@@ -208,5 +245,19 @@ class LiveSession:
           "paused_wait_wall_seconds": self._waiting_wall_s,
           "stop_reason": self.stop_reason,
           "freshness": "local poll heartbeat, not a device hardware timestamp",
-          "scope": "interactive; no walking, steering or deterministic qualification",
+          "scope": (
+            "interactive walking development; directional tracking, full mounting "
+            "and hardware remain unqualified"
+            if self.walking
+            else "interactive; no walking, steering or deterministic qualification"
+          ),
         }
+        if self.walking:
+          self.report["live_input"]["walking_mapping"] = {
+            "profile": "nominal_walk_mount_development_v1",
+            "raw_axes": ["left_x", "left_y", "right_x"],
+            "body_axes": ["-left_y", "-left_x", "-right_x"],
+            "walking_enable": "Space (keyboard) / RB (gamepad)",
+            "keyboard": "W/S forward/back; A/D left/right; Q/E yaw",
+            "caps_owner": "MountCoordinator DevelopmentProfile",
+          }
