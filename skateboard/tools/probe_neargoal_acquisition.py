@@ -34,6 +34,7 @@ from skateboard.tools.calibrate_board_landing import (
 )
 
 PROTOCOL_VERSION = "frozen_native_neargoal_acquisition_probe_v1"
+REHEARSAL_PROTOCOL_VERSION = "frozen_native_floor_rehearsal_probe_v1"
 PROTOCOL = {
   "num_envs": 2048,
   "seed": 10,
@@ -69,11 +70,196 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
   parser.add_argument("--checkpoint-sha256", required=True)
   parser.add_argument("--output-dir", required=True, type=Path)
   parser.add_argument("--role", required=True, choices=ROLE_COUNTS)
+  parser.add_argument(
+    "--protocol",
+    choices=(PROTOCOL_VERSION, REHEARSAL_PROTOCOL_VERSION),
+    default=PROTOCOL_VERSION,
+  )
+  parser.add_argument("--expected-ppo-updates", type=int)
+  parser.add_argument("--expected-bc-steps", type=int)
+  parser.add_argument("--expected-adam-steps", type=int)
+  parser.add_argument("--expected-common-controls", type=int)
+  parser.add_argument("--expected-training-profile")
+  parser.add_argument("--native-proof-kind", choices=("independent", "trainer_sidecar"))
+  parser.add_argument("--native-proof", type=Path)
+  parser.add_argument("--native-proof-sha256")
   parser.add_argument("--device", choices=("cpu", "cuda:0"), default="cuda:0")
   args = parser.parse_args(argv)
   if re.fullmatch(r"[0-9a-f]{64}", args.checkpoint_sha256) is None:
     parser.error("--checkpoint-sha256 must be a lowercase SHA256")
+  new_fields = (
+    "expected_ppo_updates",
+    "expected_bc_steps",
+    "expected_adam_steps",
+    "expected_common_controls",
+    "expected_training_profile",
+    "native_proof_kind",
+    "native_proof",
+    "native_proof_sha256",
+  )
+  if args.protocol == PROTOCOL_VERSION:
+    if any(getattr(args, name) is not None for name in new_fields):
+      parser.error(
+        "Native expectations/proof arguments require the explicit floor-rehearsal protocol"
+      )
+  else:
+    if any(getattr(args, name) is None for name in new_fields):
+      parser.error(
+        "The floor-rehearsal protocol requires every expected count/profile and pinned proof argument"
+      )
+    if re.fullmatch(r"[0-9a-f]{64}", args.native_proof_sha256) is None:
+      parser.error("--native-proof-sha256 must be a lowercase SHA256")
+    try:
+      explicit_native_expectations(args)
+    except ValueError as exc:
+      parser.error(str(exc))
   return args
+
+
+def explicit_native_expectations(args: argparse.Namespace) -> dict:
+  """Require declared counters; no future endpoint or training mixture is selected."""
+  from mjlab.tasks.pupper_skate.board_reset_profile import reset_profile
+
+  counts = {
+    "ppo": args.expected_ppo_updates,
+    "bc": args.expected_bc_steps,
+    "adam": args.expected_adam_steps,
+    "common": args.expected_common_controls,
+  }
+  if (
+    any(type(value) is not int for value in counts.values())
+    or counts["ppo"] < 2500
+    or counts["bc"] != 2000
+    or counts["adam"] != 20 * counts["ppo"]
+    or counts["common"] != 32 * counts["ppo"]
+  ):
+    raise ValueError(
+      "Expected native counts require PPO>=2500, BC2000, Adam=20*PPO and controls=32*PPO"
+    )
+  profile = reset_profile(args.expected_training_profile)
+  return {**counts, "training_profile": profile["name"]}
+
+
+def new_protocol_metadata(args: argparse.Namespace) -> dict:
+  """Add no fields to legacy reports; label trainer proofs without promoting them."""
+  if args.protocol == PROTOCOL_VERSION:
+    return {}
+  scope = (
+    "pinned_independent_native_verification_crosschecked_against_loaded_native_metadata_and_optimizer_census"
+    if args.native_proof_kind == "independent"
+    else "pinned_trainer_sidecar_crosschecked_against_loaded_native_metadata_and_optimizer_census_not_independent_tensor_verification"
+  )
+  return {
+    "native_expectations": explicit_native_expectations(args),
+    "native_proof": {
+      "kind": args.native_proof_kind,
+      "sha256": args.native_proof_sha256,
+      "scope": scope,
+      "independent_verification_required_after_training": True,
+    },
+  }
+
+
+def load_protocol_proof(args: argparse.Namespace) -> dict | None:
+  if args.protocol == PROTOCOL_VERSION:
+    return None
+  from mjlab.tasks.pupper_skate.board_profile_source_proof import (
+    load_independent_profile_proof,
+    load_trainer_profile_proof,
+  )
+
+  loader = (
+    load_independent_profile_proof
+    if args.native_proof_kind == "independent"
+    else load_trainer_profile_proof
+  )
+  return loader(args.native_proof, args.native_proof_sha256)
+
+
+def configure_diagnostic_reset(cfg) -> dict:
+  """Always retain the original near-goal probe distribution, independent of history."""
+  from mjlab.tasks.pupper_skate.board_reset_profile import reset_profile
+  from mjlab.tasks.pupper_skate.mdp.mount_curriculum import (
+    validate_reset_profile_configuration,
+  )
+
+  profile = reset_profile(PROTOCOL["reset_profile_name"])
+  cfg.events["reset_mount"].params["easier_start_fraction"] = 0.0
+  cfg.events["reset_mount"].params["reset_profile"] = profile
+  validate_reset_profile_configuration(cfg, profile)
+  return profile
+
+
+def validate_rehearsal_native(
+  args: argparse.Namespace,
+  infos: dict,
+  optimizer: dict,
+  common_counter: int,
+  native_iteration: int,
+  proof: dict,
+) -> tuple[dict, dict]:
+  """Crosscheck an already loaded full native state; never reload a checkpoint."""
+  from mjlab.tasks.pupper_skate.board_aware_objective import (
+    READINESS_KEY,
+    validate_readiness_provenance,
+  )
+  from mjlab.tasks.pupper_skate.board_ground_landing import ground_landing_objective
+  from mjlab.tasks.pupper_skate.board_ground_native_proof import (
+    validate_optimizer_counters,
+  )
+  from mjlab.tasks.pupper_skate.board_profile_source_proof import (
+    validate_independent_profile_proof,
+    validate_trainer_profile_proof,
+  )
+  from mjlab.tasks.pupper_skate.board_reset_profile import reset_profile
+  from mjlab.tasks.pupper_skate.board_reset_provenance import (
+    PROFILE_KEY,
+    validate_reset_profile_provenance,
+  )
+
+  expected = explicit_native_expectations(args)
+  state = infos["board_aware_training_state"]
+  readiness = validate_readiness_provenance(infos.get(READINESS_KEY), state)
+  profile = validate_reset_profile_provenance(infos.get(PROFILE_KEY), state)
+  expected_profile = reset_profile(expected["training_profile"])
+  if (
+    readiness is None
+    or readiness["configured_objective"] != ground_landing_objective()
+    or readiness["last_ppo_objective"] != ground_landing_objective()
+    or profile is None
+    or profile["configured_profile"] != expected_profile
+    or profile["last_ppo_profile"] != expected_profile
+  ):
+    raise CalibrationProtocolError(
+      "Loaded rehearsal objective/profile differs from explicit native expectations"
+    )
+  census = validate_optimizer_counters(state, optimizer, common_counter)
+  # Both proof kinds are checked against actual optimizer state, including
+  # finite moments, complete parameter membership, LR, Adam and control counts.
+  validator = (
+    validate_independent_profile_proof
+    if args.native_proof_kind == "independent"
+    else validate_trainer_profile_proof
+  )
+  validated = validator(
+    proof,
+    checkpoint_sha256=args.checkpoint_sha256,
+    training_state=state,
+    readiness_state=readiness,
+    reset_profile_state=profile,
+    optimizer_census=census,
+    native_iteration=native_iteration,
+    expected_counts={key: expected[key] for key in ("ppo", "bc", "adam", "common")},
+    expected_profile=expected["training_profile"],
+  )
+  return (
+    {
+      "board_aware_training_state": copy.deepcopy(state),
+      READINESS_KEY: readiness,
+      PROFILE_KEY: profile,
+    },
+    validated,
+  )
 
 
 class AcquisitionCollector(FirstEpisodeCollector):
@@ -270,7 +456,7 @@ def main(argv: list[str] | None = None) -> int:
   started, cpu_started = time.perf_counter(), time.process_time()
   report = {
     "schema_version": 1,
-    "protocol_version": PROTOCOL_VERSION,
+    "protocol_version": args.protocol,
     "checkpoint_sha256": args.checkpoint_sha256,
     "protocol": dict(PROTOCOL),
     "role": args.role,
@@ -288,11 +474,13 @@ def main(argv: list[str] | None = None) -> int:
       "physics_substeps": 0,
     },
   }
+  report.update(new_protocol_metadata(args))
   env = raw = runner = collector = None
   before = after = None
   try:
     if sha256_file(args.checkpoint) != args.checkpoint_sha256:
       raise ValueError("Input checkpoint does not match its pinned SHA256")
+    native_proof = load_protocol_proof(args)
     import torch
     from skateboard.tools.train_board_mount import (
       STAGES,
@@ -308,7 +496,6 @@ def main(argv: list[str] | None = None) -> int:
       FOOT_MAX_NORM_M,
       ground_landing_objective,
     )
-    from mjlab.tasks.pupper_skate.board_reset_profile import reset_profile
     from mjlab.tasks.pupper_skate.mdp import mount, mount_curriculum
     from mjlab.tasks.pupper_skate.mdp.mount_ground_landing import GroundLandingState
     from mjlab.tasks.pupper_skate.mdp.mount_readiness import (
@@ -327,10 +514,7 @@ def main(argv: list[str] | None = None) -> int:
     cfg, contract = configure_training_constraints(load_env_cfg(task), task)
     cfg, recipe = configure_readiness_objective(cfg, pose_lambda=2.0, gamma=0.99)
     cfg.scene.num_envs, cfg.seed = PROTOCOL["num_envs"], PROTOCOL["seed"]
-    profile = reset_profile()
-    cfg.events["reset_mount"].params["easier_start_fraction"] = 0.0
-    cfg.events["reset_mount"].params["reset_profile"] = profile
-    mount_curriculum.validate_reset_profile_configuration(cfg, profile)
+    profile = configure_diagnostic_reset(cfg)
     agent = load_rl_cfg(task)
     agent.seed, agent.logger = PROTOCOL["seed"], "tensorboard"
     agent.mount_training_contract = contract
@@ -366,7 +550,17 @@ def main(argv: list[str] | None = None) -> int:
       native = runner.board_aware_training_infos()["board_aware_training_state"]
       optimizer = runner.alg.optimizer.state_dict()
       adam_steps = [float(state["step"]) for state in optimizer["state"].values()]
-      validate_native_role(args.role, native, adam_steps, raw.common_step_counter)
+      if args.protocol == PROTOCOL_VERSION:
+        validate_native_role(args.role, native, adam_steps, raw.common_step_counter)
+      else:
+        loaded_provenance, validated_proof = validate_rehearsal_native(
+          args,
+          loaded_infos,
+          optimizer,
+          raw.common_step_counter,
+          runner.current_learning_iteration,
+          native_proof,
+        )
       report["native_state"] = {
         "actor_updates_completed": native["actor_updates_completed"],
         "bc_optimizer_steps_completed": native["bc_optimizer_steps_completed"],
@@ -375,9 +569,13 @@ def main(argv: list[str] | None = None) -> int:
         "native_iteration": runner.current_learning_iteration,
         "common_step_counter": raw.common_step_counter,
       }
-      report["loaded_training_provenance"] = validate_loaded_provenance(
-        args.role, loaded_infos
-      )
+      if args.protocol == PROTOCOL_VERSION:
+        report["loaded_training_provenance"] = validate_loaded_provenance(
+          args.role, loaded_infos
+        )
+      else:
+        report["loaded_training_provenance"] = loaded_provenance
+        report["validated_native_proof"] = validated_proof
       loaded_objective = report["loaded_training_provenance"][READINESS_KEY][
         "configured_objective"
       ]

@@ -38,14 +38,24 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
   parser.add_argument("--checkpoint", type=Path)
   parser.add_argument("--checkpoint-sha256")
   parser.add_argument("--checkpoint-archive-dir", type=Path)
-  parser.add_argument("--iterations", type=int, default=500)
+  parser.add_argument("--iterations", type=int)
   parser.add_argument("--num-envs", type=int, default=2048)
   parser.add_argument("--seed", type=int, default=10)
   parser.add_argument("--device", choices=("cpu", "cuda:0"), default="cuda:0")
   parser.add_argument("--save-interval", type=int, default=50)
   parser.add_argument("--easier-start-fraction", type=float, default=0.0)
-  parser.add_argument("--reset-profile", choices=("near_goal_80_10_10_v1",))
+  parser.add_argument(
+    "--reset-profile",
+    choices=(
+      "near_goal_80_10_10_v1",
+      "floor_rehearsal_10_10_80_v1",
+      "floor_rehearsal_20_10_70_v1",
+    ),
+  )
   parser.add_argument("--allow-reset-profile-migration", action="store_true")
+  parser.add_argument("--allow-reset-profile-transition", action="store_true")
+  parser.add_argument("--reset-profile-transition-proof", type=Path)
+  parser.add_argument("--reset-profile-transition-proof-sha256")
   parser.add_argument("--action-std", type=float)
   parser.add_argument("--learning-rate", type=float)
   parser.add_argument("--readiness-objective", action="store_true")
@@ -61,6 +71,39 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
   modes.add_argument("--initialize-only", action="store_true")
   parser.add_argument("--from-scratch", action="store_true")
   args = parser.parse_args(argv)
+  rehearsal = args.reset_profile in (
+    "floor_rehearsal_10_10_80_v1",
+    "floor_rehearsal_20_10_70_v1",
+  )
+  transition_fields = (
+    args.allow_reset_profile_transition,
+    args.reset_profile_transition_proof is not None,
+    args.reset_profile_transition_proof_sha256 is not None,
+  )
+  if any(transition_fields) and not all(transition_fields):
+    parser.error(
+      "Profile transition requires explicit flag, independent proof path and proof SHA"
+    )
+  if args.allow_reset_profile_transition and not rehearsal:
+    parser.error("Profile transition requires an explicit floor-rehearsal target")
+  if rehearsal and (
+    args.allow_reset_profile_migration or args.allow_readiness_v1_migration
+  ):
+    parser.error(
+      "Floor rehearsal retains the v2 objective and cannot repeat legacy migrations"
+    )
+  if rehearsal and args.iterations is None and not args.smoke_test:
+    parser.error("Floor rehearsal requires an explicitly selected --iterations count")
+  if args.iterations is None:
+    args.iterations = 500
+  if args.reset_profile_transition_proof is not None:
+    proof_path = args.reset_profile_transition_proof.resolve()
+    proof_sha = args.reset_profile_transition_proof_sha256
+    if not proof_path.is_file() or re.fullmatch(r"[0-9a-f]{64}", proof_sha) is None:
+      parser.error("Transition proof requires an existing file and lowercase SHA256")
+    if hashlib.sha256(proof_path.read_bytes()).hexdigest() != proof_sha:
+      parser.error("Transition proof SHA does not match input bytes")
+    args.reset_profile_transition_proof = proof_path
   if args.allow_reset_profile_migration and args.reset_profile is None:
     parser.error("--allow-reset-profile-migration requires --reset-profile")
   if args.reset_profile is not None and (
@@ -246,7 +289,15 @@ def main(argv: list[str] | None = None) -> None:
   if args.device == "cpu":
     os.environ["CUDA_VISIBLE_DEVICES"] = ""
     os.environ["FORCE_CPU"] = "1"
+  transition_proof = None
+  if args.allow_reset_profile_transition:
+    from mjlab.tasks.pupper_skate.board_profile_source_proof import (
+      load_independent_profile_proof,
+    )
 
+    transition_proof = load_independent_profile_proof(
+      args.reset_profile_transition_proof, args.reset_profile_transition_proof_sha256
+    )
   import torch
 
   import mjlab.tasks  # noqa: F401
@@ -304,7 +355,7 @@ def main(argv: list[str] | None = None) -> None:
       validate_reset_profile_configuration,
     )
 
-    profile = reset_profile()
+    profile = reset_profile(args.reset_profile)
     cfg.env.events["reset_mount"].params["reset_profile"] = profile
     validate_reset_profile_configuration(cfg.env, profile)
   agent = cfg.agent
@@ -324,6 +375,11 @@ def main(argv: list[str] | None = None) -> None:
   if profile is not None:
     agent.board_mount_reset_profile = profile
     agent.allow_reset_profile_migration = args.allow_reset_profile_migration
+    agent.allow_reset_profile_transition = args.allow_reset_profile_transition
+    agent.reset_profile_transition_proof = transition_proof
+    agent.reset_profile_transition_proof_sha256 = (
+      args.reset_profile_transition_proof_sha256
+    )
     agent.board_mount_exposure_path = str(output / "training_exposure.json")
   agent.checkpoint_archive_dir = (
     str(args.checkpoint_archive_dir) if args.checkpoint_archive_dir else None
@@ -380,6 +436,14 @@ def main(argv: list[str] | None = None) -> None:
       "allowed": args.allow_reset_profile_migration,
       "checkpoint_sha256_required": args.checkpoint_sha256,
       "training_exposure_window_updates": 100,
+    }
+  if transition_proof is not None:
+    metadata["reset_profile_transition"] = {
+      "allowed": True,
+      "checkpoint_sha256_required": args.checkpoint_sha256,
+      "independent_proof_sha256": args.reset_profile_transition_proof_sha256,
+      "source_profile": "near_goal_80_10_10_v1",
+      "target_profile": args.reset_profile,
     }
   write_json(output / "run.json", metadata)
   started, cpu_started = time.perf_counter(), time.process_time()
@@ -480,6 +544,15 @@ def main(argv: list[str] | None = None) -> None:
         ):
           raise RuntimeError("Final native proof does not match saved checkpoint bytes")
         metadata["final_native_state"] = proof
+        if args.reset_profile in (
+          "floor_rehearsal_10_10_80_v1",
+          "floor_rehearsal_20_10_70_v1",
+        ):
+          native_proof_path = checkpoints[-1].with_suffix(".proof.json")
+          metadata["native_proof"] = {
+            "path": str(native_proof_path),
+            "sha256": hashlib.sha256(native_proof_path.read_bytes()).hexdigest(),
+          }
         if profile is not None:
           if proof.get("reset_profile_state", {}).get("configured_profile") != profile:
             raise RuntimeError("Final native proof lost the selected reset profile")

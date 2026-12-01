@@ -260,6 +260,8 @@ class TrainingExposureObserver:
       self.flush()
 
   def snapshot(self) -> dict:
+    from mjlab.tasks.pupper_skate.board_reset_profile import REHEARSAL_PROFILE_NAMES
+
     current = self._current_resets()
     controls = self._last_observed_common - self.start_common_counter
     raw_controls = (
@@ -275,7 +277,11 @@ class TrainingExposureObserver:
     updates = self.last_actual_ppo - self.start_actual_ppo
     return {
       "schema_version": 1,
-      "protocol": "near_goal_training_exposure_v1",
+      "protocol": (
+        "floor_rehearsal_training_exposure_v1"
+        if self.profile["name"] in REHEARSAL_PROFILE_NAMES
+        else "near_goal_training_exposure_v1"
+      ),
       "scope": "this_training_process_only_no_inferred_prior_process_exposure",
       "reset_profile": copy.deepcopy(self.profile),
       "num_envs": self.raw.num_envs,

@@ -261,7 +261,7 @@ def reset_board_mount_layout(
   Easier starts are sampled uniformly among earlier pose stages. They inherit
   the current stage's fixed/free model; this function never changes physics.
   Final floor evaluation must use floor_free with easier_start_fraction=0.
-  An explicit versioned profile selects the separate 80/10/10 training mixture;
+  An explicit versioned profile selects a separately named training mixture;
   it cannot be combined with easier_start_fraction and never changes the model.
   """
   stage = get_board_mount_stage(curriculum_stage)
@@ -280,8 +280,11 @@ def reset_board_mount_layout(
   profile = distribution.get("reset_profile")
   if profile is not None:
     draws = torch.rand(len(ids), device=env.device)
-    # These are the exact cumulative probabilities of the one supported profile.
-    chosen = torch.bucketize(draws, draws.new_tensor((0.8, 0.9)), right=True)
+    # Sum in Python, then cast once. A float32 tensor cumsum would move the
+    # existing near-goal second boundary from float32(0.9) to the next float.
+    probabilities = profile["probabilities"]
+    boundaries = tuple(sum(probabilities[:i]) for i in range(1, len(probabilities)))
+    chosen = torch.bucketize(draws, draws.new_tensor(boundaries), right=True)
     if not hasattr(env, "_board_mount_reset_stage"):
       env._board_mount_reset_stage = torch.full(  # type: ignore[attr-defined]
         (env.num_envs,), -1, dtype=torch.int64, device=env.device

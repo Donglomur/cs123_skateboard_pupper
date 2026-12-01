@@ -76,6 +76,9 @@ class BoardAwareMountRunnerCfg(MountRunnerCfg):
   """Expected bytes of the full native input, checked before loading parameters."""
   board_mount_reset_profile: dict | None = None
   allow_reset_profile_migration: bool = False
+  allow_reset_profile_transition: bool = False
+  reset_profile_transition_proof: dict | None = None
+  reset_profile_transition_proof_sha256: str | None = None
   board_mount_frozen_probe: bool = False
   """Full native diagnostic load with original v1 termination; cannot learn/save."""
   board_mount_exposure_path: str | None = None
@@ -225,6 +228,9 @@ class BoardAwareMountOnPolicyRunner(MountOnPolicyRunner):
       allow_profile_migration=train_cfg.get("allow_reset_profile_migration", False),
       checkpoint_sha256=train_cfg.get("readiness_checkpoint_sha256"),
       readonly_probe=self._board_frozen_probe,
+      allow_profile_transition=train_cfg.get("allow_reset_profile_transition", False),
+      transition_proof=train_cfg.get("reset_profile_transition_proof"),
+      transition_proof_sha256=train_cfg.get("reset_profile_transition_proof_sha256"),
     )
     validate_reset_profile_configuration(raw.cfg, self._board_reset_profile.configured)
     self._board_exposure_path = train_cfg.get("board_mount_exposure_path")
@@ -242,6 +248,7 @@ class BoardAwareMountOnPolicyRunner(MountOnPolicyRunner):
       or self._board_reset_profile.configured is None
       or train_cfg.get("allow_readiness_v1_migration", False)
       or train_cfg.get("allow_reset_profile_migration", False)
+      or train_cfg.get("allow_reset_profile_transition", False)
       or train_cfg.get("action_std") is not None
       or train_cfg.get("learning_rate_override") is not None
     ):
@@ -402,6 +409,18 @@ class BoardAwareMountOnPolicyRunner(MountOnPolicyRunner):
     values = {**(infos or {}), **training_infos, **board_infos}
     # Write native weights first, then the durable copy before optional exports.
     MjlabOnPolicyRunner.save(self, path, values)
+    from mjlab.tasks.pupper_skate.board_reset_profile import REHEARSAL_PROFILE_NAMES
+
+    rehearsal = (
+      board_infos.get(PROFILE_KEY, {}).get("configured_profile", {}).get("name")
+      in REHEARSAL_PROFILE_NAMES
+    )
+    durable_native = None
+    if rehearsal and self._board_archive_dir is not None:
+      from mjlab.tasks.pupper_skate.board_rehearsal_archive import archive_native
+
+      durable_native = archive_native(path, self._board_archive_dir)
+    proof = None
     if board_infos.get(READINESS_KEY, {}).get("schema_version") == 2:
       from mjlab.tasks.pupper_skate.board_ground_native_proof import native_state_proof
 
@@ -419,9 +438,14 @@ class BoardAwareMountOnPolicyRunner(MountOnPolicyRunner):
       temporary_proof.write_text(json.dumps(proof, indent=2) + "\n")
       temporary_proof.replace(proof_path)
     exposure = getattr(self, "_board_exposure", None)
+    exposure_snapshot = None
     if exposure is not None:
-      exposure.flush()
-    if self._board_archive_dir is not None:
+      exposure_snapshot = exposure.flush()
+    if durable_native is not None:
+      from mjlab.tasks.pupper_skate.board_rehearsal_archive import archive_metadata
+
+      archive_metadata(durable_native, proof, exposure_snapshot)
+    if self._board_archive_dir is not None and not rehearsal:
       directory = Path(self._board_archive_dir)
       directory.mkdir(parents=True, exist_ok=True)
       target = directory / Path(path).name
@@ -487,11 +511,26 @@ class BoardAwareMountOnPolicyRunner(MountOnPolicyRunner):
         validate_optimizer_counters,
       )
 
-      validate_optimizer_counters(
+      census = validate_optimizer_counters(
         state,
         checkpoint["optimizer_state_dict"],
         infos.get("env_state", {}).get("common_step_counter"),
       )
+      if reset_adapter.allow_profile_transition:
+        from mjlab.tasks.pupper_skate.board_profile_source_proof import (
+          validate_independent_profile_proof,
+        )
+        from mjlab.tasks.pupper_skate.board_reset_provenance import PROFILE_KEY
+
+        validate_independent_profile_proof(
+          reset_adapter.transition_proof,
+          checkpoint_sha256=actual_sha,
+          training_state=state,
+          readiness_state=infos[READINESS_KEY],
+          reset_profile_state=infos[PROFILE_KEY],
+          optimizer_census=census,
+          native_iteration=checkpoint["iter"],
+        )
     loaded = super().load(path, load_cfg, strict, map_location)
     self._board_actor_updates = state["actor_updates_completed"]
     self._board_policy_stage = state["policy_stage"]
