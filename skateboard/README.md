@@ -4,10 +4,13 @@ CS 123 final project, Team 9. Goal: train a policy in simulation so Pupper
 rides the Walmart 23" mini cruiser, then run it on the real robot by Demo Day
 (Dec 3).
 
-**Experimental mounting:** [MOUNT.md](MOUNT.md) covers training a separate
-floor-to-board skill and the launch-once, Square-to-mount controller workflow.
-The prototype has a successful nominal simulation, but randomized starts and
-the mount-to-rider handoff are not qualified. It is disabled by default.
+**Learned mounting in simulation:** [MOUNT_QUICKSTART.md](MOUNT_QUICKSTART.md)
+provides the included actor, one launch command choosing v6 or v13, and the
+walk → Mount → fresh L1 button flow. Select the explicit board-relative yaw-hold
+profile; prepared walking and nominal entry both pass with v6 and v13 in the four
+registered software-button simulator cases. [Evidence and limits](evidence/split_mount_v1/QUALIFICATION.md)
+retain the original neutral-rider failures. Physical mounting and live gamepad
+operation are not qualified.
 
 **Two stances.** Each has a balance task and a ride task. Every tool and the
 notebook pick the stance from the task id: `SkateSplit` in the id means split.
@@ -33,6 +36,8 @@ notebook pick the stance from the task id: `SkateSplit` in the id means split.
 | First hardware session test sheet | [`HARDWARE_TEST.md`](HARDWARE_TEST.md) |
 | Voice control through Gemini Pupper: timed commands, no distance sensing | [`PLAN_GEMINI_VOICE.md`](PLAN_GEMINI_VOICE.md) |
 | Mount training, audits, and button-triggered controller setup | [`MOUNT.md`](MOUNT.md) |
+| Included learned mount, v6/v13 launcher and buttons | [`MOUNT_QUICKSTART.md`](MOUNT_QUICKSTART.md) |
+| Qualification, exact artifact hashes and retained failures | [`evidence/split_mount_v1/QUALIFICATION.md`](evidence/split_mount_v1/QUALIFICATION.md) |
 | Trained policies, sim videos, which run each name is | [`policies/`](policies/), [`media/`](media/), [`policies/README.md`](policies/README.md) |
 
 ## Status

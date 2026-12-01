@@ -4,7 +4,9 @@ This separate simulation controller pairs a direct board-aware mount actor
 with a contract-2 v6 or v13 rider. It supplies no hardware camera, pose/contact
 estimator, or ROS board-data subscriber. The ROS controller and launcher refuse
 actual contract-4 activation. Read-only validation establishes interface
-compatibility only.
+compatibility only. For the included actor and explicit simulator yaw profile,
+see [MOUNT_QUICKSTART.md](../MOUNT_QUICKSTART.md) and the
+[qualification evidence](../evidence/split_mount_v1/QUALIFICATION.md).
 
 ## Fixed interface
 
@@ -48,11 +50,13 @@ the existing guard, fresh L1 confirmation and target blending. Python supplies
 one already sampled measurement and actual network inference. It does not
 reimplement these transitions.
 
-The registered startup protocol is one second of physical HOME settling, then
+The default startup protocol is one second of physical HOME settling, then
 Square captures measured joint positions. A two-second measured-target hold
 uses `kp=7.5, kd=0.25`. First inference then starts both the mount's original
 fifteen-second deadline and a two-second physical-target fade at
-`kp=5.5, kd=0.25`. Inference and deadline continue during fade. The first mount
+`kp=5.5, kd=0.25`. The passing nominal release recipe explicitly selects
+`board_mount_fade_20ms_sim_v1`, changing that fade to20 ms while retaining HOME,
+HOLD, gains and deadline. Inference and deadline continue during fade. The first mount
 history repeats the current measured frame with held-target feedback. Training
 metadata `reset_action_feedback: zero_home_command` does not authorize zeroing
 that effective runtime feedback.
@@ -61,7 +65,10 @@ Finite, nonfuture pose and support timestamps at most 100 ms old are required
 from activation through the rider blend. Invalid data, E-stop, reversed clocks,
 incomplete command commits and timeout latch a fault; the caller stops the
 trial without automatic retry. IMU and joystick freshness remain required while
-riding. The legacy rider no longer consumes board features after the blend.
+riding. The default neutral rider does not consume board features after the blend.
+The explicit [board-relative yaw profile](BOARD_RELATIVE_YAW_HOLD.md) uses fresh
+board orientation during armed, raw-stick-neutral riding and faults on invalid
+required measurements. It uses the matching ABI3 bridge and companion patch.
 
 A separate neutral 20×48 rider history is collected from measured
 proprioception throughout hold and mount. It repeats the first measured frame

@@ -1,20 +1,30 @@
 # Teleoperate beside the board, then mount
 
+**Current simulator entry:** use the included learned PPO2000 actor and explicit
+board-relative yaw-hold profile in [MOUNT_QUICKSTART.md](MOUNT_QUICKSTART.md).
+All four registered software-button cases pass: prepared walking and nominal
+entry, each with v6 and v13. [Qualification evidence](evidence/split_mount_v1/QUALIFICATION.md)
+records the scope, exact hashes and original neutral-rider failures. Physical-robot
+mounting is not enabled. [Training history](GROUND_LANDING_TRAINING.md) keeps the
+later failed research continuations separate from the shipped actor.
+
+## Historical prototype and reference-policy results
+
 The mounting target is **left feet on the deck, right feet on the floor**, with a
-separate confirmation before transfer to the existing split rider. Current work
-uses a [board-aware policy and reverse curriculum](BOARD_MOUNT.md): contract 4
+separate confirmation before transfer to the existing split rider. At this stage, work
+used a [board-aware policy and reverse curriculum](BOARD_MOUNT.md): contract 4
 observes simulated board pose/support and issues direct joint targets. Its
 untrained fixed-board stance baseline passed 64/64 randomized near-goal starts
-and 1/1 nominal start. Job **54273572** is submitted to learn the one-foot
+and 1/1 nominal start. Job **54273572** was submitted to learn the one-foot
 transition from that zero-update checkpoint. Full-floor mounting and transfer
-to both v6 and v13 remain unqualified.
+to both v6 and v13 were then unqualified.
 
 This page preserves the earlier legacy and `mount-reference` interfaces. The
 reference task was introduced after a learned approximation of the demonstration
 drifted before first deck contact; it preserves the motion as a fixed joint
 reference with learned residual corrections.
 
-**There are no qualified learned mounting weights.** A zero-residual actor runs
+**At this historical stage there were no qualified learned mounting weights.** A zero-residual actor runs
 the scripted reference. Its successful simulation replays establish a baseline
 for learning. One nominal simulation executes transfer to the learned v6 rider
 and retains alignment for three seconds; a longer neutral follow-up fails the

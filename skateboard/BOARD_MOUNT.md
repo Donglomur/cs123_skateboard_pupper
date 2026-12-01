@@ -6,7 +6,16 @@ transfer validated separately with both the v6 and v13 riders. The new policy
 observes board pose and intended foot support and trains through four explicit
 starting stages.
 
-**No learned full-floor mounting policy is qualified.** The untrained
+The included learned `floor_free` PPO2000 actor passes all four registered
+software-button cases with explicit board-relative yaw feedback: prepared
+walking and nominal entry, each with v6 and v13. See [MOUNT_QUICKSTART.md](MOUNT_QUICKSTART.md) and
+[the exact evidence](evidence/split_mount_v1/QUALIFICATION.md). The original
+zero-command handoffs still fail yaw retention. Simulator results do not
+establish camera/contact estimation or physical-robot mounting.
+
+## Historical initial curriculum status
+
+**The initial curriculum had no qualified learned full-floor mounting policy.** The untrained
 constant-stance baseline passed the `settle_fixed` audit on **64/64 randomized
 near-goal starts plus 1/1 nominal start**, retaining the stance through 15 s with
 zero joint-limit trials or torque saturation. The feet start just above their

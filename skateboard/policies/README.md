@@ -2,7 +2,7 @@
 
 Files here and in [`../media/`](../media/) are named
 `<stance>_<skill>_v<N>[_<detail>]`. The stance is `centred` or `split`, the skill
-is `balance`, `ride` or `steer`, and N counts that stance and skill's runs in the
+is `balance`, `ride`, `steer` or `mount`, and N counts that stance and skill's runs in the
 order they were trained. Suffixes say what the file is: `_policy.json` (export),
 `_max0.3_policy.json` (export that clips the speed command at 0.3 m/s),
 `_model_<iteration>.pt` (checkpoint), `_audit.txt` (audit log), `_0.3ms` (video
@@ -10,8 +10,16 @@ at that speed) and `_125.png` (the still at that frame). The one media file
 outside the scheme is `centred_push_reference_openloop.mp4`: it plays the
 centred push reference open loop, with no trained policy, so it has no run.
 
+The included `split_mount_v1_floor_free_policy.json` is the exact PPO2000/BC2000
+board-aware actor, SHA-256 `9dd6d0ec1439ad7b8935a11b366545de04769c8ac8d46f6d170015734c9d52cc`.
+It preserves export-time metadata; later [qualification evidence](../evidence/split_mount_v1/QUALIFICATION.md)
+is separate. Use the explicit 20 ms startup and `board_relative_yaw_hold_v1`
+profile in the [mount quickstart](../MOUNT_QUICKSTART.md). The later floor-regressed
+PPO2500/PPO2750 research candidates are not included. No mounting policy here is hardware-qualified.
+
 | Name | W&B run | Task id | What it is |
 | --- | --- | --- | --- |
+| `split_mount_v1_floor_free` | Sherlock native PPO2000 / BC2000 | `Mjlab-SkateSplit-MountBoard-Pupper-v3`, `floor_free`, contract 4 | Learned floor-to-free-board split mount; use the separately qualified v6/v13 yaw-feedback handoff profile. [Launch and evidence](../MOUNT_QUICKSTART.md). |
 | `centred_balance_v2` | `zdctdcyf` | `Mjlab-Skate-Balance-Pupper-v3` | Centred balance. Gait check pass, 14 of 21 stance audit rows. |
 | `centred_ride_v3` | `cy8f55bg` | `Mjlab-Skate-Ride-Pupper-v3` | Centred ride that steps off the deck to push. Ends up lying on the deck. |
 | `centred_ride_v7` | `9c33unfu` | `Mjlab-Skate-Ride-Pupper-v3` | First tripod ride. Skitters at about 7 strides per second. |

@@ -6,6 +6,11 @@
 > The plan is [`skateboard/PLAN.md`](skateboard/PLAN.md). Everything below is the
 > course repo's own README.
 
+**Learned skateboard mount:** [launch the simulator with v6 or v13](skateboard/MOUNT_QUICKSTART.md),
+walk beside the board, press Mount, then fresh L1. The included actor uses the
+explicit board-relative yaw-hold profile; [qualification and limits](skateboard/evidence/split_mount_v1/QUALIFICATION.md)
+are recorded separately from the original neutral-rider failures. This does not enable physical-robot mounting.
+
 This is a fork of [mjlab](https://github.com/mujocolab/mjlab) that adds the
 **Pupper v3** quadruped (Stanford CS 123): the robot model, locomotion and gait
 tasks, sim2real latency modeling, and an exporter that produces the

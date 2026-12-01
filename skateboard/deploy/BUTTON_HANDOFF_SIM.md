@@ -7,8 +7,11 @@ history transfer. It does not start ROS or connect to a robot.
 
 You need this repository's CPU simulation environment, a C++17 compiler, the
 matching board-aware companion patch, and a **full `floor_free` contract-4
-mount export**. Partial curriculum checkpoints are rejected. No qualified
-mounting weights are supplied by this command.
+mount export**. The included `split_mount_v1_floor_free_policy.json` has passing
+nominal handoffs with the explicit yaw-hold profile. Partial curriculum exports
+are rejected. Start with [the mount quickstart](../MOUNT_QUICKSTART.md);
+[qualification evidence](../evidence/split_mount_v1/QUALIFICATION.md) records
+walking limitations and the original neutral failures.
 
 ## Check, then run
 
@@ -17,8 +20,10 @@ directory; the command resolves them before setup.
 
 ```bash
 python3 skateboard/tools/button_mount.py \
-  --deploy-repo ../pupper_gait_deploy \
-  --mount /path/to/floor_free/policy.json \
+  --deploy-repo ../pupper_gait_deploy_mount \
+  --startup-profile board_mount_fade_20ms_sim_v1 \
+  --rider-control-profile board_relative_yaw_hold_v1 \
+  --mount skateboard/policies/split_mount_v1_floor_free_policy.json \
   --rider skateboard/policies/split_steer_v6_max0.3_policy.json \
   --output outputs/mount-to-v6 \
   --check
@@ -34,8 +39,10 @@ To run the headless software-button sequence in the repository's CPU environment
 
 ```bash
 uv run --frozen --extra cpu python skateboard/tools/button_mount.py \
-  --deploy-repo ../pupper_gait_deploy \
-  --mount /path/to/floor_free/policy.json \
+  --deploy-repo ../pupper_gait_deploy_mount \
+  --startup-profile board_mount_fade_20ms_sim_v1 \
+  --rider-control-profile board_relative_yaw_hold_v1 \
+  --mount skateboard/policies/split_mount_v1_floor_free_policy.json \
   --rider skateboard/policies/split_steer_v6_max0.3_policy.json \
   --output outputs/mount-to-v6 \
   --buttons auto
@@ -60,7 +67,8 @@ For the default `nominal` entry mode, the event clock starts with one second of
 physical HOME settling. Square then
 captures measured joint positions. The controller holds that target for two
 seconds at kp7.5/kd.25, starts mount inference, and fades physical targets in
-over two seconds at kp5.5/kd.25. The original fifteen-second mount deadline
+using the selected startup profile at kp5.5/kd.25. The API default is two
+seconds; the qualified nominal examples above explicitly select 20 ms. The original fifteen-second mount deadline
 starts with inference and continues during fade. Native cadence is 50 Hz over
 4 ms physics steps. The optional [walking entry](../tools/teleop_mount/README.md)
 uses the last acknowledged HOME command for HOLD and fade, with actual measured
@@ -109,8 +117,10 @@ Use `--buttons live --device keyboard` for a local window:
 
 ```bash
 uv run --frozen --extra cpu python skateboard/tools/button_mount.py \
-  --deploy-repo ../pupper_gait_deploy \
-  --mount /path/to/floor_free/policy.json \
+  --deploy-repo ../pupper_gait_deploy_mount \
+  --startup-profile board_mount_fade_20ms_sim_v1 \
+  --rider-control-profile board_relative_yaw_hold_v1 \
+  --mount skateboard/policies/split_mount_v1_floor_free_policy.json \
   --rider skateboard/policies/split_steer_v6_max0.3_policy.json \
   --output outputs/live-mount-to-v6 \
   --buttons live --device keyboard --record-replay
@@ -135,7 +145,8 @@ waiting for a fresh mount press. Waiting consumes wall time, but no physics,
 observations or policy history. The mount press resumes the unchanged measured
 hold and fade. Release and press confirmation only when the window prompts you;
 early or held confirmation is discarded. The prompt requires both controller
-readiness and the full physical placement dwell. Rider commands remain neutral.
+readiness and the full physical placement dwell. External rider requests remain
+neutral; the selected yaw-hold profile can generate its bounded correction.
 
 Window closure, lost focus, a disconnected gamepad, stop, or a poll gap longer
 than 250 ms ends the attempt. Reconnection does not resume it. This freshness
@@ -152,10 +163,12 @@ spent paused and labels its live-control outcome separately. The existing
 
 This default nominal mode starts beside the board in the calibrated pose.
 Optional [walking entry modes](../tools/teleop_mount/README.md) provide the walking
-and preparation interface; rider commands remain neutral. Directional walking,
-live full-chain transfer and hardware operation are unqualified. Host tests do
-not establish physical gamepad mapping, live native trajectory parity, a successful
-learned mount or robot readiness. No new mounting weights are supplied.
+and preparation interface. The explicit yaw-hold profile keeps external sticks
+neutral while generating small measured yaw corrections. The explicit prepared
+walking profile passes full transfer to both riders in the registered cases;
+see [the current quickstart](../MOUNT_QUICKSTART.md) for that profile and its setup.
+Connected-gamepad operation, arbitrary approaches and hardware remain unqualified.
+The earlier 650-control readiness failure is retained in the evidence.
 
 ## Outputs and limits
 
@@ -167,8 +180,9 @@ seed and budgets; the report records the compiled bridge, package versions,
 event acceptance, physical predicates, counters and runtime. Changed inputs
 cannot produce a PASS. Ctrl-C stops the attempt and preserves available evidence.
 
-`--max-wall-seconds` defaults to 300 seconds including setup; each trial is also
-capped at 1,400 control steps and 7,000 physics steps. The separate
+`--max-wall-seconds` defaults to 300 seconds including setup. Nominal trials
+default to 1,400 control steps and 7,000 physics steps; the explicit prepared
+walking profile uses 1,975 controls and 9,875 physics steps. The separate
 `walking-preparation` mode is capped at 650 controls, 3250 physics steps and 180
 seconds. Its zero exit means the unchanged terminal entry and physical/effort
 criteria passed before any mount inference; its report remains false for mounting
@@ -181,8 +195,11 @@ through the later of the original 15-second audit and ten seconds after RIDING;
 its plant timeout is one control step later, so an early handoff cannot truncate
 the original audit. The command uses simulator-derived board pose and support
 measurements, retains the canonical configured IMU latency exactly
-once, and supplies neutral rider commands. It establishes neither randomized
+once. The default supplies neutral rider commands; explicit yaw hold adds the
+separately recorded bounded correction. It establishes neither randomized
 robustness, general steering, actual ROS timing, nor hardware readiness.
+
+### Historical untrained-control comparison
 
 A registered native comparison exercised the complete startup and 15-second
 attempt with an explicitly untrained constant-stance control. All 900 control
@@ -192,7 +209,8 @@ or saturation. The original strict comparator reported FAIL because its budget
 metadata used integer `300` versus float `300.0`; a separate read-only comparison
 found no other shared-report or physical-trace difference. That strict result is
 preserved. Coverage is MOUNTING only: READY, L1 transfer, rider inference and
-retention still require validation with a successful mounting policy.
+retention were outside that historical comparison. The included learned actor
+has separate current nominal and prepared-walking handoff evidence linked above.
 
 Host/interface tests and a successful `--check` do not establish mounting or
 handoff success. The initial zero-step harness failure and its termination-buffer
@@ -236,6 +254,9 @@ The video is a pose replay, not a continuation checkpoint or new success audit.
 
 Older traces lack full board articulation and cannot be reconstructed by this
 command. Incomplete or mismatched recordings are refused. A complete native
-startup/MOUNTING bundle has been validated against the uncaptured run. A successful
-learned mount-to-rider video has not been established; the earlier scripted-mount
-video is a different experiment.
+startup/MOUNTING bundle was validated against the uncaptured run. The current
+[qualified prepared-walking v6 replay](../evidence/split_mount_v1/walking_v6.mp4)
+shows the learned actor and fresh-L1 handoff from a saved passing trial. Its neutral
+walking-mode prefix does not demonstrate directional navigation or a physical
+gamepad. The export-time candidate label is preserved; the current qualification
+table records the later result. The earlier scripted-mount video is a different experiment.

@@ -1,6 +1,7 @@
 # Experimental board-relative yaw hold
 
-`board_relative_yaw_hold_v1` is a separate simulator controller profile. It adds a measured yaw correction to the frozen rider after a successful learned mount and controller handoff. It is not a new mount policy, a result for the original zero-command protocol, or a claim of successful physical-robot operation. Actual retention qualification is recorded separately.
+`board_relative_yaw_hold_v1` is a separate simulator controller profile. It adds a measured yaw correction to the frozen rider after a successful learned mount and controller handoff. It is not a new mount policy, a result for the original zero-command protocol, or a claim of successful physical-robot operation. All four registered seed-10 software-button cases pass the unchanged retention checks: prepared walking and nominal entry, each with v6 and v13. See [launch instructions](../MOUNT_QUICKSTART.md) and
+[qualification evidence](../evidence/split_mount_v1/QUALIFICATION.md).
 
 The default `--rider-control-profile nominal_neutral` retains the original zero-command behavior. Select the new profile explicitly:
 
@@ -9,7 +10,7 @@ The default `--rider-control-profile nominal_neutral` retains the original zero-
 --rider-control-profile board_relative_yaw_hold_v1
 ```
 
-The startup setting is separate. This profile is available for nominal and full walking entry; it does not add manual riding controls or change walking preparation. The rider weights, action scaling, joint limits, motor gains, gait-reference channels and mounting actor are unchanged.
+The startup setting is separate. Nominal entry uses the 20 ms profile above. The prepared walking entry uses `walking_prepared_measured_q_20ms_sim_v1`, adding 75 HOME-settle controls before measured-position HOLD; yaw control itself does not add manual riding controls or change that preparation. The rider weights, action scaling, joint limits, motor gains, gait-reference channels and mounting actor are unchanged.
 
 ## Measured feedback
 
@@ -36,10 +37,10 @@ HOME, Square, measured HOLD, mount startup, readiness, fresh L1, the 0.5-second 
 
 Once feedback is required, an invalid or stale board measurement faults the new profile. It does not silently continue as qualified neutral riding. The original profile retains its existing board-sensing requirements. No physical, contact, joint-limit, torque, yaw, readiness, deadline or retention threshold is relaxed.
 
-The new protocol is explicitly distinguished as `board_aware_cpp_board_relative_yaw_hold_v1`, or `board_aware_cpp_walking_board_relative_yaw_hold_v1` for walking entry. The actual rider command can be nonzero despite neutral operator input, so this must not be reported as the original zero-command test passing.
+The protocols are `board_aware_cpp_board_relative_yaw_hold_v1` for nominal entry and `board_aware_cpp_walking_prepared_measured_q_board_relative_yaw_hold_v1` for the prepared walking profile. The earlier 650-control walking profile retains its separate protocol and historical readiness failure. The actual rider command can be nonzero despite neutral operator input, so this must not be reported as the original zero-command test passing.
 
 ## Limits
 
-The riders interpret small yaw inputs as heading corrections, but their existing heading hold normally disengages at zero forward speed. Useful yaw authority at standstill is therefore unproven. Corrections could disturb contact, translate the robot or rotate the board; those outcomes remain subject to the original acceptance criteria.
+The riders interpret small yaw inputs as heading corrections, but their existing heading hold normally disengages at zero forward speed. The selected nominal and prepared-walking cases demonstrate bounded correction at standstill under their recorded conditions. Corrections can still disturb contact, translate the robot or rotate the board in other conditions; all outcomes remain subject to the original acceptance criteria.
 
 Use the matching companion patch and ABI 3 native bridge. ABI 1 and the rejected alignment experiment's ABI 2 are not admitted by this profile. No ALIGN phase or joint interpolation is included. Board/contact estimation on a physical robot and connected-gamepad operation remain separate, unqualified work.

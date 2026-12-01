@@ -1,0 +1,975 @@
+{
+  "schema_version": 1,
+  "qualification_scope": "Development simulator evidence with software button events and centered operator requests; automatic measured yaw feedback is active during riding.",
+  "policy": {
+    "repository_path": "skateboard/policies/split_mount_v1_floor_free_policy.json",
+    "sha256": "9dd6d0ec1439ad7b8935a11b366545de04769c8ac8d46f6d170015734c9d52cc",
+    "bytes": 6687198,
+    "contract_version": 4,
+    "mount_skill_schema_version": 3,
+    "stage": "floor_free",
+    "fixed_board": false,
+    "observation_history": 4,
+    "single_observation_size": 67,
+    "actor_input_width": 268,
+    "action_scale": 0.75,
+    "kp": 5.5,
+    "kd": 0.25,
+    "embedded_export_status": "ppo_candidate_unaudited",
+    "embedded_status_scope": "Export-time provenance remains exact; later audits are recorded separately below.",
+    "hardware_qualified": false
+  },
+  "riders": {
+    "v6": {
+      "path": "skateboard/policies/split_steer_v6_max0.3_policy.json",
+      "sha256": "d7164e00aeb5bfb67e7744c45ad149698af89ce21866f337a9e82c874c0d09d1"
+    },
+    "v13": {
+      "path": "skateboard/policies/split_steer_v13_max0.3_policy.json",
+      "sha256": "578da7ab20babf954f22545f914e1412768ba203578db89d673a9a790435d016"
+    }
+  },
+  "verified_training": {
+    "actual_PPO_updates": 2000,
+    "inherited_BC_steps": 2000,
+    "legacy_PPO_updates": 1500,
+    "readiness_PPO_updates": 500,
+    "native_sha256": "78436047dff1296db83db8a09003ecbd3e6ab7fbb46314ed70f40629bcf847fd",
+    "exact_actor_scalar_count": 303500,
+    "proof": {
+      "artifact": "resumed_readiness_final_inspection_54315723/native_verification.json",
+      "sha256": "0fc5a1525e89a0c1698df94b3dec61bd06567aab7fa97b07fd24594dccbd9bd1"
+    },
+    "embedded_actor_status": "ppo_candidate_unaudited",
+    "metadata_preservation": "The actor's export-time status and all bytes are preserved. Later qualification is external evidence.",
+    "native_checkpoint_required_for_runtime": false,
+    "native_checkpoint_distribution": "Not bundled; exact retraining requires the corresponding full native state and verified proof."
+  },
+  "unchanged_acceptance": {
+    "physical": {
+      "qualified_supports": 4,
+      "relative_yaw_abs_lt_rad": 0.08,
+      "relative_X_abs_lt_m": 0.04,
+      "relative_Y_abs_lt_m": 0.025,
+      "joint_pose_RMS_lt_rad": 0.3,
+      "relative_roll_pitch_abs_lt_rad": 0.15,
+      "robot_planar_speed_lt_m_s": 0.1,
+      "board_planar_speed_lt_m_s": 0.08,
+      "robot_and_board_angular_speed_lt_rad_s": 0.3,
+      "shell_contact_allowed": false
+    },
+    "readiness": {
+      "max_joint_pose_error_lte_rad": 0.25,
+      "max_joint_speed_lte_rad_s": 1.0,
+      "body_tilt_lte_rad": 0.35,
+      "angular_speed_lte_rad_s": 0.5,
+      "qualified_supports": 4
+    },
+    "joint_limit_crossing_tolerance_rad": 0.0001,
+    "torque_saturation_threshold_fraction": 0.95,
+    "maximum_torque_saturated_sample_fraction": 0.05,
+    "required_post_goal_contact_and_stability_retention": true,
+    "no_threshold_relaxation": true
+  },
+  "raw_actor_audits": {
+    "scope": "Separate raw actor floor/free-board audits; they do not include C++ startup or rider handoff.",
+    "totals": {
+      "randomized_trials": 128,
+      "randomized_physical_passes": 128,
+      "randomized_readiness_passes": 124,
+      "nominal_trials": 2,
+      "nominal_physical_passes": 2,
+      "nominal_readiness_passes": 2,
+      "joint_limit_trials": 0,
+      "native_failure_trials": 0,
+      "max_torque_saturated_fraction": 0.004,
+      "all_randomized_combined_pass": false
+    },
+    "by_seed": [
+      {
+        "seed": 10,
+        "kind": "randomized",
+        "trials": 64,
+        "physical_passes": 64,
+        "readiness_passes": 63,
+        "combined_verdict": "FAIL"
+      },
+      {
+        "seed": 10,
+        "kind": "nominal",
+        "trials": 1,
+        "physical_passes": 1,
+        "readiness_passes": 1,
+        "combined_verdict": "PASS"
+      },
+      {
+        "seed": 11,
+        "kind": "randomized",
+        "trials": 64,
+        "physical_passes": 64,
+        "readiness_passes": 61,
+        "combined_verdict": "FAIL"
+      },
+      {
+        "seed": 11,
+        "kind": "nominal",
+        "trials": 1,
+        "physical_passes": 1,
+        "readiness_passes": 1,
+        "combined_verdict": "PASS"
+      }
+    ],
+    "source_records": [
+      {
+        "id": "raw_seed10_randomized",
+        "original_filename": "audit.json",
+        "sha256": "de1c341adb72cfcd743034db5466e5270c0003f9b11c94eeea494ab691586ccd",
+        "bytes": 364549,
+        "included_in_compact_bundle": false
+      },
+      {
+        "id": "raw_seed10_nominal",
+        "original_filename": "nominal_audit.json",
+        "sha256": "71847513de6a24c4bb80cbefb5baf3b5e56a1ca9d34cb702c31a636d45d20734",
+        "bytes": 17229,
+        "included_in_compact_bundle": false
+      },
+      {
+        "id": "raw_seed11_randomized",
+        "original_filename": "replication_seed11_audit.json",
+        "sha256": "6286827923d84a8b6c5962beb7cb585441c1343de57a1883553b28ed00cb8152",
+        "bytes": 364563,
+        "included_in_compact_bundle": false
+      },
+      {
+        "id": "raw_seed11_nominal",
+        "original_filename": "replication_seed11_nominal_audit.json",
+        "sha256": "b2f5636d273e20caac5da13a376d3e9f41f989117e7f919673545018aeb64fdd",
+        "bytes": 17228,
+        "included_in_compact_bundle": false
+      }
+    ]
+  },
+  "research_negative_results": {
+    "near_goal_PPO2500": {
+      "released": false,
+      "native_sha256": "c9790c5c724545c5d025cda315e4c1258014727493d66c500cbb28f3ace191cd",
+      "policy_sha256": "d8e2368d7ee24e52928ac0fd22be4369d02189ba271aba4723e19a3a3e93b275",
+      "stage0_compatible": 337,
+      "stage0_worlds": 1647,
+      "floor_randomized_physical_passes": 0,
+      "floor_randomized_trials": 128,
+      "floor_nominals_passed": 0,
+      "floor_nominal_trials": 2,
+      "native_proof": {
+        "artifact": "neargoal_final_inspection_54322834/native_verification.json",
+        "sha256": "99f6a5875c05e185e2ce5cdf3d72829b470ecfd54fe0f28cf8578d9d93846dfe"
+      }
+    },
+    "floor_rehearsal_PPO2750": {
+      "released": false,
+      "native_sha256": "765bfb622b6c4cb412ffc2f2017a2b80e4441663c5e2e83609b6f0a776ecaf4c",
+      "policy_sha256": "a5fc137656b019c82c21c96b90355edd3645c87556d7a47a89f41aea816b678d",
+      "paired_stage0_parent_compatible": 326,
+      "paired_stage0_candidate_compatible": 88,
+      "stage0_worlds_each": 1647,
+      "floor_randomized_physical_passes": 0,
+      "floor_randomized_trials": 128,
+      "floor_nominals_passed": 0,
+      "floor_nominal_trials": 2,
+      "saved_summary": {
+        "artifact": "floor_rehearsal_final_inspection_54331523/saved_summary.json",
+        "sha256": "27477c4b50c8b961726d1466b42987b6dfb07f5a601840e2d1ab35844eaf1c68"
+      },
+      "native_proof": {
+        "artifact": "floor_rehearsal_final_inspection_54331523/native_verification.json",
+        "sha256": "2c75c98ee0c4a6379d8d4dc6a9786c9fe822e1917698aa04b9c02aa75fedb516"
+      }
+    },
+    "interpretation": "Both later policies are verified trained artifacts but failed floor acquisition. The release retains the earlier PPO2000 actor and explicitly qualifies its yaw-feedback controller separately.",
+    "completed_training_campaign_GPU_job_seconds": 23901,
+    "GPU_cost_scope": "Heterogeneous allocation elapsed seconds, not equivalent hardware compute; includes failed/preempted attempts."
+  },
+  "limits": {
+    "physical_robot_qualified": false,
+    "connected_gamepad_demonstrated": false,
+    "arbitrary_live_teleoperation_qualified": false,
+    "camera_estimator_qualified": false,
+    "general_robustness_claim": false,
+    "protected_evaluation": "LOCKED; raw readiness64/64 prerequisite remains unmet",
+    "measurement_scope": "Canonical noisy board samples with ideal fresh simulated timestamps; true simulator guard proprioception. No camera estimator/transport or ROS timing validation.",
+    "supported_walking_backend": "Darwin24.6.0, arm64, little-endian, Appleclang17.0.0 clang-1700.0.13.5 with exact compiler identity admission",
+    "walking_prefix_scope": "Registered725-control prepared approach only;1975/9875 caps do not cover arbitrary waiting or extra teleoperation",
+    "manual_riding_commands": "Unsupported; raw stick movement disables automatic yaw correction rather than steering"
+  },
+  "extraction_scope": "Saved JSON/trace parsing and hashing only; no models, NN, FK, native loads, physics or SSH. Full traces, binary caches and native checkpoints are not bundled.",
+  "status": "FOUR_DECLARED_SIMULATOR_FLOWS_PASS",
+  "runtime_source": {
+    "product_commit": "422afe1fcb77e4d5baddbdd53f7c5e1bf1ae6db5",
+    "companion_commit": "be588b1b9a3d521ff7845fc9099fc7c3268d84b0",
+    "companion_base": "70df56dd47e98195b7d51fe7ff7194a2581b0e0d",
+    "companion_patch_sha256": "c778958ba4c7addfcb280a9d11f4163c2197eaaca2efbf84f221c8f502fb2261",
+    "controller_bridge_ABI": 3,
+    "controller_library_sha256": "ec99528ef8b2997629963fe19691e99a916e98310609e5fd679b730c7512dda0",
+    "release_scope": "Subsequent release changes are limited to documentation, this evidence and the byte-identical actor asset; runtime source must remain unchanged.",
+    "source_preparation": {
+      "artifact": "walking_prepared_source_preparation/manifest.json",
+      "sha256": "eb5743d7ec65071c4cb805eb76c2a639215ba3c281359211cee5d240a54321e8"
+    },
+    "replay_fix_base_commit": "8b506a2b15d2cf986ec8a5e369961822c2394b67",
+    "product_tree": "a758ca25cafe4ebaa75fdb8801163e55ca17ba5f"
+  },
+  "protocol": {
+    "rider_control_profile": "board_relative_yaw_hold_v1",
+    "default_profile_unchanged": "nominal_neutral",
+    "mount_actor_mode": "learned actor only; no teacher actions or successful-state transplant",
+    "board": "free board; left feet on deck and right feet on floor",
+    "physical_goal_dwell_s": 1.5,
+    "readiness_dwell_s": 1.0,
+    "mount_deadline_s": 15.0,
+    "rider_blend_s": 0.5,
+    "neutral_arming_dwell_s": 0.3,
+    "minimum_rider_retention_s": 10.0,
+    "fresh_L1_required": true,
+    "added_runtime_foot_position_gate": false,
+    "feedback": {
+      "kp": 1.0,
+      "filter_tau_s": 0.1,
+      "yaw_cap_rad_s": 0.08,
+      "slew_rad_s2": 0.2,
+      "first_active_output": 0.0,
+      "active_only": "RIDING, armed, raw sticks neutral, valid board data no older than100ms",
+      "state_commit": "after all-joint target acknowledgement",
+      "forward_lateral_commands": [
+        0.0,
+        0.0
+      ]
+    },
+    "nominal_startup_profile": "board_mount_fade_20ms_sim_v1",
+    "walking_startup_profile": "walking_prepared_measured_q_20ms_sim_v1",
+    "walking_protocol": "board_aware_cpp_walking_prepared_measured_q_board_relative_yaw_hold_v1",
+    "walking_preparation": {
+      "total_controls": 725,
+      "walking_controls": 450,
+      "HOME_alignment_controls": 100,
+      "extra_HOME_settle_controls": 75,
+      "measured_q_HOLD_controls": 100,
+      "measured_q_capture_control": 625,
+      "first_mount_control": 726,
+      "max_control_steps": 1975,
+      "max_physics_steps": 9875,
+      "max_wall_s": 300,
+      "both_registered_nominal_walking_cases_passed": true
+    },
+    "prepared_entry_envelope": {
+      "version": "nominal_prepared_entry_v1",
+      "frame": "board_minus_robot_root_in_board_heading_axes",
+      "pose_source": "sim_ground_truth_root_poses",
+      "center_xy_m": [
+        0.003510808515625344,
+        0.2299980625780352
+      ],
+      "center_yaw_rad": 4.116325672127224e-07,
+      "xy_half_width_m": 0.01,
+      "yaw_half_width_rad": 0.05,
+      "residual": "observed_minus_calibrated_center; yaw wrapped to [-pi,pi]",
+      "applies": "post_hold_before_first_mount_inference",
+      "calibration": {
+        "source_commit": "26c032b37e3112d6793a0992af1e09b2053c1730",
+        "mount_policy_sha256": "9dd6d0ec1439ad7b8935a11b366545de04769c8ac8d46f6d170015734c9d52cc",
+        "entry_mode": "nominal",
+        "startup_profile": "board_mount_fade_20ms_sim_v1",
+        "rider_control_profile": "board_relative_yaw_hold_v1",
+        "seed": 10,
+        "boundary": "after_50_HOME_and_100_measured_q_HOLD_before_first_mount_inference",
+        "center_selection": "identical_observed_prepared_entry_in_both_passing_nominal_flows",
+        "evidence": [
+          {
+            "rider": "v6",
+            "report_sha256": "836fd35b93f991734ff1b4276d70c266107984314722b92d903bc7098928945c",
+            "review_sha256": "40a8d90383c761a814aeba0131a62c9a3d494f438443b31636137bd9adf1d26f"
+          },
+          {
+            "rider": "v13",
+            "report_sha256": "3de0d8f9b1b2320f37199d7a3d0b8f86663791fd231483b1b710867abc0d8a48",
+            "review_sha256": "ca071d110622dca47c561c3b9cdf383d41ac75dae8946f45eb699067c6ad5b06"
+          }
+        ]
+      },
+      "scope_at_source_freeze": "calibration_point_passed; surrounding_window_and_new_walking_flow_unqualified",
+      "current_evaluation_scope": "Both selected nominal walking cases passed; surrounding window and other approach commands remain unqualified"
+    },
+    "prepared_entry_calibration_sha256": "510d755becec6ab6297d3ce99e183e9583a7f4f3546b9fcce42f49c2a1fa4d89",
+    "entry_change_scope": "A selected pre-mount settling/measured-HOLD and recentered placement profile, with unchanged acceptance widths/physics/readiness limits. Joint intervention, not isolated-causality evidence.",
+    "added_post_mount_wait_or_ALIGN": false
+  },
+  "current_cases": {
+    "walking_v6": {
+      "status": "completed",
+      "passed": true,
+      "source_commit": "422afe1fcb77e4d5baddbdd53f7c5e1bf1ae6db5",
+      "entry_mode": "walking",
+      "rider": "v6",
+      "startup_profile": "walking_prepared_measured_q_20ms_sim_v1",
+      "rider_control_profile": "board_relative_yaw_hold_v1",
+      "report": "walking_prepared_2000_v1/walking/runs/v6/report.json",
+      "report_sha256": "67cc0bfbd8124717d2d3e69a0996559877bd69bd8003505f121782e62cd57c81",
+      "manifest_sha256": "62c8c5fcfc6ad3b8e5b1c24894b9041ebb0876581df89447c45b464d92ce414f",
+      "review_sha256": "6262315959babf7cc058ebfede25739036af69b1bd0b871c51eb461d99207a70",
+      "protocol": "board_aware_cpp_walking_prepared_measured_q_board_relative_yaw_hold_v1",
+      "button_mode": "auto",
+      "review_verification": "PASS",
+      "review_classification": "FULL_DECLARED_PROFILE_PASS",
+      "trace_sha256": "751e03a54cef7c648fa891f5106201e6c90cbafae6130b2336426cdb858f2850",
+      "confirmed_at_s": 2.58,
+      "riding_at_s": 3.08,
+      "armed_at_s": 3.42,
+      "time_origin": "Seconds since first Mount inference unless explicitly labeled control index",
+      "post_inference_horizon_s": 15.0,
+      "riding_retention_s": 11.92,
+      "armed_retention_s": 11.58,
+      "final_physical_dwell_s": 11.919999999999835,
+      "peak_abs_yaw_error_during_riding_rad": 0.02000284194946289,
+      "final_yaw_error_rad": -0.010534048080444336,
+      "peak_abs_yaw_command_during_riding_rad_s": 0.026825591921806335,
+      "accepted_confirmation_eligible": true,
+      "contact_lost_after_goal": false,
+      "stability_lost_after_goal": false,
+      "joint_limit_samples": 0,
+      "saturation_samples": 0,
+      "safety_samples": 750,
+      "peak_torque_fraction": 0.89007967710495,
+      "physical_verdict": "PASS",
+      "guard_verdict": "PASS",
+      "combined_verdict": "PASS",
+      "strict_physical_accepted_trials": 1,
+      "proxy_ready_trials": 1,
+      "terminations": {},
+      "control_steps": 1475,
+      "physics_steps": 7375,
+      "inference_calls": {
+        "MOUNT": 129,
+        "RIDER": 621
+      },
+      "replay_complete": true,
+      "replay_frames": 1476,
+      "replay_metadata_sha256": "6404708778a91a932a9ce4d58ada108a0e0ff1b03875851dc273dcc40d2655cc",
+      "direct_child_cpu_s": 71.246377,
+      "direct_child_wall_s": 72.99318591700285,
+      "complete_waited_tree_cpu_s": 72.91932299999999,
+      "complete_waited_tree_wall_s": 74.77839200000017,
+      "cost_scope": "Direct child is contained in complete waited tree; do not sum overlapping costs",
+      "preparation_final_75_standing": true,
+      "preparation_saturation_pass": true,
+      "preparation_safety": {
+        "initializing": {
+          "samples": 100,
+          "saturated_samples": 0
+        },
+        "fading": {
+          "samples": 100,
+          "saturated_samples": 0
+        },
+        "walking": {
+          "samples": 250,
+          "saturated_samples": 0
+        },
+        "home_alignment": {
+          "samples": 100,
+          "saturated_samples": 0
+        },
+        "home_settle": {
+          "samples": 75,
+          "saturated_samples": 0
+        },
+        "measured_hold": {
+          "samples": 100,
+          "saturated_samples": 0
+        }
+      },
+      "walking_inference_calls": 350,
+      "prefix_controls": 725,
+      "measured_q_capture_control": 625,
+      "first_mount_control": 726,
+      "prepared_entry_calibration_sha256": "510d755becec6ab6297d3ce99e183e9583a7f4f3546b9fcce42f49c2a1fa4d89"
+    },
+    "walking_v13": {
+      "status": "completed",
+      "passed": true,
+      "source_commit": "422afe1fcb77e4d5baddbdd53f7c5e1bf1ae6db5",
+      "entry_mode": "walking",
+      "rider": "v13",
+      "startup_profile": "walking_prepared_measured_q_20ms_sim_v1",
+      "rider_control_profile": "board_relative_yaw_hold_v1",
+      "report": "walking_prepared_2000_v1/walking/runs/v13/report.json",
+      "report_sha256": "4bc043147638271b4b1bbbd11d9d113a5414f72edaff7a074476e12693679df7",
+      "manifest_sha256": "776ceb0ce861893d0dcea4296f5e6a33ff9d6d18863ae2ffdd023cbe1d971560",
+      "review_sha256": "bd40630ca4c185fd4982965b5976046a74e8911140e5f97fc4e982b8647ef8d7",
+      "protocol": "board_aware_cpp_walking_prepared_measured_q_board_relative_yaw_hold_v1",
+      "button_mode": "auto",
+      "review_verification": "PASS",
+      "review_classification": "FULL_DECLARED_PROFILE_PASS",
+      "trace_sha256": "c7da943587395c590782a469d0f4d624d23c1c9ba200879210719f8eca35ceb3",
+      "confirmed_at_s": 2.58,
+      "riding_at_s": 3.08,
+      "armed_at_s": 3.42,
+      "time_origin": "Seconds since first Mount inference unless explicitly labeled control index",
+      "post_inference_horizon_s": 15.0,
+      "riding_retention_s": 11.92,
+      "armed_retention_s": 11.58,
+      "final_physical_dwell_s": 11.919999999999835,
+      "peak_abs_yaw_error_during_riding_rad": 0.045079946517944336,
+      "final_yaw_error_rad": -0.007647275924682617,
+      "peak_abs_yaw_command_during_riding_rad_s": 0.04106724262237549,
+      "accepted_confirmation_eligible": true,
+      "contact_lost_after_goal": false,
+      "stability_lost_after_goal": false,
+      "joint_limit_samples": 0,
+      "saturation_samples": 0,
+      "safety_samples": 750,
+      "peak_torque_fraction": 0.89007967710495,
+      "physical_verdict": "PASS",
+      "guard_verdict": "PASS",
+      "combined_verdict": "PASS",
+      "strict_physical_accepted_trials": 1,
+      "proxy_ready_trials": 1,
+      "terminations": {},
+      "control_steps": 1475,
+      "physics_steps": 7375,
+      "inference_calls": {
+        "MOUNT": 129,
+        "RIDER": 621
+      },
+      "replay_complete": true,
+      "replay_frames": 1476,
+      "replay_metadata_sha256": "2ec9966035ff6ddc51f5d57f5cfdfeca965bd974d350443839484079f531c099",
+      "direct_child_cpu_s": 73.57547000000001,
+      "direct_child_wall_s": 75.41678295800375,
+      "complete_waited_tree_cpu_s": 75.35623,
+      "complete_waited_tree_wall_s": 77.50301154200133,
+      "cost_scope": "Direct child is contained in complete waited tree; do not sum overlapping costs",
+      "preparation_final_75_standing": true,
+      "preparation_saturation_pass": true,
+      "preparation_safety": {
+        "initializing": {
+          "samples": 100,
+          "saturated_samples": 0
+        },
+        "fading": {
+          "samples": 100,
+          "saturated_samples": 0
+        },
+        "walking": {
+          "samples": 250,
+          "saturated_samples": 0
+        },
+        "home_alignment": {
+          "samples": 100,
+          "saturated_samples": 0
+        },
+        "home_settle": {
+          "samples": 75,
+          "saturated_samples": 0
+        },
+        "measured_hold": {
+          "samples": 100,
+          "saturated_samples": 0
+        }
+      },
+      "walking_inference_calls": 350,
+      "prefix_controls": 725,
+      "measured_q_capture_control": 625,
+      "first_mount_control": 726,
+      "prepared_entry_calibration_sha256": "510d755becec6ab6297d3ce99e183e9583a7f4f3546b9fcce42f49c2a1fa4d89"
+    },
+    "nominal_v6": {
+      "status": "completed",
+      "passed": true,
+      "source_commit": "422afe1fcb77e4d5baddbdd53f7c5e1bf1ae6db5",
+      "entry_mode": "nominal",
+      "rider": "v6",
+      "startup_profile": "board_mount_fade_20ms_sim_v1",
+      "rider_control_profile": "board_relative_yaw_hold_v1",
+      "report": "walking_prepared_2000_v1/nominal/runs/v6/report.json",
+      "report_sha256": "a38979e49fdc70104c67577f9fe55577af148a4de48f43092d4edc88c3a1826b",
+      "manifest_sha256": "42fd091231e23eab59151e2320544c471d075131dff272b7dc448da3b11032d4",
+      "review_sha256": "4c39b2c4d26cf640d49a132bdc7bf4bc9f06307e47451b76560ffa3212d51657",
+      "protocol": "board_aware_cpp_board_relative_yaw_hold_v1",
+      "button_mode": "auto",
+      "review_verification": "PASS",
+      "review_classification": "FULL_DECLARED_PROFILE_PASS",
+      "trace_sha256": "f08de71e61ea55d84875eb33d0f5bc346e193b28ee3bd76dfbf1be6596164068",
+      "confirmed_at_s": 2.5200000000000005,
+      "riding_at_s": 3.0200000000000005,
+      "armed_at_s": 3.3600000000000003,
+      "time_origin": "Seconds since first Mount inference unless explicitly labeled control index",
+      "post_inference_horizon_s": 15.0,
+      "riding_retention_s": 11.98,
+      "armed_retention_s": 11.64,
+      "final_physical_dwell_s": 11.979999999999833,
+      "peak_abs_yaw_error_during_riding_rad": 0.020070314407348633,
+      "final_yaw_error_rad": -0.014860153198242188,
+      "peak_abs_yaw_command_during_riding_rad_s": 0.02855445258319378,
+      "accepted_confirmation_eligible": true,
+      "contact_lost_after_goal": false,
+      "stability_lost_after_goal": false,
+      "joint_limit_samples": 0,
+      "saturation_samples": 0,
+      "safety_samples": 750,
+      "peak_torque_fraction": 0.8790438175201416,
+      "physical_verdict": "PASS",
+      "guard_verdict": "PASS",
+      "combined_verdict": "PASS",
+      "strict_physical_accepted_trials": 1,
+      "proxy_ready_trials": 1,
+      "terminations": {},
+      "control_steps": 900,
+      "physics_steps": 4500,
+      "inference_calls": {
+        "MOUNT": 126,
+        "RIDER": 624
+      },
+      "replay_complete": true,
+      "replay_frames": 901,
+      "replay_metadata_sha256": "fd08517f68b07f807965eadc2c647fb949add433ae5f79432cf3db514cd12cee",
+      "direct_child_cpu_s": 47.487696,
+      "direct_child_wall_s": 48.974511915999756,
+      "complete_waited_tree_cpu_s": 48.957998,
+      "complete_waited_tree_wall_s": 50.425959375003,
+      "cost_scope": "Direct child is contained in complete waited tree; do not sum overlapping costs"
+    },
+    "nominal_v13": {
+      "status": "completed",
+      "passed": true,
+      "source_commit": "422afe1fcb77e4d5baddbdd53f7c5e1bf1ae6db5",
+      "entry_mode": "nominal",
+      "rider": "v13",
+      "startup_profile": "board_mount_fade_20ms_sim_v1",
+      "rider_control_profile": "board_relative_yaw_hold_v1",
+      "report": "walking_prepared_2000_v1/nominal/runs/v13/report.json",
+      "report_sha256": "6c5b4fc35f810a3535b6abb5b6a2e23ce45cb0c6e0f800249d54967b3c0f5546",
+      "manifest_sha256": "a8b4d8303063218b160fdb202a093eddc8ac5fb127a6d44f9184b42fba0b5fed",
+      "review_sha256": "e3d5457c8d464de77afb9ffcadcc892cdd81c7722a29298a05b28487dec12d54",
+      "protocol": "board_aware_cpp_board_relative_yaw_hold_v1",
+      "button_mode": "auto",
+      "review_verification": "PASS",
+      "review_classification": "FULL_DECLARED_PROFILE_PASS",
+      "trace_sha256": "de02c0580bee319cf872a1c198e2aea78f8af6033a60dbbe1435dcbaeec8e35c",
+      "confirmed_at_s": 2.5200000000000005,
+      "riding_at_s": 3.0200000000000005,
+      "armed_at_s": 3.3600000000000003,
+      "time_origin": "Seconds since first Mount inference unless explicitly labeled control index",
+      "post_inference_horizon_s": 15.0,
+      "riding_retention_s": 11.98,
+      "armed_retention_s": 11.64,
+      "final_physical_dwell_s": 11.979999999999833,
+      "peak_abs_yaw_error_during_riding_rad": 0.043955087661743164,
+      "final_yaw_error_rad": -0.01617908477783203,
+      "peak_abs_yaw_command_during_riding_rad_s": 0.039609458297491074,
+      "accepted_confirmation_eligible": true,
+      "contact_lost_after_goal": false,
+      "stability_lost_after_goal": false,
+      "joint_limit_samples": 0,
+      "saturation_samples": 0,
+      "safety_samples": 750,
+      "peak_torque_fraction": 0.8790438175201416,
+      "physical_verdict": "PASS",
+      "guard_verdict": "PASS",
+      "combined_verdict": "PASS",
+      "strict_physical_accepted_trials": 1,
+      "proxy_ready_trials": 1,
+      "terminations": {},
+      "control_steps": 900,
+      "physics_steps": 4500,
+      "inference_calls": {
+        "MOUNT": 126,
+        "RIDER": 624
+      },
+      "replay_complete": true,
+      "replay_frames": 901,
+      "replay_metadata_sha256": "8bea2a7d650c4d4822d6c68eec8369d24d2b4a478a0ed1c08cb63de00389e9f6",
+      "direct_child_cpu_s": 48.319514,
+      "direct_child_wall_s": 52.64427254199836,
+      "complete_waited_tree_cpu_s": 49.805581,
+      "complete_waited_tree_wall_s": 54.218459834002715,
+      "cost_scope": "Direct child is contained in complete waited tree; do not sum overlapping costs"
+    }
+  },
+  "historical_source26_evidence": {
+    "source_commit": "26c032b37e3112d6793a0992af1e09b2053c1730",
+    "scope": "Historical separate protocol evidence, not outcomes for source422 or new725-control walking profile",
+    "nominal_cases": {
+      "neutral_v6": {
+        "passed": false,
+        "protocol": "board_aware_cpp_fade20ms_sim_handoff_v1",
+        "rider_control_profile": "nominal_neutral",
+        "confirmed_at_s": 2.5200000000000005,
+        "riding_at_s": 3.0200000000000005,
+        "armed_at_s": 3.3600000000000003,
+        "last_post_inference_s": 15.0,
+        "final_physical_dwell_s": 0.0,
+        "contact_lost_after_goal": false,
+        "stability_lost_after_goal": true,
+        "joint_limit_samples": 0,
+        "saturation_samples": 0,
+        "safety_samples": 750,
+        "control_steps_attempted": 900,
+        "physics_steps_attempted": 4500,
+        "first_physical_loss_s": 8.32,
+        "first_failed_predicates": [
+          "yaw"
+        ],
+        "peak_abs_yaw_after_goal": 0.10996627807617188,
+        "final_yaw_error_rad": -0.10890817642211914,
+        "peak_abs_effective_yaw_command": 0.0,
+        "recorded_network_calls": {
+          "MOUNT": 126,
+          "RIDER": 624
+        },
+        "replay_frames": 901,
+        "replay_capture_complete": true,
+        "entry_mode": "nominal",
+        "seed": 10,
+        "clock": "seconds after first mounting-policy inference",
+        "riding_observed_s": 11.98,
+        "armed_riding_observed_s": 11.64,
+        "rider_retention_requirement_met": true,
+        "source_records": {
+          "report": {
+            "artifact": "board_yaw_hold_nominal_2000_v1/neutral/runs/v6/report.json",
+            "sha256": "a2d3ff44df0ec908617f2e5af6f4f24b9b0799b7e1962594887a6c869e3a788a"
+          },
+          "manifest": {
+            "artifact": "board_yaw_hold_nominal_2000_v1/neutral/runs/v6/manifest.json",
+            "sha256": "f327fe5ed9e8d672af18040df4c170056f6d276c8c8e08752dca6f75cdf8292f"
+          },
+          "review": {
+            "artifact": "board_yaw_hold_nominal_2000_v1/neutral_v6/review.json",
+            "sha256": "8e6515e4e417e1605c1af1ed31bc4574bec3c8dcb694976aac08b9b4de8e02f4"
+          }
+        }
+      },
+      "yaw_hold_v6": {
+        "passed": true,
+        "protocol": "board_aware_cpp_board_relative_yaw_hold_v1",
+        "rider_control_profile": "board_relative_yaw_hold_v1",
+        "confirmed_at_s": 2.5200000000000005,
+        "riding_at_s": 3.0200000000000005,
+        "armed_at_s": 3.3600000000000003,
+        "last_post_inference_s": 15.0,
+        "final_physical_dwell_s": 11.979999999999833,
+        "contact_lost_after_goal": false,
+        "stability_lost_after_goal": false,
+        "joint_limit_samples": 0,
+        "saturation_samples": 0,
+        "safety_samples": 750,
+        "control_steps_attempted": 900,
+        "physics_steps_attempted": 4500,
+        "first_physical_loss_s": null,
+        "first_failed_predicates": [],
+        "peak_abs_yaw_after_goal": 0.020070314407348633,
+        "final_yaw_error_rad": -0.014860153198242188,
+        "peak_abs_effective_yaw_command": 0.02855445258319378,
+        "recorded_network_calls": {
+          "MOUNT": 126,
+          "RIDER": 624
+        },
+        "replay_frames": 901,
+        "replay_capture_complete": true,
+        "entry_mode": "nominal",
+        "seed": 10,
+        "clock": "seconds after first mounting-policy inference",
+        "riding_observed_s": 11.98,
+        "armed_riding_observed_s": 11.64,
+        "rider_retention_requirement_met": true,
+        "source_records": {
+          "report": {
+            "artifact": "board_yaw_hold_nominal_2000_v1/yaw_hold/runs/v6/report.json",
+            "sha256": "836fd35b93f991734ff1b4276d70c266107984314722b92d903bc7098928945c"
+          },
+          "manifest": {
+            "artifact": "board_yaw_hold_nominal_2000_v1/yaw_hold/runs/v6/manifest.json",
+            "sha256": "60eb73c88f5880b3047463bf0e879f0532fe4afe070a9f0e7491db1bcee52e50"
+          },
+          "review": {
+            "artifact": "board_yaw_hold_nominal_2000_v1/yaw_hold_v6/review.json",
+            "sha256": "40a8d90383c761a814aeba0131a62c9a3d494f438443b31636137bd9adf1d26f"
+          }
+        }
+      },
+      "neutral_v13": {
+        "passed": false,
+        "protocol": "board_aware_cpp_fade20ms_sim_handoff_v1",
+        "rider_control_profile": "nominal_neutral",
+        "confirmed_at_s": 2.5200000000000005,
+        "riding_at_s": 3.0200000000000005,
+        "armed_at_s": 3.3600000000000003,
+        "last_post_inference_s": 15.0,
+        "final_physical_dwell_s": 0.0,
+        "contact_lost_after_goal": false,
+        "stability_lost_after_goal": true,
+        "joint_limit_samples": 0,
+        "saturation_samples": 0,
+        "safety_samples": 750,
+        "control_steps_attempted": 900,
+        "physics_steps_attempted": 4500,
+        "first_physical_loss_s": 5.72,
+        "first_failed_predicates": [
+          "yaw"
+        ],
+        "peak_abs_yaw_after_goal": 0.13287901878356934,
+        "final_yaw_error_rad": -0.1286180019378662,
+        "peak_abs_effective_yaw_command": 0.0,
+        "recorded_network_calls": {
+          "MOUNT": 126,
+          "RIDER": 624
+        },
+        "replay_frames": 901,
+        "replay_capture_complete": true,
+        "entry_mode": "nominal",
+        "seed": 10,
+        "clock": "seconds after first mounting-policy inference",
+        "riding_observed_s": 11.98,
+        "armed_riding_observed_s": 11.64,
+        "rider_retention_requirement_met": true,
+        "source_records": {
+          "report": {
+            "artifact": "board_yaw_hold_nominal_2000_v1/neutral/runs/v13/report.json",
+            "sha256": "ae92aa5253a2581bff5dde9f04c2eeec1d2e3134c61fbcc7c678d51d23a9b05c"
+          },
+          "manifest": {
+            "artifact": "board_yaw_hold_nominal_2000_v1/neutral/runs/v13/manifest.json",
+            "sha256": "19e216668400321f56e5d86f9a2d95a6174bafbdcfc45cb019e0a399cc15c13a"
+          },
+          "review": {
+            "artifact": "board_yaw_hold_nominal_2000_v1/neutral_v13/review.json",
+            "sha256": "eac0ab55198a08a22805cb02c2e1b52e001244d6b2467537ca47301b56103c1a"
+          }
+        }
+      },
+      "yaw_hold_v13": {
+        "passed": true,
+        "protocol": "board_aware_cpp_board_relative_yaw_hold_v1",
+        "rider_control_profile": "board_relative_yaw_hold_v1",
+        "confirmed_at_s": 2.5200000000000005,
+        "riding_at_s": 3.0200000000000005,
+        "armed_at_s": 3.3600000000000003,
+        "last_post_inference_s": 15.0,
+        "final_physical_dwell_s": 11.979999999999833,
+        "contact_lost_after_goal": false,
+        "stability_lost_after_goal": false,
+        "joint_limit_samples": 0,
+        "saturation_samples": 0,
+        "safety_samples": 750,
+        "control_steps_attempted": 900,
+        "physics_steps_attempted": 4500,
+        "first_physical_loss_s": null,
+        "first_failed_predicates": [],
+        "peak_abs_yaw_after_goal": 0.043955087661743164,
+        "final_yaw_error_rad": -0.01617908477783203,
+        "peak_abs_effective_yaw_command": 0.039609458297491074,
+        "recorded_network_calls": {
+          "MOUNT": 126,
+          "RIDER": 624
+        },
+        "replay_frames": 901,
+        "replay_capture_complete": true,
+        "entry_mode": "nominal",
+        "seed": 10,
+        "clock": "seconds after first mounting-policy inference",
+        "riding_observed_s": 11.98,
+        "armed_riding_observed_s": 11.64,
+        "rider_retention_requirement_met": true,
+        "source_records": {
+          "report": {
+            "artifact": "board_yaw_hold_nominal_2000_v1/yaw_hold/runs/v13/report.json",
+            "sha256": "3de0d8f9b1b2320f37199d7a3d0b8f86663791fd231483b1b710867abc0d8a48"
+          },
+          "manifest": {
+            "artifact": "board_yaw_hold_nominal_2000_v1/yaw_hold/runs/v13/manifest.json",
+            "sha256": "3096f06c5aaf4fb49ad83a1bef8d00882f70f4f9dfcee7c42e6e33cb682b918c"
+          },
+          "review": {
+            "artifact": "board_yaw_hold_nominal_2000_v1/yaw_hold_v13/review.json",
+            "sha256": "ca071d110622dca47c561c3b9cdf383d41ac75dae8946f45eb699067c6ad5b06"
+          }
+        }
+      }
+    },
+    "matched_nominal_prefixes": {
+      "v6": {
+        "source_record": {
+          "artifact": "board_yaw_hold_nominal_2000_v1/pair_v6.json",
+          "sha256": "4b72caa99a8fc2a824bf81024b791f00b088a119907a90d45c66ce67dd0a0c44"
+        },
+        "prefix_match": true,
+        "intervention_exposed": true,
+        "checks": {
+          "same_source_policy_rider_abi3_setup": true,
+          "complete_trace_prefix_exact": true,
+          "plant_and_model_prefix_exact": true,
+          "mount_and_rider_histories_exact": true,
+          "first_changed_command_pre_action_exact": true
+        },
+        "compared_controls": 319,
+        "compared_actor_rows": {
+          "mount": 126,
+          "rider": 43
+        },
+        "one_based_control_boundaries": {
+          "first_mount_inference": 151,
+          "fresh_L1_confirmation": 277,
+          "RIDING": 302,
+          "first_active_zero_correction": 319,
+          "first_nonzero_correction": 320
+        }
+      },
+      "v13": {
+        "source_record": {
+          "artifact": "board_yaw_hold_nominal_2000_v1/pair_v13.json",
+          "sha256": "07a4aae175af9602d55a6b95596df17ffa494dfa5322db983afe670e200745ec"
+        },
+        "prefix_match": true,
+        "intervention_exposed": true,
+        "checks": {
+          "same_source_policy_rider_abi3_setup": true,
+          "complete_trace_prefix_exact": true,
+          "plant_and_model_prefix_exact": true,
+          "mount_and_rider_histories_exact": true,
+          "first_changed_command_pre_action_exact": true
+        },
+        "compared_controls": 319,
+        "compared_actor_rows": {
+          "mount": 126,
+          "rider": 43
+        },
+        "one_based_control_boundaries": {
+          "first_mount_inference": 151,
+          "fresh_L1_confirmation": 277,
+          "RIDING": 302,
+          "first_active_zero_correction": 319,
+          "first_nonzero_correction": 320
+        }
+      }
+    },
+    "walking_650_cases": {
+      "yaw_walking_v6": {
+        "protocol": "board_aware_cpp_walking_board_relative_yaw_hold_v1",
+        "rider_control_profile": "board_relative_yaw_hold_v1",
+        "confirmed_at_s": null,
+        "riding_at_s": null,
+        "armed_at_s": null,
+        "last_post_inference_s": 15.0,
+        "joint_limit_samples": 0,
+        "saturation_samples": 0,
+        "safety_samples": 750,
+        "control_steps_attempted": 1400,
+        "physics_steps_attempted": 7000,
+        "peak_torque_fraction": 0.9472925066947937,
+        "contact_lost_after_goal": false,
+        "stability_lost_after_goal": false,
+        "status": "failed",
+        "error": "ValueError('native termination or physical joint limit')",
+        "passed": false,
+        "entry_mode": "walking",
+        "seed": 10,
+        "riding_observed_s": 0.0,
+        "physical_mount_passed": true,
+        "readiness_passed": false,
+        "physical_completion_time_s": 2.600000000000002,
+        "recorded_network_calls": {
+          "WALK": 350,
+          "MOUNT": 750,
+          "RIDER": 0
+        },
+        "preparation_controls": 650,
+        "preparation_final_75_standing": true,
+        "preparation_saturation_pass": true,
+        "source_records": {
+          "report": {
+            "artifact": "board_yaw_hold_walking_2000_v1/runs/v6/report.json",
+            "sha256": "31071cfb74bd9e4886c26872f393d9f13ff48d866382c9050741e2d7e4e72ea3"
+          },
+          "manifest": {
+            "artifact": "board_yaw_hold_walking_2000_v1/runs/v6/manifest.json",
+            "sha256": "29de3f951c3bd6e49db2d111ff622ab66f91797dc0bc42b5456522f19761d7cf"
+          },
+          "execution": {
+            "artifact": "board_yaw_hold_walking_2000_v1/v6_supervisor.stdout.json",
+            "sha256": "902649d241a2982d2b644ff2a8409444e5919b588eafc96eb91d0fdd52390ff8"
+          }
+        }
+      },
+      "yaw_walking_v13": {
+        "passed": null,
+        "status": "SKIPPED_AFTER_V6_FAILURE",
+        "reason": "Parent reported v13 execution not selected after v6 failed before handoff",
+        "report": null
+      }
+    },
+    "source_records": {
+      "nominal_summary": {
+        "artifact": "board_yaw_hold_nominal_2000_v1/summary.json",
+        "sha256": "f49e647973641b1ed9850475833a118ac835de4b453cd3d04b8d4117c62f4a07"
+      },
+      "nominal_artifact_manifest": {
+        "artifact": "board_yaw_hold_nominal_2000_v1/artifact_manifest.json",
+        "sha256": "83e4cb6dbfab5818e7690c91e5a18d78ff9cbe13a6ffa5e802c8843cb359796e"
+      },
+      "walking": {
+        "v6_report": {
+          "artifact": "board_yaw_hold_walking_2000_v1/runs/v6/report.json",
+          "sha256": "31071cfb74bd9e4886c26872f393d9f13ff48d866382c9050741e2d7e4e72ea3"
+        },
+        "selected_registration": {
+          "artifact": "board_yaw_hold_walking_2000_v1/registration.selected.json",
+          "sha256": "d4aebc2f8cc1d90b708946eca2f4479f1f22c006aad98040da76d51683acd741"
+        }
+      }
+    }
+  },
+  "source_records": {
+    "previous_compact_evidence": {
+      "artifact": "final_release_evidence_preparation_v1/qualification.json",
+      "sha256": "f4a7430ca0abf0efa4fbe480da39ae90962dd4109482e51ca075a1e23dace5ab"
+    },
+    "walking_prepared_source": {
+      "artifact": "walking_prepared_source_preparation/manifest.json",
+      "sha256": "eb5743d7ec65071c4cb805eb76c2a639215ba3c281359211cee5d240a54321e8"
+    },
+    "current_batch_summary": {
+      "artifact": "walking_prepared_2000_v1/summary.json",
+      "sha256": "cc29bf87cc76c2e78e10ade5624eae1804c441cab40db34305fd16fe8699a527"
+    },
+    "current_batch_artifact_manifest": {
+      "artifact": "walking_prepared_2000_v1/artifact_manifest.json",
+      "sha256": "ea94d7ea7e054856baf955738d3ad69cc6d82ca11e43ffbe68be7cae83606ba0",
+      "file_count": 141
+    }
+  },
+  "video": {
+    "path": "walking_v6.mp4",
+    "sha256": "7c0e974afaa34443b892512bd4e4160156a06cbb937614afff21c8b6dd57919f",
+    "bytes": 926294,
+    "source_case": "walking_v6",
+    "source_report_sha256": "67cc0bfbd8124717d2d3e69a0996559877bd69bd8003505f121782e62cd57c81",
+    "frames": 1476,
+    "duration_s": 29.52,
+    "width": 854,
+    "height": 720,
+    "fps": 50,
+    "source": "Saved complete simulation replay; no NN or physics execution for rendering",
+    "scope": "Neutral walking-mode prefix near board with software button events; not directional approach/navigation, connected gamepad, or physical robot",
+    "caption": "Export-time candidate/unaudited caption preserved; current qualification table is authoritative"
+  },
+  "current_batch": {
+    "completed_cases": 4,
+    "passed_cases": 4,
+    "attempts_per_case": 1,
+    "retries": 0,
+    "direct_child_cpu_s": 240.629057,
+    "complete_waited_tree_cpu_s": 247.039132,
+    "complete_waited_tree_wall_s_sum_sequential_cases": 256.9258227510072,
+    "cost_scope": "Direct child totals are contained in complete waited tree totals; do not add overlapping costs. Cumulative campaign ledger is maintained outside this compact evidence."
+  }
+}
