@@ -209,6 +209,9 @@ if SPLIT:
       "board_side_creep": 0.0,
       "board_heading_hold": 0.0,
     })
+  if "-Steer-Grip-" in TASK:
+    # Grip only: the charge on a deck foot that carries under 4 N.
+    REWARD_WEIGHTS["deck_foot_unloaded"] = -2.0
 else:
   REWARD_WEIGHTS = {
     "feet_on_deck": 0.5 if RIDE else 1.0,
@@ -312,7 +315,10 @@ out = [
     " against the floor. |\n"
     "| `Mjlab-SkateSplit-Steer-Back-Pupper-v3` | Steer ridden backward (0 to"
     " -0.3 m/s), straight only: no carves, the heading hold on. Steer's reward"
-    " weights. A separate policy from the forward ride. |\n\n"
+    " weights. A separate policy from the forward ride. |\n"
+    "| `Mjlab-SkateSplit-Steer-Grip-Pupper-v3` | Steer Slope plus a charge on"
+    " a deck foot that carries under 4 N, the load it drops to before it"
+    " scuffs along the deck. |\n\n"
     "Train a stance's balance task before its ride task.\n"
   ),
   code(
@@ -326,6 +332,7 @@ out = [
     "#   Mjlab-SkateSplit-Steer-Long-Pupper-v3  split: steer for long rides\n"
     "#   Mjlab-SkateSplit-Steer-Slope-Pupper-v3  split: steer Long on slopes\n"
     "#   Mjlab-SkateSplit-Steer-Back-Pupper-v3  split: steer backward, straight\n"
+    "#   Mjlab-SkateSplit-Steer-Grip-Pupper-v3  split: steer Slope, loaded deck feet\n"
     'TASK = "Mjlab-Skate-Balance-Pupper-v3"\n'
     "NUM_ENVS = 4096  # halve it if you hit GPU OOM\n"
     "ITERATIONS = 1500\n"

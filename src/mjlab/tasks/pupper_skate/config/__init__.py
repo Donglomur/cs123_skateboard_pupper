@@ -8,6 +8,7 @@ from mjlab.tasks.pupper_skate.pupper_skate_split_env_cfg import (
   pupper_skate_split_back_env_cfg,
   pupper_skate_split_balance_env_cfg,
   pupper_skate_split_course_env_cfg,
+  pupper_skate_split_grip_env_cfg,
   pupper_skate_split_ride_env_cfg,
   pupper_skate_split_steer_env_cfg,
 )
@@ -81,6 +82,14 @@ register_mjlab_task(
   task_id="Mjlab-SkateSplit-Steer-Back-Pupper-v3",
   env_cfg=pupper_skate_split_back_env_cfg(),
   play_env_cfg=pupper_skate_split_back_env_cfg(play=True),
+  rl_cfg=_skate_runner_cfg(),
+  runner_cls=PupperOnPolicyRunner,
+)
+
+register_mjlab_task(
+  task_id="Mjlab-SkateSplit-Steer-Grip-Pupper-v3",
+  env_cfg=pupper_skate_split_grip_env_cfg(),
+  play_env_cfg=pupper_skate_split_grip_env_cfg(play=True),
   rl_cfg=_skate_runner_cfg(),
   runner_cls=PupperOnPolicyRunner,
 )

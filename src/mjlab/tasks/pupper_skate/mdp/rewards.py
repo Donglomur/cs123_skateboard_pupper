@@ -621,6 +621,26 @@ def deck_feet_slide(
   return torch.sum(torch.sum(torch.square(slip_xy), dim=-1) * in_contact, dim=1)
 
 
+def deck_foot_unloaded(
+  env: ManagerBasedRlEnv, sensor_name: str, min_load: float
+) -> torch.Tensor:
+  """Charge each deck foot for the share of ``min_load`` [N] it does not carry.
+
+  Per foot ``clamp((min_load - normal) / min_load, 0, 1)``, summed: 0 when
+  every foot carries at least ``min_load``, 1 per foot in the air. The normal
+  force is the size of the z part of the sensor's net force (world frame
+  under ``reduce="netforce"``); the deck's lean is a few degrees, so this is
+  the force along the deck normal to within a few percent. A foot off the deck
+  reads 0 N.
+  """
+  sensor: ContactSensor = env.scene[sensor_name]
+  force = sensor.data.force
+  assert force is not None
+  normal = force[..., 2].abs()
+  short = torch.clamp((min_load - normal) / min_load, 0.0, 1.0)
+  return torch.sum(short, dim=1)
+
+
 def push_stroke(
   env: ManagerBasedRlEnv,
   sensor_name: str,

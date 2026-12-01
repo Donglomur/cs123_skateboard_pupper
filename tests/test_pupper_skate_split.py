@@ -67,6 +67,8 @@ from mjlab.tasks.pupper_skate.pupper_skate_split_env_cfg import (
   DECK_BODY_FRICTION_RANGE,
   DECK_FEET_SLIDE_WEIGHT,
   DECK_FOOT_FRICTION_RANGE,
+  DECK_FOOT_MIN_LOAD,
+  DECK_FOOT_UNLOADED_WEIGHT,
   FLOOR_FOOT_FRICTION_RANGE,
   HOLD_BOARD_GAIN,
   SPLIT_CONTACT_CONE,
@@ -85,6 +87,7 @@ from mjlab.tasks.pupper_skate.pupper_skate_split_env_cfg import (
   pupper_skate_split_back_env_cfg,
   pupper_skate_split_balance_env_cfg,
   pupper_skate_split_course_env_cfg,
+  pupper_skate_split_grip_env_cfg,
   pupper_skate_split_ride_env_cfg,
   pupper_skate_split_steer_env_cfg,
 )
@@ -3126,3 +3129,77 @@ def test_board_heading_hold_is_unchanged_for_forward_commands():
     * (command[:, 0] >= 0.1).float()
   )
   assert torch.equal(reward, old)
+
+
+##
+# Steer Grip: Slope plus a charge on a deck foot that loses its load.
+##
+
+GRIP_TASK = "Mjlab-SkateSplit-Steer-Grip-Pupper-v3"
+
+
+def _fake_deck_load_env(normal: list[float]) -> Any:
+  """One env whose two deck feet push ``normal`` [N] along z."""
+  force = torch.tensor([[[0.3, -0.2, n] for n in normal]])
+  found = torch.tensor([[1.0 if n != 0.0 else 0.0 for n in normal]])
+  data = SimpleNamespace(found=found, force=force)
+  return SimpleNamespace(scene={"deck_feet": SimpleNamespace(data=data)}, device="cpu")
+
+
+def _unloaded(normal: list[float], min_load: float = 4.0) -> float:
+  env = _fake_deck_load_env(normal)
+  return mdp.deck_foot_unloaded(env, "deck_feet", min_load).item()
+
+
+def test_deck_foot_unloaded_charges_the_missing_share_of_the_load():
+  assert _unloaded([4.0, 4.0]) == pytest.approx(0.0)
+  assert _unloaded([6.0, 12.0]) == pytest.approx(0.0)
+  assert _unloaded([2.0, 4.0]) == pytest.approx(0.5)
+  assert _unloaded([0.0, 8.0]) == pytest.approx(1.0)
+  assert _unloaded([0.0, 0.0]) == pytest.approx(2.0)
+
+
+def test_deck_foot_unloaded_reads_the_size_of_the_normal_force():
+  # The net force's sign along z depends on which body is the primary; a
+  # downward 2 N load costs as an upward one does.
+  assert _unloaded([-2.0, -8.0]) == pytest.approx(0.5)
+
+
+def test_grip_constants():
+  assert DECK_FOOT_MIN_LOAD == 4.0
+  assert DECK_FOOT_UNLOADED_WEIGHT == -2.0
+
+
+def test_grip_task_is_slope_plus_the_unloaded_deck_foot_charge():
+  for play in (False, True):
+    grip = pupper_skate_split_grip_env_cfg(play=play)
+    slope = pupper_skate_split_course_env_cfg(play=play, slope=True)
+    term = grip.rewards["deck_foot_unloaded"]
+    assert term.func is mdp.deck_foot_unloaded
+    assert term.weight == -2.0
+    assert term.params == {"sensor_name": "deck_feet_contact", "min_load": 4.0}
+    assert set(grip.rewards) == set(slope.rewards) | {"deck_foot_unloaded"}
+    for name, other in slope.rewards.items():
+      assert grip.rewards[name] == other, name
+    assert grip.terminations == slope.terminations
+    assert grip.events == slope.events
+    assert grip.episode_length_s == slope.episode_length_s
+
+
+def test_only_the_grip_task_charges_an_unloaded_deck_foot():
+  for play in (False, True):
+    # Built after a Grip config, so a shared rewards dict would show.
+    pupper_skate_split_grip_env_cfg(play=play)
+    for cfg in (
+      pupper_skate_split_steer_env_cfg(play=play),
+      pupper_skate_split_course_env_cfg(play=play),
+      pupper_skate_split_course_env_cfg(play=play, slope=True),
+      pupper_skate_split_back_env_cfg(play=play),
+      pupper_skate_split_ride_env_cfg(play=play),
+      pupper_skate_split_balance_env_cfg(play=play),
+    ):
+      assert "deck_foot_unloaded" not in cfg.rewards
+
+
+def test_grip_task_is_registered():
+  assert GRIP_TASK in list_tasks()

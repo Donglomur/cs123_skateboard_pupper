@@ -31,6 +31,7 @@ from .rewards import (  # noqa: F401
   board_yaw_rate_l2,
   contact_count,
   deck_feet_slide,
+  deck_foot_unloaded,
   deck_roll_l2,
   feet_slide,
   foot_height_over,

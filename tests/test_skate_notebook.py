@@ -16,6 +16,7 @@ from mjlab.tasks.pupper_skate.pupper_skate_split_env_cfg import (
   pupper_skate_split_back_env_cfg,
   pupper_skate_split_balance_env_cfg,
   pupper_skate_split_course_env_cfg,
+  pupper_skate_split_grip_env_cfg,
   pupper_skate_split_ride_env_cfg,
   pupper_skate_split_steer_env_cfg,
 )
@@ -249,3 +250,53 @@ def test_notebook_offers_the_back_task():
   assert set(weights) == set(rewards)
   for name, weight in weights.items():
     assert weight == pytest.approx(rewards[name].weight), name
+
+
+def test_notebook_offers_the_grip_task():
+  grip = "Mjlab-SkateSplit-Steer-Grip-Pupper-v3"
+  settings = [c for c in _code_cells() if "NUM_ENVS = " in c]
+  assert len(settings) == 1
+  assert f"#   {grip}" in settings[0]
+  assert f"| `{grip}` |" in NOTEBOOK.read_text()
+  # The grip task trains on the steer table plus the unloaded deck foot, and
+  # the table covers every term at the env's weight.
+  scope: dict = {"TASK": grip}
+  exec(_reward_weights_cell(), scope)
+  weights = scope["REWARD_WEIGHTS"]
+  rewards = pupper_skate_split_grip_env_cfg().rewards
+  assert set(weights) == set(rewards)
+  for name, weight in weights.items():
+    assert weight == pytest.approx(rewards[name].weight), name
+  assert weights["deck_foot_unloaded"] == -2.0
+
+
+def test_grip_trains_the_unloaded_deck_foot_at_minus_2():
+  # The train cell's own loop, on the registered Grip cfg.
+  train = [c for c in _code_cells() if "launch_training(" in c]
+  assert len(train) == 1
+  lines = train[0].splitlines()
+  start = lines.index("for name, weight in REWARD_WEIGHTS.items():")
+  apply = "\n".join(lines[start : start + 3])
+  grip = "Mjlab-SkateSplit-Steer-Grip-Pupper-v3"
+  scope: dict = {"TASK": grip, "env_cfg": load_env_cfg(grip)}
+  exec(_reward_weights_cell(), scope)
+  exec(apply, scope)
+  term = scope["env_cfg"].rewards["deck_foot_unloaded"]
+  assert term.func is mdp.deck_foot_unloaded
+  assert term.weight == -2.0
+
+
+@pytest.mark.parametrize(
+  "task",
+  (
+    *TASKS,
+    "Mjlab-SkateSplit-Steer-Pupper-v3",
+    "Mjlab-SkateSplit-Steer-Long-Pupper-v3",
+    "Mjlab-SkateSplit-Steer-Slope-Pupper-v3",
+    "Mjlab-SkateSplit-Steer-Back-Pupper-v3",
+  ),
+)
+def test_only_the_grip_table_carries_the_unloaded_deck_foot(task):
+  scope: dict = {"TASK": task}
+  exec(_reward_weights_cell(), scope)
+  assert "deck_foot_unloaded" not in scope["REWARD_WEIGHTS"]

@@ -219,6 +219,14 @@ COURSE_SLOPE_FLAT_SHARE = 0.3
 # asked for -0.2 m/s moved the board at -0.02 and reset ten times in 10 s. The
 # speed range is the forward export clip's, mirrored; 0 keeps standing still.
 BACK_SPEED_RANGE: tuple[float, float] = (-0.3, 0.0)
+# Steer Grip: Slope plus a charge on a deck foot that loses its load. The Long
+# and Slope runs still crept, and charging the creep rate harder did not help:
+# the policy cannot sense where it stands along the deck. This charges the
+# cause the ratchet note above records (the deck foot dropping to 1 to 2 N
+# while one right foot pushes alone). Per deck foot, the missing share of
+# DECK_FOOT_MIN_LOAD, 0 to 1.
+DECK_FOOT_MIN_LOAD = 4.0
+DECK_FOOT_UNLOADED_WEIGHT = -2.0
 
 # Split tasks: strict friction on the contacts. MuJoCo's soft contacts let a
 # loaded foot slip slowly under a steady sideways load; real grip tape holds.
@@ -998,4 +1006,19 @@ def pupper_skate_split_back_env_cfg(play: bool = False) -> ManagerBasedRlEnvCfg:
     twist.ranges, lin_vel_x=BACK_SPEED_RANGE, ang_vel_z=(-clip, clip)
   )
   twist.rel_straight_envs = 1.0
+  return cfg
+
+
+def pupper_skate_split_grip_env_cfg(play: bool = False) -> ManagerBasedRlEnvCfg:
+  """Steer Slope plus a charge on a deck foot that loses its load.
+
+  ``deck_foot_unloaded`` reads the deck feet's own contact sensor (the one
+  ``feet_on_deck`` counts). Everything else is the Slope task's.
+  """
+  cfg = pupper_skate_split_course_env_cfg(play=play, slope=True)
+  cfg.rewards["deck_foot_unloaded"] = RewardTermCfg(
+    func=mdp.deck_foot_unloaded,
+    weight=DECK_FOOT_UNLOADED_WEIGHT,
+    params={"sensor_name": "deck_feet_contact", "min_load": DECK_FOOT_MIN_LOAD},
+  )
   return cfg
