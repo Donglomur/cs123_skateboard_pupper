@@ -1,0 +1,518 @@
+# Course plan: long rides, slopes, reset, backward (steer v15, v16)
+
+> **For agentic workers:** REQUIRED SUB-SKILL: use
+> superpowers:subagent-driven-development to implement this plan task by task.
+> Steps use checkbox (`- [ ]`) syntax for tracking.
+
+Written 2026-11-30 for Demo Day 2026-12-03. Sim only until a policy passes;
+nothing here moves the robot. Robot-side changes are proposals that Ethan
+applies himself.
+
+**Goal:** Pupper stays on the board for a whole demo ride, can ride a gentle
+ramp up and down, and is easy to restart after an e-stop.
+
+**Architecture:** two new training tasks built on the steer task, both resumed
+from steer v10 (the policy Ethan found best on the robot, 2026-11-30). `Long`
+changes only what keeps the deck feet in place over long rides. `Slope` is
+`Long` plus a per-env slope, modelled by tilting gravity, so the scene, the
+observation layout and the exported contract do not change. The steer task
+itself is untouched, so its results stay comparable. Docs and config fixes that
+need no training land first.
+
+**Tech stack:** mjlab (MuJoCo Warp), rsl_rl, Colab (training), `uv` on the Mac
+(CPU evaluation only).
+
+## What Ethan asked for and what each gets
+
+| Ask (2026-11-30) | Answer in this plan |
+| --- | --- |
+| Falls off on long rides (feet creep along the deck, under 30 s on the robot) | Task 1 (ride-length guidance now), Tasks 2 to 5 (`Long`, steer v15) |
+| A course with slopes, no ramp built yet | Tasks 3 to 6 (`Slope`, steer v16) and a ramp build sheet from the angles that pass |
+| Easy reset after the gamepad e-stop | Task 1 (procedure now, plus a config-only "split hold" proposal) |
+| v10 as the voice default | Task 1 |
+| Backward gait | Task 7, a stretch run started only after v15 and v16 are training |
+| Tight turns for an obstacle course | Not attempted: the board, not the policy, sets the turn radius |
+
+## What the investigation found (steer v10, sim, 2026-11-30)
+
+Full text, tables and file:line evidence: `FINDINGS.md` in the old session's
+job folder (copied into `.superpowers/sdd/PLAN_COURSE/FINDINGS.md` in Task 1).
+
+- **Long rides.** 60 s at 0.3 m/s, 16 boards, x3 drag: no resets, but the deck
+  feet creep along the deck at up to 0.122 cm/s. The worst board is at 7.19 cm
+  of the 8 cm limit at 60 s. Training episodes are 20 s, `board_creep` charges
+  full cost only from 2 cm/s, and the policy cannot see the board. The robot
+  falls in under 30 s, so the real creep is several times faster than sim's.
+- **Slopes.** v10 as it is: 3 degrees up holds 0.25 to 0.27 of 0.3 m/s; 6
+  degrees up stalls; 3 degrees down at 0.3 loses the board sideways after 6 to
+  7 s; 3 degrees down at zero command holds. Per-env gravity works by replacing
+  `wp_model.opt.gravity` with one vector per world and tilting the robot's
+  `gravity_vec_w` to match.
+- **Backward.** v10 at -0.2 m/s barely moves and loses the deck in about 3 s. A
+  backward ride is a new push gait.
+- **Reset.** Square already eases the legs to the split pose over 2 s and then
+  fades the policy in over 2 s. Nothing holds the pose in between.
+
+## Design
+
+`Long` (task `Mjlab-SkateSplit-Steer-Long-Pupper-v3`), three changes:
+
+1. Episodes of 40 s, not 20, so the state the robot falls from is trained.
+2. `board_creep` at full cost from 0.5 cm/s, not 2. At 0.1 cm/s it then costs
+   0.2 a step instead of 0.05.
+3. Deck-foot grip drawn from 0.3 to 1.4, not 0.5 to 1.4. The robot creeps
+   faster than sim, and lower grip tape friction is the simplest cause. This
+   widens a range; it does not tune to one value.
+
+`deck_feet_slide` stays at steer's -2 (v7 tried -20 and lost right carves).
+
+`Slope` (task `Mjlab-SkateSplit-Steer-Slope-Pupper-v3`) is `Long` plus a
+startup event that gives each env its own slope: pitch -5 to +5 degrees along
+world x (positive is uphill for a board facing +x), a cross slope of up to 1
+degree, and 30% of envs flat. Play configs are flat unless a tool pins a slope.
+
+Gravity tilt models a uniform slope. It does not model the kink where a ramp
+meets the floor, so the ramp sheet asks for feathered edges and a run-up.
+
+## Pass bars (set before training)
+
+All at 0.3 m/s unless stated, 16 boards, seeds 0 to 2, hard-floor ranges, the
+exported `_max0.3_policy.json`.
+
+Both policies:
+
+| Bar | Check | v10 today |
+| --- | --- | --- |
+| L1 | 60 s ride, x3 drag: 0 resets, worst deck slide at most 4.0 cm | 0 resets, 7.19 cm (seed 0) |
+| L2 | Ride audit: every row v10 passes still passes | `policies/split_steer_v10_audit.txt` |
+| L3 | Gait report at stick 0, ±0.15, ±0.3, ±0.5: at least 22 of 23 runs pass | 22 of 23 |
+| L4 | 25 s drift, mean size at most 35 cm | 29.0 cm |
+
+Slope policy only (20 s rides, x3 drag):
+
+| Bar | Slope, command | Pass |
+| --- | --- | --- |
+| S1 | +3 degrees, 0.3 | at least 0.27 m/s, 0 resets |
+| S2 | +5 degrees, 0.3 | at least 0.20 m/s, at most 1 reset in 48 |
+| S3 | -3 degrees, 0.3 | at most 0.40 m/s, 0 resets |
+| S4 | -5 degrees, 0.15 | at most 0.35 m/s, at most 1 reset in 48 |
+| S5 | -3 and -5 degrees, 0 (10 s) | within 0.05 m/s of still, 0 resets |
+
+A policy that passes is exported as a hardware candidate. One that misses is
+not exported unless Ethan asks for a provisional file. No bar is moved after
+training.
+
+## Global constraints
+
+- Sim only. No robot motion. Nothing is written under
+  `~/claude/cs123/pupper/pupper_gait_deploy` (read-only mirror).
+- One simulation at a time on the Mac, one per shell call, always
+  `FORCE_CPU=1 uv run ...`. Never bare `python`, never `make check`.
+- 88 columns, 2-space indent, tests are plain functions.
+- Before each commit: `uv run ruff format`, `uv run ruff check --fix`,
+  `uv run ty check`, and the test files named in the task.
+- Commits: `<type>: <description>`, authored by Ethan's git config as it is, no
+  co-author or tool attribution lines.
+- Public repo: no W&B entity name, keys, robot IP, passwords or home-directory
+  paths in any committed file. Scan the diff before pushing.
+- Push only with `git push team HEAD:main`. Never push to `origin`. No history
+  rewrites.
+- Train to the full iteration count. Keep carpet and floor ranges wide.
+- The steer task (`Mjlab-SkateSplit-Steer-Pupper-v3`), the split ride, balance
+  and the centred tasks do not change behaviour. Existing tests pass unchanged.
+- SDD workspace: `.superpowers/sdd/PLAN_COURSE/` (git-ignored). Scratch files
+  go there, never `/tmp`.
+
+---
+
+## Task 1: fixes that need no training (docs and voice default)
+
+**Files:**
+- Modify: `skateboard/HARDWARE_TEST.md` (the "Deploy" paragraph, about line 29)
+- Modify: `skateboard/DEMO_PREP.md` (new sections)
+- Modify: `gemini_pupper/skate/skate.yaml`, `gemini_pupper/skate/DEMO.md`,
+  `gemini_pupper/robot/test_tools.py`
+- Create: `.superpowers/sdd/PLAN_COURSE/FINDINGS.md` (copy, not committed)
+
+- [ ] **Step 1:** copy the findings into the workspace:
+  `mkdir -p .superpowers/sdd/PLAN_COURSE && cp ~/.claude/jobs/bc321137/tmp/course/FINDINGS.md .superpowers/sdd/PLAN_COURSE/`
+- [ ] **Step 2:** in `HARDWARE_TEST.md` replace the wrong install command
+  (`python3 download_policy.py --file <file> --output policies/test_policy.json`
+  and `./deploy.sh`) with the one verified on the robot on 2026-11-30:
+
+  ```
+  cd ~/pupper_gait_deploy
+  cp <file> policies/test_policy.json
+  ./deploy.sh
+  ```
+
+  Say that `download_policy.py --file` is for W&B runs, and that the policy
+  files are in `~/gemini_pupper/skate/policies/` on the robot after a
+  `git pull`. Drop the sentence "The robot-side commands have not yet been run
+  with a skate policy." Leave the `--validate-only` mentions alone.
+- [ ] **Step 3:** add to `DEMO_PREP.md` a section "Ride length": by gamepad,
+  ride at most 10 s at a time, then stick to zero and check the left feet; if
+  they have moved more than about 2 cm along the deck, e-stop, lift and
+  re-place. State why (feet creep toward the nose; the robot fell in under 30 s
+  on 2026-11-30; sim shows the same creep, slower) and that voice already caps
+  one command at 5 s and a queue at 10 s.
+- [ ] **Step 4:** add to `DEMO_PREP.md` a section "Reset after an e-stop" with
+  two parts, both taken from FINDINGS section 4:
+  - *Today, no change:* options button releases the e-stop; hold Pupper in the
+    air off the board, untangle roughly, press square; the legs reach the
+    split pose at 2 s and the policy is fully on at 4 s, so place Pupper on the
+    board inside the first 2 s.
+  - *Proposal, not applied (needs Ethan and a TA's OK):* triangle as a "split
+    hold". Give the exact four `neural_controller` parameters from FINDINGS
+    (`init_kps` 5.5, `init_duration: 5.0`, `fade_in_duration: 1000000.0`,
+    `model_path` the same `test_policy.json`), that it is edited in the
+    robot's own `~/pupper_gait_deploy/config.yaml` and needs a relaunch, the
+    flow (e-stop, hold Pupper, triangle, wait 5 s, place on the board, square),
+    that triangle then no longer walks, and every risk FINDINGS lists.
+- [ ] **Step 5:** voice default. In `gemini_pupper/skate/skate.yaml` set
+  `policy: steer_v10`; update the three `tested:` strings (v6, v10 and v13 all
+  ran by gamepad on the robot on 2026-11-30; Ethan judged v10 best; v10 fell
+  off within 30 s on long rides). Update `gemini_pupper/robot/test_tools.py`
+  where it checks that the repo's `skate.yaml` selects `steer_v6` and its file
+  (about lines 1505 to 1507) to `steer_v10` and
+  `policies/split_steer_v10_max0.3_policy.json`. Leave the synthetic specs in
+  that file that use `steer_v6` as a made-up catalogue entry. Update
+  `gemini_pupper/skate/DEMO.md` wherever it says v6 is the current default.
+- [ ] **Step 6:** run the Gemini Pupper desk checks the way
+  `gemini_pupper/skate/DEMO.md` says to and report the pass count (629 before
+  this task).
+- [ ] **Step 7:** commit: `docs: correct the deploy command, add ride length and reset; v10 as voice default`
+
+## Task 2: the Long task
+
+**Files:**
+- Modify: `src/mjlab/tasks/pupper_skate/pupper_skate_split_env_cfg.py`
+- Modify: `src/mjlab/tasks/pupper_skate/config/__init__.py`
+- Modify: `skateboard/tools/make_notebook.py` (task list in the config cell and
+  the task table), then regenerate `notebooks/CS123_Pupper_Skate.ipynb`
+- Test: `tests/test_pupper_skate_split.py`, `tests/test_skate_notebook.py`
+
+**Interfaces, produces:**
+- `COURSE_EPISODE_LENGTH_S = 40.0`
+- `COURSE_BOARD_CREEP_CAP = 0.005`
+- `COURSE_DECK_FOOT_FRICTION_RANGE: tuple[float, float] = (0.3, 1.4)`
+- `pupper_skate_split_course_env_cfg(play: bool = False, slope: bool = False) -> ManagerBasedRlEnvCfg`
+- Task id `Mjlab-SkateSplit-Steer-Long-Pupper-v3`. The name keeps `-Steer-` so
+  the notebook's reward table gives it steer's weights.
+
+- [ ] **Step 1: failing tests** in `tests/test_pupper_skate_split.py`:
+
+  ```python
+  def test_course_long_changes_only_the_creep_settings():
+    for play in (False, True):
+      steer = pupper_skate_split_steer_env_cfg(play=play)
+      long = pupper_skate_split_course_env_cfg(play=play)
+      assert long.rewards["board_creep"].params["rate_cap"] == 0.005
+      assert steer.rewards["board_creep"].params["rate_cap"] == BOARD_CREEP_CAP
+      grip = long.events["deck_foot_friction"].params["ranges"]
+      assert grip == (0.3, 1.4)
+      assert steer.events["deck_foot_friction"].params["ranges"] == (0.5, 1.4)
+      assert "slope_gravity" not in long.events
+      assert set(long.rewards) == set(steer.rewards)
+      for name, term in steer.rewards.items():
+        assert long.rewards[name].weight == term.weight
+      assert set(long.terminations) == set(steer.terminations)
+    assert pupper_skate_split_course_env_cfg().episode_length_s == 40.0
+    assert pupper_skate_split_steer_env_cfg().episode_length_s == 20.0
+    # Play keeps the base play config's unlimited episodes.
+    assert (
+      pupper_skate_split_course_env_cfg(play=True).episode_length_s
+      == pupper_skate_split_steer_env_cfg(play=True).episode_length_s
+    )
+
+
+  def test_course_tasks_are_registered():
+    from mjlab.tasks.registry import list_tasks
+
+    assert "Mjlab-SkateSplit-Steer-Long-Pupper-v3" in list_tasks()
+  ```
+
+  Use the registry accessor the other tests in this file already use if it is
+  not `list_tasks`; keep imports at the top of the file as the repo style asks.
+- [ ] **Step 2:** run `FORCE_CPU=1 uv run pytest tests/test_pupper_skate_split.py -k course -x`; expect an ImportError.
+- [ ] **Step 3: implement.** Add the three constants after
+  `STEER_DECK_FEET_SLIDE_WEIGHT`, with a comment giving the reason for each
+  (the Design section above and the 60 s numbers). Add after the steer config:
+
+  ```python
+  def pupper_skate_split_course_env_cfg(
+    play: bool = False, slope: bool = False
+  ) -> ManagerBasedRlEnvCfg:
+    """The steer task for long rides, and with ``slope`` for ramps."""
+    cfg = pupper_skate_split_steer_env_cfg(play=play)
+    if not play:
+      cfg.episode_length_s = COURSE_EPISODE_LENGTH_S
+    creep = cfg.rewards["board_creep"]
+    creep.params = {**creep.params, "rate_cap": COURSE_BOARD_CREEP_CAP}
+    grip = cfg.events["deck_foot_friction"]
+    grip.params = {**grip.params, "ranges": COURSE_DECK_FOOT_FRICTION_RANGE}
+    return cfg
+  ```
+
+  (`slope` is used in Task 3.) Register the task in `config/__init__.py` next
+  to the steer task, same `rl_cfg` and `runner_cls`.
+- [ ] **Step 4:** in `make_notebook.py` add the Long line to the "Pick one"
+  comment and the task table; regenerate the notebook with the command at the
+  top of `make_notebook.py`; update `tests/test_skate_notebook.py` if it pins
+  the task list.
+- [ ] **Step 5:** run `FORCE_CPU=1 uv run pytest tests/test_pupper_skate_split.py tests/test_skate_notebook.py`; all pass.
+- [ ] **Step 6:** commit: `feat: add the steer Long task for long rides`
+
+## Task 3: the slope event and the Slope task
+
+**Files:**
+- Modify: `src/mjlab/tasks/pupper_skate/mdp/events.py` (new `slope_gravity`),
+  `src/mjlab/tasks/pupper_skate/mdp/__init__.py` (export it)
+- Modify: `src/mjlab/tasks/pupper_skate/pupper_skate_split_env_cfg.py`,
+  `src/mjlab/tasks/pupper_skate/config/__init__.py`,
+  `skateboard/tools/make_notebook.py` and the regenerated notebook
+- Test: `tests/test_pupper_skate_split.py`
+
+**Interfaces, produces:**
+- `mdp.slope_gravity(env, env_ids, pitch_range_deg: tuple[float, float], cross_range_deg: tuple[float, float] = (0.0, 0.0), flat_share: float = 0.0, asset_cfg: SceneEntityCfg = _ROBOT) -> None`,
+  a `mode="startup"` event. It also sets `env.skate_slope_pitch_rad`, a
+  `(num_envs,)` tensor, for tools.
+- `COURSE_SLOPE_PITCH_RANGE_DEG = (-5.0, 5.0)`,
+  `COURSE_SLOPE_CROSS_RANGE_DEG = (-1.0, 1.0)`, `COURSE_SLOPE_FLAT_SHARE = 0.3`
+- Task id `Mjlab-SkateSplit-Steer-Slope-Pupper-v3` =
+  `pupper_skate_split_course_env_cfg(slope=True)`.
+
+Reference: the working scratch probe
+`.superpowers/sdd/PLAN_COURSE/slope_probe.py` (copy it from
+`~/.claude/jobs/bc321137/tmp/course/slope_probe.py`).
+
+- [ ] **Step 1: failing tests.** Build envs the way the existing steer tests in
+  this file do (find the helper they use to make a small play env).
+
+  ```python
+  def test_slope_gravity_tilts_gravity_per_env():
+    # Pinned +5 degrees: gravity pulls along -x in every world, and the
+    # robot's own gravity vector matches; the board's does not move.
+    env = _course_env(pitch=(5.0, 5.0))
+    g = env.sim.wp_model.opt.gravity.numpy()
+    assert g.shape == (env.num_envs, 3)
+    np.testing.assert_allclose(g[:, 0], -9.81 * math.sin(math.radians(5)), atol=1e-4)
+    np.testing.assert_allclose(g[:, 2], -9.81 * math.cos(math.radians(5)), atol=1e-4)
+    unit = env.scene["robot"].data.gravity_vec_w.cpu().numpy()
+    np.testing.assert_allclose(unit, g / 9.81, atol=1e-5)
+    board = env.scene["board"].data.gravity_vec_w.cpu().numpy()
+    np.testing.assert_allclose(board, [[0.0, 0.0, -1.0]] * env.num_envs)
+    env.close()
+
+
+  def test_slope_gravity_flat_share_and_zero_range_are_flat():
+    for kwargs in ({"pitch": (0.0, 0.0)}, {"pitch": (5.0, 5.0), "flat_share": 1.0}):
+      env = _course_env(**kwargs)
+      g = env.sim.wp_model.opt.gravity.numpy()
+      np.testing.assert_allclose(g, [[0.0, 0.0, -9.81]] * env.num_envs, atol=1e-5)
+      env.close()
+
+
+  def test_a_free_board_rolls_downhill():
+    # Zero actions for 1 s: on +5 degrees the board rolls back (-x), on -5
+    # forward. Wheel drag pinned at nominal so the board is free to roll.
+    speeds = {}
+    for deg in (5.0, -5.0):
+      env = _course_env(pitch=(deg, deg), free_board=True)
+      for _ in range(50):
+        env.step(torch.zeros(env.num_envs, 12, device=env.device))
+      speeds[deg] = env.scene["board"].data.root_link_lin_vel_w[:, 0].mean().item()
+      env.close()
+    assert speeds[5.0] < speeds[-5.0]
+
+
+  def test_course_slope_task_draws_slopes_only_in_training():
+    train = pupper_skate_split_course_env_cfg(slope=True)
+    term = train.events["slope_gravity"]
+    assert term.mode == "startup"
+    assert term.params["pitch_range_deg"] == (-5.0, 5.0)
+    assert term.params["cross_range_deg"] == (-1.0, 1.0)
+    assert term.params["flat_share"] == 0.3
+    play = pupper_skate_split_course_env_cfg(play=True, slope=True)
+    assert play.events["slope_gravity"].params["pitch_range_deg"] == (0.0, 0.0)
+    assert play.events["slope_gravity"].params["cross_range_deg"] == (0.0, 0.0)
+  ```
+
+  `_course_env(pitch, flat_share=0.0, free_board=False)` is a helper you
+  write: a 4-env play config of the Slope task with the event's params
+  replaced, built on `get_test_device()`. If the feet hold the board in the
+  third test so the sign is not clear, compare instead the board's speed
+  against a flat env's over the same steps; say which you used.
+- [ ] **Step 2:** run them; expect failures on the missing names.
+- [ ] **Step 3: implement the event** in `mdp/events.py`:
+
+  ```python
+  def slope_gravity(
+    env: ManagerBasedRlEnv,
+    env_ids: torch.Tensor | None,
+    pitch_range_deg: tuple[float, float],
+    cross_range_deg: tuple[float, float] = (0.0, 0.0),
+    flat_share: float = 0.0,
+    asset_cfg: SceneEntityCfg = _ROBOT,
+  ) -> None:
+    """Give each env its own uniform slope by tilting gravity. Startup only.
+
+    A pitch of +p degrees is uphill for a board facing world +x: gravity
+    gains a -x part of g sin(p). The cross slope tilts it along y. A
+    ``flat_share`` of envs stay flat. The robot's gravity vector is tilted
+    to match, so its projected gravity reads what the IMU reads on a ramp.
+    The board's stays at the floor normal, so board terms still measure
+    against the floor. MuJoCo Warp reads ``opt.gravity`` per world, so the
+    model's one vector is replaced by one per env and the graph rebuilt.
+    """
+    del env_ids  # Every env, once.
+    n, device = env.num_envs, env.device
+    pitch = torch.deg2rad(sample_uniform(*pitch_range_deg, (n,), device))
+    cross = torch.deg2rad(sample_uniform(*cross_range_deg, (n,), device))
+    flat = torch.rand(n, device=device) < flat_share
+    pitch[flat], cross[flat] = 0.0, 0.0
+    x, y = -torch.sin(pitch), torch.sin(cross)
+    unit = torch.stack([x, y, -torch.sqrt(1.0 - x * x - y * y)], dim=1)
+    size = float(np.linalg.norm(env.sim.mj_model.opt.gravity))
+    old = env.sim.wp_model.opt.gravity
+    env.sim.wp_model.opt.gravity = wp.array(
+      (unit * size).cpu().numpy().astype(np.float32),
+      dtype=wp.vec3,
+      device=old.device,
+    )
+    env.sim.model.clear_cache()
+    env.sim.create_graph()
+    robot: Entity = env.scene[asset_cfg.name]
+    robot.data.gravity_vec_w[:] = unit
+    env.skate_slope_pitch_rad = pitch
+  ```
+
+  Add `import numpy as np` and `import warp as wp`. The rebuild calls
+  (`clear_cache`, `create_graph`) are the ones the probe used after the env
+  was built; check in `src/mjlab/sim/sim.py` and the event manager what is
+  right inside a startup event, and whether anything rewrites
+  `gravity_vec_w` or `opt.gravity` afterwards (a reset, `apply_wp_opt`). The
+  tests decide. If the ty checker objects to the new env attribute, keep the
+  pitch in `env.extras` or a module-level dict keyed by `id(env)` and say so.
+- [ ] **Step 4: config.** Add the three slope constants with a comment (FINDINGS
+  section 2: v10 holds 3 degrees up, stalls at 6; 5 is the top of what one run
+  might reach; the cross slope is the sideways part a board placed off the
+  fall line sees). In `pupper_skate_split_course_env_cfg`, before `return`:
+
+  ```python
+    if slope:
+      cfg.events["slope_gravity"] = EventTermCfg(
+        mode="startup",
+        func=mdp.slope_gravity,
+        params={
+          "pitch_range_deg": (0.0, 0.0) if play else COURSE_SLOPE_PITCH_RANGE_DEG,
+          "cross_range_deg": (0.0, 0.0) if play else COURSE_SLOPE_CROSS_RANGE_DEG,
+          "flat_share": COURSE_SLOPE_FLAT_SHARE,
+        },
+      )
+  ```
+
+  Register `Mjlab-SkateSplit-Steer-Slope-Pupper-v3`; add it to the notebook's
+  task list and table; regenerate the notebook.
+- [ ] **Step 5:** check every reward, termination and observation the Slope
+  task uses for a hidden "gravity is world -z" or "the floor is level"
+  assumption that tilted gravity breaks (FINDINGS names `fell_over`, `tilt`,
+  `board_tipped`, `base_too_low`). Report each term and whether it is right on
+  a slope; fix only what is wrong, with a test.
+- [ ] **Step 6:** run `FORCE_CPU=1 uv run pytest tests/test_pupper_skate_split.py tests/test_skate_notebook.py`; all pass, including every test that was there before.
+- [ ] **Step 7:** commit: `feat: add the steer Slope task with per-env slopes`
+
+## Task 4: tools that read slide and ride a slope
+
+**Files:**
+- Modify: `skateboard/tools/timed_ride.py`
+- Test: `tests/test_skate_timed_ride.py`
+
+**Interfaces, produces:** `timed_ride.py` gains
+- `--slope-deg X`: every env on a pitch of X degrees (cross slope 0), by adding
+  the `slope_gravity` event to the env config in `configure`; `slope_deg` in
+  the output (null without it).
+- Output fields `slide_cm_mean`, `slide_cm_abs_max` (the deck feet's fore-aft
+  slide at the end of the ride, from
+  `mjlab.tasks.pupper_skate.mdp.terminations.board_slide(raw)`, over the kept
+  envs), and `ride_m_per_s_end` (mean board speed along its heading over the
+  last 2 s of the ride, which is what the slope bars read; `m_per_s` is the
+  whole-ride mean and includes the push-off).
+- `--coast-s 0` must work.
+
+- [ ] **Step 1: failing tests** for a pure helper
+  `slide_stats(slide_cm: np.ndarray, keep: np.ndarray) -> dict` (mean and
+  largest size over kept envs; raises `ValueError` if none kept) and for
+  `configure_slope(env_cfg, slope_deg)` adding an event with
+  `pitch_range_deg == (X, X)`, `cross_range_deg == (0.0, 0.0)`,
+  `flat_share == 0.0`, and adding nothing for `None`. Write them in the style
+  of the existing tests in that file.
+- [ ] **Step 2:** run `FORCE_CPU=1 uv run pytest tests/test_skate_timed_ride.py`; the new tests fail.
+- [ ] **Step 3:** implement; update the module docstring.
+- [ ] **Step 4:** run the test file; all pass. Then one real run as a smoke
+  check (about 3 minutes):
+  `FORCE_CPU=1 uv run python skateboard/tools/timed_ride.py skateboard/policies/split_steer_v10_max0.3_policy.json --ride-s 20 --coast-s 0 --wheel-drag 3 --envs 4 --slope-deg 3`
+  Expected: `ride_m_per_s_end` near 0.25 to 0.27 and 0 resets (FINDINGS: 0.248
+  to 0.269). Report the JSON line.
+- [ ] **Step 5:** commit: `feat: timed ride reads deck slide and rides a slope`
+
+## Task 5: train v15 (Long) and v16 (Slope) (controller, Colab)
+
+- [ ] Final check of the branch: full test files of Tasks 2 to 4 pass; diff
+  scanned for secrets and home paths; `git push team HEAD:main`.
+- [ ] v10 baselines for the bars it has no number for yet, one sim at a time:
+  L1 on seeds 1 and 2, and S1 to S5 on seed 0. Record in the Results section.
+- [ ] Colab, Pro account (`authuser=1`), L4 preferred, never a CPU runtime.
+  Config cell: `TASK` the Long task, `ITERATIONS = 3000`, `RESUME_FROM` v10's
+  run path (run `74jsd4gb`; entity from the old job folder's
+  `resume_path.txt`, typed into the notebook only). Run all. Tell Ethan.
+- [ ] If a second GPU runtime is granted, start v16 the same way in a second
+  tab with the Slope task. If not, v16 starts when v15 ends.
+- [ ] Watch at 5, 10 and 15 minutes (crash state, episode length, task reward
+  terms, terminations), then every 30 minutes. For v16 the first check also
+  confirms the slope reached the GPU: episode length and
+  `Episode_Reward/track_board_velocity` should start below the Long run's.
+- [ ] When each ends: run id into `skateboard/policies/README.md`, download the
+  final `model_<N>.pt` and `policy.json` from W&B into the workspace,
+  disconnect and delete the runtime, close the tab.
+
+## Task 6: evaluate, decide, write up (controller)
+
+- [ ] For each policy run the bars above, one sim at a time: L1 (three seeds),
+  L2 (`ride_audit.py`), L3 (`gait_report.py`, the 23 runs of
+  `policies/split_steer_v10_gait.txt`), L4 (25 s `timed_ride.py`), and for v16
+  S1 to S5 with `--slope-deg`. Check per-board worst cases, not only means.
+- [ ] Add a "Results" section here with the tables, v10 beside each.
+- [ ] Pass: copy `split_steer_v15_*` / `split_steer_v16_*` (capped json,
+  checkpoint, audit and gait text) into `skateboard/policies/`, add README
+  rows, add the policies to `gemini_pupper/skate/skate.yaml` as "sim only", and
+  write the hardware order in `HARDWARE_TEST.md`. Miss: no export; say what
+  missed and ask Ethan.
+- [ ] Ramp build sheet in `DEMO_PREP.md` from the angles that passed: angle,
+  at least 40 cm wide (the right feet ride on it too), feathered edges (a 6 to
+  12 mm lip stops a 29 mm wheel), at least 1 m of flat run-up and run-out,
+  segments under 5 s, a spotter or stop block at the low end (the e-stop makes
+  the legs limp and the board has no brake), and that the kink between floor
+  and ramp was never simulated.
+- [ ] Final whole-branch review, one fix wave, push.
+
+## Task 7 (stretch): a backward policy
+
+Start only once v15 and v16 are training. It is a separate policy on its own
+button, so v10's forward ride is not touched. FINDINGS section 3 lists the
+edits: a `Back` task with `lin_vel_x` (-0.3, 0.0) and the export clip to match;
+`push_stride`, the `stance_target` clamp and the straight branch of
+`track_board_yaw_rate` reading the size of the speed command; carves off
+(the turn direction flips when rolling backward). Resume from v10, 3000
+iterations, and look at 1500: if the board does not move backward at 0.1 m/s
+or more by then, stop and report. The step-level plan for this task is written
+when it starts, from the code as it stands then.
+
+## Accounting
+
+- **Skipped:** tight turns (board limit); ramp transitions in sim (gravity
+  tilt only); the robot-side reset is a proposal, not a change.
+- **Assumed:** the robot's faster creep is lower deck grip (range widened, not
+  measured); a 5 degree top slope; v10, not v13, as the starting point.
+- **Issues:** the first run of any new policy on the robot needs a TA's OK;
+  per-env gravity on a GPU is only confirmed by the first Colab check.
