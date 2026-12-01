@@ -70,6 +70,10 @@ class BoardAwareMountRunnerCfg(MountRunnerCfg):
   """Owned run directory for atomic durable copies; no checkpoints are deleted."""
   board_mount_readiness_objective: dict | None = None
   """Explicit opt-in training recipe. No readiness coefficient is selected by default."""
+  allow_readiness_v1_migration: bool = False
+  """One explicit full-native v1 λ2 to first-event landing transition."""
+  readiness_checkpoint_sha256: str | None = None
+  """Expected bytes of the full native input, checked before loading parameters."""
 
 
 def board_aware_mount_runner_cfg(stage: str) -> BoardAwareMountRunnerCfg:
@@ -204,11 +208,30 @@ class BoardAwareMountOnPolicyRunner(MountOnPolicyRunner):
     )
 
     self._board_readiness = ReadinessObjectiveProvenance(
-      train_cfg.get("board_mount_readiness_objective")
+      train_cfg.get("board_mount_readiness_objective"),
+      allow_v1_migration=train_cfg.get("allow_readiness_v1_migration", False),
+      checkpoint_sha256=train_cfg.get("readiness_checkpoint_sha256"),
     )
-    validate_readiness_configuration(
+    from mjlab.tasks.pupper_skate.board_ground_landing import ground_landing_objective
+    from mjlab.tasks.pupper_skate.mdp.mount_ground_landing import (
+      validate_ground_landing_configuration,
+    )
+
+    validator = (
+      validate_ground_landing_configuration
+      if self._board_readiness.configured == ground_landing_objective()
+      else validate_readiness_configuration
+    )
+    validator(
       raw.cfg, self._board_readiness.configured, gamma=train_cfg["algorithm"]["gamma"]
     )
+    if self._board_readiness.configured == ground_landing_objective() and (
+      train_cfg.get("action_std") is not None
+      or train_cfg.get("learning_rate_override") is not None
+    ):
+      raise ValueError(
+        "Ground landing preserves the full native distribution and learning rate"
+      )
     if self._board_readiness.configured is not None and not train_cfg.get(
       "mount_training_contract"
     ):
@@ -321,6 +344,21 @@ class BoardAwareMountOnPolicyRunner(MountOnPolicyRunner):
     values = {**(infos or {}), **training_infos, **board_infos}
     # Write native weights first, then the durable copy before optional exports.
     MjlabOnPolicyRunner.save(self, path, values)
+    if board_infos.get(READINESS_KEY, {}).get("schema_version") == 2:
+      from mjlab.tasks.pupper_skate.board_ground_native_proof import native_state_proof
+
+      proof = native_state_proof(
+        training_state=board_infos["board_aware_training_state"],
+        readiness_state=board_infos[READINESS_KEY],
+        optimizer_state=self.alg.optimizer.state_dict(),
+        common_step_counter=self.env.unwrapped.common_step_counter,
+        native_iteration=self.current_learning_iteration,
+        checkpoint_sha256=hashlib.sha256(Path(path).read_bytes()).hexdigest(),
+      )
+      proof_path = Path(path).with_suffix(".proof.json")
+      temporary_proof = proof_path.with_suffix(".json.tmp")
+      temporary_proof.write_text(json.dumps(proof, indent=2) + "\n")
+      temporary_proof.replace(proof_path)
     if self._board_archive_dir is not None:
       directory = Path(self._board_archive_dir)
       directory.mkdir(parents=True, exist_ok=True)
@@ -346,6 +384,10 @@ class BoardAwareMountOnPolicyRunner(MountOnPolicyRunner):
     strict: bool = True,
     map_location: str | None = None,
   ) -> dict:
+    actual_sha = hashlib.sha256(Path(path).read_bytes()).hexdigest()
+    expected_sha = self._board_readiness.checkpoint_sha256
+    if expected_sha is not None and actual_sha != expected_sha:
+      raise ValueError("Native checkpoint SHA does not match pinned input")
     checkpoint = torch.load(path, map_location="cpu", weights_only=False)
     infos = checkpoint.get("infos")
     if not isinstance(infos, dict) or not _exact(
@@ -358,13 +400,31 @@ class BoardAwareMountOnPolicyRunner(MountOnPolicyRunner):
     partial = load_cfg is not None and not all(
       load_cfg.get(key, False) for key in ("actor", "critic", "optimizer", "iteration")
     )
-    readiness = self._board_readiness.prepare_load(infos, state, partial)
+    readiness = self._board_readiness.prepare_load(
+      infos, state, partial, actual_sha256=actual_sha
+    )
+    if (
+      self._board_readiness.configured is not None
+      and self._board_readiness.configured["version"]
+      != "physical_and_rider_readiness_v1"
+    ):
+      # Validate the already-deserialized native optimizer/counters without
+      # constructing a replacement optimizer or editing any checkpoint state.
+      from mjlab.tasks.pupper_skate.board_ground_native_proof import (
+        validate_optimizer_counters,
+      )
+
+      validate_optimizer_counters(
+        state,
+        checkpoint["optimizer_state_dict"],
+        infos.get("env_state", {}).get("common_step_counter"),
+      )
     loaded = super().load(path, load_cfg, strict, map_location)
     self._board_actor_updates = state["actor_updates_completed"]
     self._board_policy_stage = state["policy_stage"]
     self._board_updates_since_load = 0
     self._board_source_stage = state["policy_stage"]
-    self._board_source_sha = hashlib.sha256(Path(path).read_bytes()).hexdigest()
+    self._board_source_sha = actual_sha
     self._board_last_update_method = state["last_update_method"]
     self._board_bc_steps = state["bc_optimizer_steps_completed"]
     self._board_bc_steps_since_load = 0
@@ -383,6 +443,13 @@ class BoardAwareMountOnPolicyRunner(MountOnPolicyRunner):
       raise RuntimeError(
         "Board-aware learning requires a full training checkpoint load"
       )
+    if (
+      self._board_readiness.configured is not None
+      and self._board_readiness.configured["version"]
+      != "physical_and_rider_readiness_v1"
+      and self._board_readiness.loaded is None
+    ):
+      raise RuntimeError("Ground learning requires the selected full native load first")
     original = self.alg.update
 
     def counted_update():

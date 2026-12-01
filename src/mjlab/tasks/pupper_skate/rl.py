@@ -383,14 +383,37 @@ class MountOnPolicyRunner(PupperOnPolicyRunner):
       term = raw_cfg.terminations.get(objective["termination"])
       failure = raw_cfg.rewards.get("mount_failure")
       names = list(raw_cfg.terminations)
+      expected_tail = [objective["termination"], "mount_success"]
+      expected_failure = mount_failure
+      # Only the exact, independently validated v2 training adapter may add an
+      # incompatible landing terminal without charging a physical-failure cost.
+      from mjlab.tasks.pupper_skate.board_ground_landing import ground_landing_objective
+
+      if train_cfg.get("board_mount_readiness_objective") == ground_landing_objective():
+        from mjlab.tasks.pupper_skate.mdp.mount_ground_landing import (
+          physical_failure_cost,
+          validate_ground_landing_configuration,
+        )
+
+        validate_ground_landing_configuration(
+          raw_cfg,
+          train_cfg["board_mount_readiness_objective"],
+          gamma=train_cfg["algorithm"]["gamma"],
+        )
+        expected_tail = [
+          objective["termination"],
+          "incompatible_first_handoff",
+          "mount_success",
+        ]
+        expected_failure = physical_failure_cost
       if (
         term is None
         or term.func is not mount_joint_limit_violation
         or term.time_out
         or term.params
-        or names[-2:] != [objective["termination"], "mount_success"]
+        or names[-len(expected_tail) :] != expected_tail
         or failure is None
-        or failure.func is not mount_failure
+        or failure.func is not expected_failure
         or objective
         != mount_training_contract_metadata(objective["task_id"], float(failure.weight))
       ):

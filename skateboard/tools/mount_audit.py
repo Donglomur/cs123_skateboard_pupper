@@ -44,6 +44,11 @@ The board-* stages use the separately versioned board-aware feedback policy.
 Only board-floor-free evaluates a complete mount with a freely moving board.
 Fixed-board and partial-start results are curriculum diagnostics. Each board
 audit uses one declared starting stage, with no easier-start training mixture.
+
+--ground-landing-telemetry optionally records the first original physical and
+native-readiness eligible event, right-foot XY errors and their joint dwell.
+It also records later compatibility separately, without replacing the first
+event, changing audit acceptance, or installing training-only terminations.
 """
 
 from __future__ import annotations
@@ -128,6 +133,173 @@ def board_readiness_proxy(
 
 def _nullable(values: np.ndarray) -> list[float | None]:
   return [float(x) if np.isfinite(x) else None for x in values]
+
+
+class GroundLandingDiagnostics:
+  """Read-only first-episode landing diagnostics from existing true buffers.
+
+  These timers reproduce the training objective's original eligibility and
+  new foot intersection, independently of the audit's retention verdict and
+  selected rider-pose proxy. Later compatible samples never repair the first
+  event. No state here can terminate, reset, or control a simulated world.
+  """
+
+  def __init__(self, num_envs: int, step_dt: float, reset_stage: int):
+    from mjlab.tasks.pupper_skate.board_aware_objective import (
+      GUARD_DWELL_S as NATIVE_GUARD_DWELL_S,
+    )
+    from mjlab.tasks.pupper_skate.board_aware_objective import (
+      PHYSICAL_DWELL_S,
+    )
+    from mjlab.tasks.pupper_skate.board_ground_landing import (
+      FOOT_DWELL_S,
+      FOOT_MAX_NORM_M,
+      ground_landing_objective,
+    )
+
+    if num_envs < 1 or step_dt != 0.02 or reset_stage not in (0, 1, 2):
+      raise ValueError("Landing diagnostics require board-stage labels and 20 ms steps")
+    self.num_envs, self.step_dt = num_envs, step_dt
+    self.reset_stage = reset_stage
+    self.objective = ground_landing_objective()
+    self.physical_dwell_s, self.guard_dwell_s = PHYSICAL_DWELL_S, NATIVE_GUARD_DWELL_S
+    self.foot_dwell_s, self.foot_max_norm_m = FOOT_DWELL_S, FOOT_MAX_NORM_M
+    # Match the native float32 accumulators and their 1e-6 boundary tolerance.
+    self.stable_time = np.zeros(num_envs, dtype=np.float32)
+    self.guard_time = np.zeros(num_envs, dtype=np.float32)
+    self.foot_time = np.zeros(num_envs, dtype=np.float32)
+    self.max_foot_time = np.zeros(num_envs, dtype=np.float32)
+    self.samples = np.zeros(num_envs, dtype=int)
+    self.failure_veto_samples = np.zeros(num_envs, dtype=int)
+    self.nonfinite_foot_samples = np.zeros(num_envs, dtype=int)
+    self.later_eligible_samples = np.zeros(num_envs, dtype=int)
+    self.first_event: list[dict[str, Any] | None] = [None] * num_envs
+    self.later_compatible: list[dict[str, Any] | None] = [None] * num_envs
+    self.last_control_step = 0
+
+  def update(
+    self,
+    *,
+    control_step: int,
+    active: np.ndarray,
+    physical_stable: np.ndarray,
+    native_ready: np.ndarray,
+    current_failure: np.ndarray,
+    foot_xy_deck: np.ndarray,
+    errors_xy: np.ndarray,
+  ) -> None:
+    if type(control_step) is not int or control_step <= self.last_control_step:
+      raise ValueError(
+        "Landing telemetry requires one update per increasing control step"
+      )
+    active = np.asarray(active, dtype=bool)
+    stable = np.asarray(physical_stable, dtype=bool)
+    ready = np.asarray(native_ready, dtype=bool)
+    failure = np.asarray(current_failure, dtype=bool)
+    feet = np.asarray(foot_xy_deck)
+    errors = np.asarray(errors_xy)
+    if any(x.shape != (self.num_envs,) for x in (active, stable, ready, failure)) or (
+      feet.shape != (self.num_envs, 2, 2) or errors.shape != feet.shape
+    ):
+      raise ValueError("Landing telemetry requires FR/BR XY arrays for every world")
+    self.last_control_step = control_step
+    norms = np.linalg.norm(errors, axis=2)
+    finite = np.isfinite(feet).all(axis=(1, 2)) & np.isfinite(norms).all(axis=1)
+    safe = ~failure
+    foot_pass = (
+      stable & ready & safe & finite & (norms.max(axis=1) <= self.foot_max_norm_m)
+    )
+    for timer, passed in (
+      (self.stable_time, stable & safe),
+      (self.guard_time, ready & safe),
+      (self.foot_time, foot_pass),
+    ):
+      timer[active] = np.where(passed[active], timer[active] + self.step_dt, 0.0)
+    self.max_foot_time[active] = np.maximum(
+      self.max_foot_time[active], self.foot_time[active]
+    )
+    self.samples += active
+    self.failure_veto_samples += active & failure
+    self.nonfinite_foot_samples += active & ~finite
+    eligible = active & safe & (self.stable_time >= self.physical_dwell_s - 1e-6)
+    eligible &= self.guard_time >= self.guard_dwell_s - 1e-6
+    compatible = eligible & (self.foot_time >= self.foot_dwell_s - 1e-6)
+
+    def event(i: int) -> dict[str, Any]:
+      return {
+        "control_step": control_step,
+        "policy_time_s": control_step * self.step_dt,
+        "reset_stage": self.reset_stage,
+        "physical_dwell_s": float(self.stable_time[i]),
+        "native_readiness_dwell_s": float(self.guard_time[i]),
+        "foot_dwell_s": float(self.foot_time[i]),
+        "foot_xy_deck_m": [_nullable(row) for row in feet[i]],
+        "foot_xy_error_m": [_nullable(row) for row in errors[i]],
+        "foot_norm_error_m": _nullable(norms[i]),
+        "current_physical_stable": bool(stable[i]),
+        "current_native_readiness": bool(ready[i]),
+        "current_failure": bool(failure[i]),
+        "prior_native_failure_samples": int(self.failure_veto_samples[i]),
+        "native_episode_failure_free": bool(self.failure_veto_samples[i] == 0),
+        "compatible": bool(compatible[i]),
+      }
+
+    for i in np.flatnonzero(eligible):
+      if self.first_event[i] is None:
+        self.first_event[i] = event(i)
+      else:
+        self.later_eligible_samples[i] += 1
+        if compatible[i] and self.later_compatible[i] is None:
+          self.later_compatible[i] = event(i)
+
+  def summary(self, original_audit: dict[str, Any]) -> dict[str, Any]:
+    first = [event for event in self.first_event if event is not None]
+    compatible = sum(bool(event["compatible"]) for event in first)
+    trials = []
+    for i in range(self.num_envs):
+      trials.append(
+        {
+          "trial": i,
+          "reset_stage": self.reset_stage,
+          "samples": int(self.samples[i]),
+          "first_original_eligible_event": self.first_event[i],
+          "first_later_compatible_sample": self.later_compatible[i],
+          "later_original_eligible_samples": int(self.later_eligible_samples[i]),
+          "longest_foot_dwell_s": float(self.max_foot_time[i]),
+          "current_failure_veto_samples": int(self.failure_veto_samples[i]),
+          "nonfinite_foot_samples": int(self.nonfinite_foot_samples[i]),
+          "original_audit_retained_success": original_audit[
+            "retained_success_per_trial"
+          ][i],
+          "original_audit_strict_physical_accepted": original_audit[
+            "strict_physical_accepted_per_trial"
+          ][i],
+        }
+      )
+    return {
+      "schema_version": 1,
+      "scope": "first physical episode diagnostics; no rider handoff qualification",
+      "evaluation_criteria_changed": False,
+      "training_termination_installed": False,
+      "objective_reference": self.objective,
+      "frame": "articulated_deck_body",
+      "foot_order": ["FR", "BR"],
+      "target_runtime_cast": "native foot-buffer dtype (float32)",
+      "measurement_source": "existing true simulator buffers; no new observations or RNG",
+      "event_basis": "current-state native-equivalent physical 1.5 s and readiness 1 s, with current failure veto including measured joint limits, on the unchanged audit trajectory",
+      "prior_failure_caveat": "audit can continue after a joint-limit crossing that native training would terminate; each event records that history and is not native-episode qualification",
+      "audit_proxy_basis": "unchanged; may use a separately selected rider default pose",
+      "later_sample_basis": "first compatible eligible sample strictly after the first original event; does not revise that event",
+      "num_trials": self.num_envs,
+      "first_original_eligible_trials": len(first),
+      "compatible_first_event_trials": compatible,
+      "incompatible_first_event_trials": len(first) - compatible,
+      "no_original_eligible_event_trials": self.num_envs - len(first),
+      "later_compatible_trials": sum(
+        event is not None for event in self.later_compatible
+      ),
+      "per_trial": trials,
+    }
 
 
 class ReadinessDiagnostics:
@@ -608,6 +780,8 @@ class FirstEpisodeAudit:
 
 def configure_audit(cfg: Any) -> float:
   """Keep actual terminal state and observe persistence after goal completion."""
+  if "incompatible_first_handoff" in cfg.terminations:
+    raise ValueError("Original audit cannot activate training-only landing termination")
   dwell = float(cfg.terminations["mount_success"].params["dwell_s"])
   if not math.isfinite(dwell) or dwell <= 0:
     raise ValueError("mount success dwell must be finite and positive")
@@ -1339,6 +1513,7 @@ def run_audit(
   on_frame: Callable[[Any, FirstEpisodeAudit, int], bool] | None = None,
   nominal: bool = False,
   home_hold_seconds: float = 0.0,
+  ground_landing_telemetry: bool = False,
 ) -> dict[str, Any]:
   """Evaluate one batch; optional frame callback can stop a selected-trial video.
 
@@ -1348,6 +1523,8 @@ def run_audit(
   """
   if criterion not in ("physical", "combined"):
     raise ValueError("criterion must be physical or combined")
+  if ground_landing_telemetry and TASKS[stage] not in BOARD_AUDIT_STAGES:
+    raise ValueError("Ground landing telemetry requires a board-aware audit stage")
   protocol = entry_protocol(nominal, home_hold_seconds)
   if home_hold_seconds and stage in ("board-settle-fixed", "board-one-foot-fixed"):
     raise ValueError("Board-aware HOME entry diagnostic requires a floor-start stage")
@@ -1405,6 +1582,15 @@ def run_audit(
       require_support=board_context is not None,
       joint_names=tuple(robot.joint_names),
     )
+    landing_diagnostics = None
+    if ground_landing_telemetry:
+      from mjlab.tasks.pupper_skate.mdp.mount_ground_landing import ground_foot_errors
+      from mjlab.tasks.pupper_skate.mdp.mount_readiness import guard_ready
+
+      assert board_context is not None
+      landing_diagnostics = GroundLandingDiagnostics(
+        num_envs, raw.step_dt, board_context["reset_pose_stage"]
+      )
     stats.entry_protocol = protocol
     stats.failed |= warm_failed
     stats.finished |= warm_failed
@@ -1482,6 +1668,17 @@ def run_audit(
           ground_contacts=ground_contacts,
           proxy=proxy,
         )
+        if landing_diagnostics is not None:
+          feet = ground_foot_errors(raw)
+          landing_diagnostics.update(
+            control_step=step + 1,
+            active=~stats.finished,
+            physical_stable=stable,
+            native_ready=snapshot(guard_ready(raw, metrics)).astype(bool),
+            current_failure=failure | joint_limit,
+            foot_xy_deck=snapshot(feet["foot_xy_deck"]),
+            errors_xy=snapshot(feet["errors_xy"]),
+          )
         stats.update(
           stable=stable,
           proxy=proxy,
@@ -1507,6 +1704,8 @@ def run_audit(
           reset_finished_envs(raw, reset_ids)
     result = stats.summary(criterion)
     result["readiness_diagnostics"] = readiness_diagnostics.summary()
+    if landing_diagnostics is not None:
+      result["ground_landing_telemetry"] = landing_diagnostics.summary(result)
     result["entry_protocol"] = protocol
     result["readiness_guard_profile"] = (
       BOARD_GUARD_PROFILE if board_context is not None else LEGACY_GUARD_PROFILE
@@ -1552,6 +1751,11 @@ def main(argv: list[str] | None = None) -> int:
   parser.add_argument("--seed", default=0, type=int)
   parser.add_argument("--device", default="auto", help="auto, cpu, or cuda:N")
   parser.add_argument(
+    "--ground-landing-telemetry",
+    action="store_true",
+    help="board-only first-event foot diagnostics; audit verdicts remain unchanged",
+  )
+  parser.add_argument(
     "--nominal",
     action="store_true",
     help="diagnostic: remove startup physical and placement randomization; keep actor noise/latency",
@@ -1577,6 +1781,8 @@ def main(argv: list[str] | None = None) -> int:
   args = parser.parse_args(argv)
   if args.num_envs < 1:
     parser.error("--num-envs must be positive")
+  if args.ground_landing_telemetry and TASKS[args.stage] not in BOARD_AUDIT_STAGES:
+    parser.error("--ground-landing-telemetry requires a board-aware audit stage")
   if not math.isfinite(args.home_hold_seconds) or args.home_hold_seconds < 0:
     parser.error("--home-hold-seconds must be finite and nonnegative")
   for path in (args.policy, args.rider_policy):
@@ -1603,6 +1809,7 @@ def main(argv: list[str] | None = None) -> int:
     criterion=args.criterion,
     nominal=args.nominal,
     home_hold_seconds=args.home_hold_seconds,
+    ground_landing_telemetry=args.ground_landing_telemetry,
   )
   report: dict[str, Any] = {
     "task": TASKS[args.stage],

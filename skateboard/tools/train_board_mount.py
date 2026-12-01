@@ -36,6 +36,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
   parser.add_argument("--stage", choices=STAGES, required=True)
   parser.add_argument("--output-dir", type=Path, required=True)
   parser.add_argument("--checkpoint", type=Path)
+  parser.add_argument("--checkpoint-sha256")
   parser.add_argument("--checkpoint-archive-dir", type=Path)
   parser.add_argument("--iterations", type=int, default=500)
   parser.add_argument("--num-envs", type=int, default=2048)
@@ -46,6 +47,8 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
   parser.add_argument("--action-std", type=float)
   parser.add_argument("--learning-rate", type=float)
   parser.add_argument("--readiness-objective", action="store_true")
+  parser.add_argument("--ground-landing-objective", action="store_true")
+  parser.add_argument("--allow-readiness-v1-migration", action="store_true")
   parser.add_argument(
     "--readiness-pose-lambda",
     type=float,
@@ -56,6 +59,31 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
   modes.add_argument("--initialize-only", action="store_true")
   parser.add_argument("--from-scratch", action="store_true")
   args = parser.parse_args(argv)
+  if args.checkpoint_sha256 is not None and (
+    args.checkpoint is None
+    or re.fullmatch(r"[0-9a-f]{64}", args.checkpoint_sha256) is None
+  ):
+    parser.error("--checkpoint-sha256 requires a checkpoint and lowercase SHA256")
+  if args.allow_readiness_v1_migration and not (
+    args.ground_landing_objective and args.checkpoint_sha256
+  ):
+    parser.error(
+      "--allow-readiness-v1-migration requires ground objective and pinned SHA"
+    )
+  if args.ground_landing_objective and (
+    not args.readiness_objective
+    or args.readiness_pose_lambda != 2.0
+    or args.checkpoint is None
+    or args.checkpoint_sha256 is None
+    or args.initialize_only
+    or args.from_scratch
+    or args.action_std is not None
+    or args.learning_rate is not None
+  ):
+    parser.error(
+      "Ground landing requires readiness lambda 2 and SHA-pinned full native input; "
+      "fresh initialization and optimizer/distribution overrides are forbidden"
+    )
   if args.readiness_objective != (args.readiness_pose_lambda is not None):
     parser.error(
       "--readiness-objective and --readiness-pose-lambda are required together"
@@ -84,6 +112,10 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     args.checkpoint = args.checkpoint.resolve()
     if not args.checkpoint.is_file():
       parser.error("--checkpoint must name an existing exact file")
+    if args.checkpoint_sha256 is not None and (
+      hashlib.sha256(args.checkpoint.read_bytes()).hexdigest() != args.checkpoint_sha256
+    ):
+      parser.error("--checkpoint-sha256 does not match the input bytes")
   if (
     args.stage != "settle_fixed"
     and not args.checkpoint
@@ -148,18 +180,37 @@ def readiness_smoke_evidence(env, objective: dict, policy_steps: int) -> dict:
   """Check the installed live term without taking additional environment steps."""
   import torch
 
+  from mjlab.tasks.pupper_skate.board_ground_landing import ground_landing_objective
+  from mjlab.tasks.pupper_skate.mdp.mount_ground_landing import (
+    mount_ground_landing_success,
+    validate_ground_landing_configuration,
+  )
   from mjlab.tasks.pupper_skate.mdp.mount_readiness import (
     mount_readiness_success,
     validate_readiness_configuration,
   )
 
-  validate_readiness_configuration(env.cfg, objective, gamma=objective["gamma"])
+  is_ground = objective == ground_landing_objective()
+  validator = (
+    validate_ground_landing_configuration
+    if is_ground
+    else validate_readiness_configuration
+  )
+  validator(env.cfg, objective, gamma=objective["gamma"])
   term = env.termination_manager.get_term_cfg("mount_success").func
-  if not isinstance(term, mount_readiness_success) or policy_steps != 10:
+  expected_class = (
+    mount_ground_landing_success if is_ground else mount_readiness_success
+  )
+  if not isinstance(term, expected_class) or policy_steps != 10:
     raise RuntimeError(
       "Readiness smoke requires the live dual-dwell term and 10 controls"
     )
-  for timer in (term.stable_time, term.guard_time):
+  timers = (
+    (term.stable_time, term.guard_time, term.foot_time)
+    if is_ground
+    else (term.stable_time, term.guard_time)
+  )
+  for timer in timers:
     if timer.shape != (env.num_envs,) or not torch.isfinite(timer).all():
       raise RuntimeError("Readiness smoke found invalid live dwell timers")
   return {
@@ -167,6 +218,8 @@ def readiness_smoke_evidence(env, objective: dict, policy_steps: int) -> dict:
     "physical_dwell_s": objective["physical_dwell_s"],
     "guard_dwell_s": objective["guard_dwell_s"],
     "pose_lambda": objective["pose_lambda"],
+    "objective_version": objective["version"],
+    "foot_dwell_s": objective.get("ground_foot_dwell_s"),
     "num_envs": env.num_envs,
     "policy_steps": policy_steps,
     "ppo_updates": 0,
@@ -208,7 +261,15 @@ def main(argv: list[str] | None = None) -> None:
   cfg = TrainConfig.from_task(task)
   env_cfg, constraint = configure_training_constraints(cfg.env, task)
   readiness = None
-  if args.readiness_objective:
+  if args.ground_landing_objective:
+    from mjlab.tasks.pupper_skate.mdp.mount_ground_landing import (
+      configure_ground_landing_objective,
+    )
+
+    env_cfg, readiness = configure_ground_landing_objective(
+      env_cfg, gamma=cfg.agent.algorithm.gamma
+    )
+  elif args.readiness_objective:
     from mjlab.tasks.pupper_skate.mdp.mount_readiness import (
       configure_readiness_objective,
     )
@@ -232,6 +293,10 @@ def main(argv: list[str] | None = None) -> None:
   agent.mount_training_contract = constraint
   if readiness is not None:
     agent.board_mount_readiness_objective = readiness
+  if args.ground_landing_objective:
+    agent.allow_readiness_v1_migration = args.allow_readiness_v1_migration
+  if args.checkpoint_sha256 is not None:
+    agent.readiness_checkpoint_sha256 = args.checkpoint_sha256
   agent.checkpoint_archive_dir = (
     str(args.checkpoint_archive_dir) if args.checkpoint_archive_dir else None
   )
@@ -274,6 +339,13 @@ def main(argv: list[str] | None = None) -> None:
   }
   if readiness is not None:
     metadata["board_mount_readiness_objective"] = readiness
+  if args.ground_landing_objective:
+    metadata["objective_migration"] = {
+      "allow_readiness_v1_migration": args.allow_readiness_v1_migration,
+      "checkpoint_sha256_required": args.checkpoint_sha256,
+      "load_mode": "full_native_actor_critic_optimizer_iteration_normalizers",
+      "optimizer_and_distribution_overrides": False,
+    }
   write_json(output / "run.json", metadata)
   started, cpu_started = time.perf_counter(), time.process_time()
   env = None
@@ -349,6 +421,14 @@ def main(argv: list[str] | None = None) -> None:
       )
       if not checkpoints:
         raise RuntimeError("Training produced no native checkpoint")
+      if args.ground_landing_objective:
+        proof = json.loads(checkpoints[-1].with_suffix(".proof.json").read_text())
+        if (
+          proof["checkpoint_sha256"]
+          != hashlib.sha256(checkpoints[-1].read_bytes()).hexdigest()
+        ):
+          raise RuntimeError("Final native proof does not match saved checkpoint bytes")
+        metadata["final_native_state"] = proof
       run_export(
         task,
         ExportConfig(
