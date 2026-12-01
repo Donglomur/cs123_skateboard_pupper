@@ -507,15 +507,86 @@ Reference: the working scratch probe
 
 ## Task 7 (stretch): a backward policy
 
-Start only once v15 and v16 are training. It is a separate policy on its own
-button, so v10's forward ride is not touched. FINDINGS section 3 lists the
-edits: a `Back` task with `lin_vel_x` (-0.3, 0.0) and the export clip to match;
-`push_stride`, the `stance_target` clamp and the straight branch of
-`track_board_yaw_rate` reading the size of the speed command; carves off
-(the turn direction flips when rolling backward). Resume from v10, 3000
-iterations, and look at 1500: if the board does not move backward at 0.1 m/s
-or more by then, stop and report. The step-level plan for this task is written
-when it starts, from the code as it stands then.
+Started 2026-11-30 once v15 and v16 were training. It is a separate policy on
+its own file, so v10's forward ride is not touched. Backward only, straight
+only: no carves (the turn direction flips when rolling backward).
+
+**Files:**
+- Modify: `src/mjlab/tasks/pupper_skate/pupper_skate_split_env_cfg.py`,
+  `src/mjlab/tasks/pupper_skate/config/__init__.py`,
+  `src/mjlab/tasks/pupper_skate/mdp/rewards.py`,
+  `skateboard/tools/make_notebook.py` and the regenerated notebook
+- Test: `tests/test_pupper_skate_split.py`, `tests/test_skate_notebook.py`
+
+**Interfaces, produces:**
+- `BACK_SPEED_RANGE: tuple[float, float] = (-0.3, 0.0)`
+- `pupper_skate_split_back_env_cfg(play: bool = False) -> ManagerBasedRlEnvCfg`,
+  built on `pupper_skate_split_steer_env_cfg` (the task v10 was trained on, so
+  only the direction changes).
+- Task id `Mjlab-SkateSplit-Steer-Back-Pupper-v3` (`-Steer-` keeps the
+  notebook's steer weights).
+
+**What the Back config changes (and nothing else):**
+- `twist.ranges.lin_vel_x = BACK_SPEED_RANGE`.
+- No carves: every env rides straight (`rel_straight_envs = 1.0`,
+  `carve_range` left as it is). The yaw range (`ang_vel_z`) becomes
+  `(-STEER_HEADING_HOLD_CLIP, STEER_HEADING_HOLD_CLIP)` so the exported `wz`
+  clip admits only the heading hold's correction.
+- The exported `command_clip` for `vx` must come out as `[-0.3, 0.0]` (see
+  `command_clip_from_env` in `src/mjlab/tasks/pupper/export.py`; check how it
+  treats a range whose top is 0 and whose bottom is negative, and fix it there
+  only if it would export something else, without changing what any existing
+  task exports).
+
+**Reward gates that read the forward speed command** (FINDINGS section 3 lists
+them with old line numbers; find each by name): `push_stride`'s
+`command_threshold`, the clamp in `stance_target`, the straight branch of
+`track_board_yaw_rate` (`straight_min_speed`), and `board_heading_hold`'s
+`min_speed`. Each compares the signed speed command (dim 0) with a positive
+threshold, so a backward command never passes. Change each to compare the
+command's absolute value. For every command at or above 0 the result must be
+bit-for-bit what it was, so no existing task changes. `track_board_velocity`
+is already symmetric; do not touch it. The steer command's
+`yaw_min_speed` gate zeroes the carve under a positive speed; with every env
+straight it has nothing to zero, so leave it.
+
+- [ ] **Step 1: failing tests.**
+  - Config: the Back task's `lin_vel_x` is `(-0.3, 0.0)`; `rel_straight_envs`
+    is 1.0; `ang_vel_z` is `(-0.1, 0.1)`; its reward names, weights and
+    terminations equal the steer task's; the steer, Long and Slope configs are
+    unchanged; the task id is registered; the notebook offers it and gives it
+    the steer weights.
+  - Command: in a small Back env, after a resample every env's yaw command
+    before the heading hold is 0 and every speed command is in [-0.3, 0].
+  - Gates: for each of the four changed functions, a test that a command of
+    -0.2 m/s now passes the gate where +0.2 does (same output for mirrored
+    inputs where the function is otherwise symmetric, or simply non-zero where
+    it was zero), and a test that for commands 0.0, 0.05, 0.2 and 0.3 the
+    output equals the old expression's (compute the old expression in the
+    test).
+  - Export: exporting from a Back env gives `command_clip["vx"] == [-0.3, 0.0]`
+    (use the export helper the existing steer export test uses).
+- [ ] **Step 2:** run the new tests; they fail on the missing names.
+- [ ] **Step 3:** implement; register the task; add it to the notebook's task
+  list and table; regenerate the notebook.
+- [ ] **Step 4:** check that `skateboard/tools/timed_ride.py --task
+  Mjlab-SkateSplit-Steer-Back-Pupper-v3 --speed -0.2` runs (a 4-env, 5 s smoke
+  ride with the v10 policy; v10 is expected to barely move and may reset: the
+  point is that the tool and `fix_speed` accept a negative speed). Fix the
+  tools only if they refuse it. Report the JSON line.
+- [ ] **Step 5:** run `FORCE_CPU=1 uv run pytest tests/test_pupper_skate_split.py tests/test_skate_notebook.py tests/test_skate_timed_ride.py tests/test_skate_policy_loader.py`; all pass.
+- [ ] **Step 6:** commit: `feat: add the steer Back task for a backward ride`
+
+**Training (controller):** resume from v10 (`74jsd4gb`), 3000 iterations, on
+the first Colab GPU that frees up. At about 1500 iterations download the
+newest checkpoint and ride it at -0.2 m/s for 20 s: if the board is not moving
+backward at 0.1 m/s or more, stop the run and report.
+
+**Pass bar (set before training):** 16 boards, seeds 0 to 2, x3 drag, 20 s at
+-0.2 m/s: end speed at or below -0.15 m/s and at most 1 reset in 48; 10 s at 0
+command: 0 resets. A pass is exported as `split_back_v1_*` with `vx` clipped
+to [-0.3, 0]; on the robot it is its own `test_policy.json`, never mixed with
+the forward policy in one ride.
 
 ## Accounting
 
