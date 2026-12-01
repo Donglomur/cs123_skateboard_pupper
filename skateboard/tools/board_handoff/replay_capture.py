@@ -187,15 +187,13 @@ class ReplayCapture:
   def _read_states(self) -> dict[str, Any]:
     result = {}
     for name, source in _STATE_FIELDS.items():
-      array = self._copy_world(getattr(self._raw.sim.data, source), source)
-      # Empty CPU Warp vector arrays expose only their logical (world, 0)
-      # dimensions through TorchArray; recover the known trailing vector axis.
-      if (
-        name in ("mocap_pos", "mocap_quat")
-        and self._dimensions["nmocap"] == 0
-        and array.shape == (0,)
-      ):
-        array = array.reshape(self._shapes[name])
+      if name in ("mocap_pos", "mocap_quat") and self._dimensions["nmocap"] == 0:
+        # The compiled model has no mocap values. Avoid accessing empty CPU
+        # Warp vector/quaternion fields: TorchArray cannot wrap those dtypes.
+        # Positive mocap counts always read and validate the real live arrays.
+        array = self._np.empty(self._shapes[name], dtype=result["qpos"].dtype)
+      else:
+        array = self._copy_world(getattr(self._raw.sim.data, source), source)
       if array.shape != self._shapes[name] or array.dtype.kind != "f":
         raise ReplayCaptureError(f"unexpected live state shape/type: {name}")
       result[name] = array

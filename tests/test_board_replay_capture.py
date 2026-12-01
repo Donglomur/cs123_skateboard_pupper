@@ -392,8 +392,6 @@ class ReplayCaptureTests(unittest.TestCase):
       ("qpos", np.zeros((1, 32), np.float32)),
       ("qvel", np.zeros((1, 33), np.float32)),
       ("act", np.zeros((1, 1), np.float32)),
-      ("mocap_pos", np.zeros((1, 0, 2), np.float32)),
-      ("mocap_quat", np.zeros((1, 0, 3), np.float32)),
       ("time", np.zeros((1, 1), np.float32)),
     ):
       with self.subTest(field=name, shape=replacement.shape):
@@ -401,6 +399,38 @@ class ReplayCaptureTests(unittest.TestCase):
         getattr(raw.sim.data, name).value = replacement
         with self.assertRaises((ValueError, RuntimeError)):
           self.new_capture(raw)
+
+  def test_nonzero_mocap_shapes_are_required(self):
+    for name, replacement in (
+      ("mocap_pos", np.zeros((1, 1, 2), np.float32)),
+      ("mocap_pos", np.zeros((1, 0, 3), np.float32)),
+      ("mocap_quat", np.zeros((1, 1, 3), np.float32)),
+      ("mocap_quat", np.zeros((1, 0, 4), np.float32)),
+    ):
+      with self.subTest(field=name, shape=replacement.shape):
+        raw = fake_raw(nmocap=1)
+        getattr(raw.sim.data, name).value = replacement
+        with self.assertRaises(ValueError):
+          self.new_capture(raw)
+
+  def test_zero_mocap_does_not_read_unwrappable_fields(self):
+    class NoMocapRead(SimpleNamespace):
+      def __getattribute__(self, name):
+        if name in ("mocap_pos", "mocap_quat"):
+          raise AssertionError("empty Warp composite field must not be accessed")
+        return super().__getattribute__(name)
+
+    raw = fake_raw()
+    raw.sim.data = NoMocapRead(**vars(raw.sim.data))
+    _, directory, capture = self.new_capture(raw)
+    capture.capture(0, 0)
+    binding, _ = self.finish(capture, directory, [])
+    self.assertTrue(binding["capture_complete"])
+    with np.load(directory / "states.npz", allow_pickle=False) as states:
+      self.assertEqual(states["mocap_pos"].shape, (1, 0, 3))
+      self.assertEqual(states["mocap_quat"].shape, (1, 0, 4))
+      self.assertEqual(states["mocap_pos"].dtype, states["qpos"].dtype)
+      self.assertEqual(states["mocap_quat"].dtype, states["qpos"].dtype)
 
   def test_nonfinite_initial_state_is_rejected(self):
     for name in ("qpos", "qvel", "act", "mocap_pos", "mocap_quat", "time"):

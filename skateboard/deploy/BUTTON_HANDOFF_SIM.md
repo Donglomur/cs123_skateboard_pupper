@@ -196,8 +196,13 @@ The recording stores the initial pose and each completed 20 ms step, including
 the board's seven articulated joints, a private compiled model, and changes to
 the selected world's model fields. It adds memory and file-writing work within
 the same wall-time budget. It does not request new observations or change
-commands, policy history, or random sampling. Native confirmation that enabling
-recording preserves the trajectory remains part of the next authorized trial.
+commands, policy history, or random sampling. A native comparison with the explicitly untrained control preserved all 900
+startup/MOUNTING trace rows and all 810,000 actor-input bytes exactly. Its complete
+901-frame bundle includes all seven board joints. The first capture attempt
+failed before physics on empty mocap arrays; the recorder and live viewer now
+avoid unsupported empty-field access while still reading real nonzero fields.
+This verifies capture during the failed mounting attempt, not successful transfer
+or rider retention.
 
 After a recorded trial finishes, check and render its saved poses:
 
@@ -218,6 +223,7 @@ selected rider and trial result. A recorded failed trial remains labeled failed.
 The video is a pose replay, not a continuation checkpoint or new success audit.
 
 Older traces lack full board articulation and cannot be reconstructed by this
-command. Incomplete or mismatched recordings are refused. No complete native
-board-aware replay bundle or successful learned mount-to-rider video has been
-validated yet; the earlier scripted-mount video is a different experiment.
+command. Incomplete or mismatched recordings are refused. A complete native
+startup/MOUNTING bundle has been validated against the uncaptured run. A successful
+learned mount-to-rider video has not been established; the earlier scripted-mount
+video is a different experiment.

@@ -174,13 +174,12 @@ class LiveDisplay:
     }
     state = {}
     for name, shape in shapes.items():
-      value = self._copy(getattr(raw.sim.data, name)[0])
-      if (
-        not value.size
-        and name in ("mocap_pos", "mocap_quat")
-        and not self._model.nmocap
-      ):
-        value = value.reshape(shape)
+      if self._model.nmocap == 0 and name in ("mocap_pos", "mocap_quat"):
+        # Empty Warp vector arrays may fail in the CPU tensor bridge even on
+        # property access. No mocap coordinates exist to read in this model.
+        value = np.empty(shape, dtype=state["qpos"].dtype)
+      else:
+        value = self._copy(getattr(raw.sim.data, name)[0])
       if value.shape != shape:
         raise ValueError(f"incomplete display state: {name}")
       state[name] = value

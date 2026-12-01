@@ -33,6 +33,13 @@ class FakeRaw(types.SimpleNamespace):
     return super().__getattribute__(name)
 
 
+class PoisonedMocapData(types.SimpleNamespace):
+  def __getattribute__(self, name):
+    if name in ("mocap_pos", "mocap_quat"):
+      raise AssertionError(f"mocap property was accessed: {name}")
+    return super().__getattribute__(name)
+
+
 def fake_raw():
   model = types.SimpleNamespace(
     nq=33,
@@ -305,13 +312,54 @@ class LiveDisplayTests(unittest.TestCase):
     self.assertEqual(self.mj.viewports[-1], (0, 0, 1920, 1440))
     self.assertIn("Waiting for mount", self.mj.overlays[-1])
 
-  def test_empty_mocap_shape_is_normalized_without_losing_other_coordinates(self):
+  def test_zero_mocap_never_touches_poisoned_properties(self):
     self.raw.sim.mj_model.nmocap = 0
-    self.raw.sim.data.mocap_pos = np.empty((1, 0), np.float32)
-    self.raw.sim.data.mocap_quat = np.empty((1, 0), np.float32)
+    self.raw.sim.data = PoisonedMocapData(**vars(self.raw.sim.data))
+    before = {name: value.copy() for name, value in vars(self.raw.sim.data).items()}
     display = self.create()
+    display.update(self.raw, {"phase": "Waiting"})
     self.assertEqual(display._data.mocap_pos.shape, (0, 3))
     self.assertEqual(display._data.mocap_quat.shape, (0, 4))
+    for name in ("mocap_pos", "mocap_quat"):
+      self.assertEqual(display._state[name].dtype, self.raw.sim.data.qpos.dtype)
+    for name, previous in before.items():
+      np.testing.assert_array_equal(vars(self.raw.sim.data)[name], previous)
+    np.testing.assert_array_equal(display._data.qpos, before["qpos"][0])
+
+  def test_positive_mocap_copies_actual_updated_values_without_source_writes(self):
+    display = self.create()
+    self.raw.sim.data.mocap_pos[0, 0] = [0.7, -0.2, 0.5]
+    self.raw.sim.data.mocap_quat[0, 0] = [0.0, 1.0, 0.0, 0.0]
+    before = {name: value.copy() for name, value in vars(self.raw.sim.data).items()}
+    display.update(self.raw, {"phase": "Waiting"})
+    for name in ("mocap_pos", "mocap_quat"):
+      np.testing.assert_array_equal(getattr(display._data, name), before[name][0])
+      self.assertFalse(
+        np.shares_memory(display._state[name], vars(self.raw.sim.data)[name])
+      )
+    for name, previous in before.items():
+      np.testing.assert_array_equal(vars(self.raw.sim.data)[name], previous)
+
+  def test_positive_mocap_does_not_bypass_unreadable_properties(self):
+    self.raw.sim.data = PoisonedMocapData(**vars(self.raw.sim.data))
+    with self.assertRaisesRegex(AssertionError, "mocap property was accessed"):
+      self.create()
+
+  def test_positive_mocap_rejects_missing_coordinates_or_nonfinite_values(self):
+    for name, invalid in (
+      ("mocap_pos", np.empty((1, 0), np.float32)),
+      ("mocap_quat", np.empty((1, 0, 4), np.float32)),
+      ("mocap_pos", np.full((1, 1, 3), np.nan, np.float32)),
+      ("mocap_quat", np.full((1, 1, 4), np.inf, np.float32)),
+    ):
+      with self.subTest(name=name, shape=invalid.shape):
+        self.raw = fake_raw()
+        setattr(self.raw.sim.data, name, invalid)
+        before = {key: value.copy() for key, value in vars(self.raw.sim.data).items()}
+        with self.assertRaisesRegex(ValueError, "incomplete display state|finite"):
+          self.create()
+        for key, previous in before.items():
+          np.testing.assert_array_equal(vars(self.raw.sim.data)[key], previous)
 
   def test_quick_keyboard_tap_keeps_both_edges_and_final_heartbeat(self):
     display = self.create()
