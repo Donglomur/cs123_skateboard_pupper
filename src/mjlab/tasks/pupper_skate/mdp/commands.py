@@ -50,8 +50,10 @@ class SteerVelocityCommand(BoardHeadingHoldCommand):
   and a sign, positive with probability ``carve_left_share``. Then a
   ``rel_straight_envs`` share of envs get yaw 0 and keep their sampled speed
   (unlike ``rel_forward_envs``, which also lifts it to at least 0.3 m/s), and
-  so does any env whose speed command is under ``yaw_min_speed`` m/s: a board
-  that is not rolling cannot carve. Standing envs are zeroed by the parent.
+  so does any env whose speed command is under ``yaw_min_speed`` m/s in size,
+  either way: a board that is not rolling cannot carve. Standing envs are
+  zeroed by the parent. A carve's sign is the board's yaw about world z
+  whichever way the board rolls.
 
   A quiet yaw (0) is exactly the ride: the heading hold is on and the emitted
   yaw is its clipped correction toward the board's line. A carve is above the
@@ -74,7 +76,8 @@ class SteerVelocityCommand(BoardHeadingHoldCommand):
       straight = torch.rand(n, device=self.device) <= self.cfg.rel_straight_envs
       yaw[straight] = 0.0
     if self.cfg.yaw_min_speed > 0.0:
-      yaw[self.vel_command_b[env_ids, 0] < self.cfg.yaw_min_speed] = 0.0
+      speed = self.vel_command_b[env_ids, 0].abs()
+      yaw[speed < self.cfg.yaw_min_speed] = 0.0
     self.vel_command_b[env_ids, 2] = yaw
 
 
@@ -87,7 +90,7 @@ class SteerVelocityCommandCfg(BoardHeadingHoldCommandCfg):
   rel_straight_envs: float = 0.0
   """Fraction of envs given a zero yaw rate, their sampled speed kept."""
   yaw_min_speed: float = 0.0
-  """Forward speed command [m/s] under which the yaw rate is set to 0."""
+  """Speed command size [m/s], either way, under which the yaw rate is set to 0."""
 
   def build(self, env: ManagerBasedRlEnv) -> SteerVelocityCommand:
     return SteerVelocityCommand(self, env)

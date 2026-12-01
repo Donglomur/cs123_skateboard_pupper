@@ -13,6 +13,7 @@ from mjlab.tasks.pupper_skate.pupper_skate_env_cfg import (
   pupper_skate_ride_env_cfg,
 )
 from mjlab.tasks.pupper_skate.pupper_skate_split_env_cfg import (
+  pupper_skate_split_back_carve_env_cfg,
   pupper_skate_split_back_env_cfg,
   pupper_skate_split_balance_env_cfg,
   pupper_skate_split_course_env_cfg,
@@ -346,3 +347,24 @@ def test_notebook_offers_the_ramp_task():
   assert weights == steer["REWARD_WEIGHTS"]
   assert "deck_foot_unloaded" not in weights
   assert "board_progress" not in weights
+
+
+def test_notebook_offers_the_back_carve_task():
+  carve = "Mjlab-SkateSplit-Steer-Back-Carve-Pupper-v3"
+  settings = [c for c in _code_cells() if "NUM_ENVS = " in c]
+  assert len(settings) == 1
+  assert f"#   {carve}" in settings[0]
+  assert f"| `{carve}` |" in NOTEBOOK.read_text()
+  # The id contains -Steer-Back-, so it trains on the Back table, which covers
+  # every term at the env's weight.
+  scope: dict = {"TASK": carve}
+  exec(_reward_weights_cell(), scope)
+  weights = scope["REWARD_WEIGHTS"]
+  rewards = pupper_skate_split_back_carve_env_cfg().rewards
+  assert set(weights) == set(rewards)
+  for name, weight in weights.items():
+    assert weight == pytest.approx(rewards[name].weight), name
+  back: dict = {"TASK": "Mjlab-SkateSplit-Steer-Back-Pupper-v3"}
+  exec(_reward_weights_cell(), back)
+  assert weights == back["REWARD_WEIGHTS"]
+  assert weights["board_progress"] == 4.0

@@ -1044,6 +1044,29 @@ def pupper_skate_split_back_env_cfg(play: bool = False) -> ManagerBasedRlEnvCfg:
   return cfg
 
 
+def pupper_skate_split_back_carve_env_cfg(
+  play: bool = False,
+) -> ManagerBasedRlEnvCfg:
+  """The Back task with the steer task's carves put back: ride backward, steer.
+
+  STEER_STRAIGHT_SHARE of envs ride straight and the yaw range is the steer
+  task's (it is the export's wz clip, so it covers the carves). Everything
+  else is the Back task's: speed range, board_progress, rewards, terminations
+  and events. A carve's sign keeps its meaning: a positive command asks the
+  board for a positive yaw rate about world z, whichever way it rolls, and the
+  carve rewards measure exactly that, so rolling backward the policy has to
+  learn the opposite lean. The command's carve gate reads the speed command's
+  size, so a backward command of STEER_YAW_MIN_SPEED or more keeps its carve.
+  """
+  cfg = pupper_skate_split_back_env_cfg(play=play)
+  twist = cfg.commands["twist"]
+  assert isinstance(twist, mdp.SteerVelocityCommandCfg)
+  top = STEER_CARVE_COMMAND_RANGE[1]
+  twist.ranges = dataclasses.replace(twist.ranges, ang_vel_z=(-top, top))
+  twist.rel_straight_envs = STEER_STRAIGHT_SHARE
+  return cfg
+
+
 def pupper_skate_split_grip_env_cfg(play: bool = False) -> ManagerBasedRlEnvCfg:
   """Steer Slope plus a charge on a deck foot that loses its load.
 

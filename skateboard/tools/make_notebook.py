@@ -326,7 +326,12 @@ out = [
     "| `Mjlab-SkateSplit-Steer-Ramp-Pupper-v3` | Steer on a slope without the"
     " Long changes: steer's 20 s episodes, creep charge and deck grip, plus a"
     " uniform slope per env (4 degrees up to 4 down, 1 across, 30% flat) and"
-    " the tilt reward against the floor. Steer's reward weights. |\n\n"
+    " the tilt reward against the floor. Steer's reward weights. |\n"
+    "| `Mjlab-SkateSplit-Steer-Back-Carve-Pupper-v3` | Steer Back with the"
+    " carves put back: the backward ride (-0.1 to -0.3 m/s, plus standing)"
+    " with steer's carve commands (40% straight). A positive carve still asks"
+    " the board to turn left (counter-clockwise from above), so rolling"
+    " backward the lean is the other way. Back's reward weights. |\n\n"
     "Train a stance's balance task before its ride task.\n"
   ),
   code(
@@ -343,6 +348,8 @@ out = [
     "#   Mjlab-SkateSplit-Steer-Grip-Pupper-v3  split: steer Slope, loaded deck feet\n"
     "#   Mjlab-SkateSplit-Steer-Ramp-Pupper-v3  split: steer on slopes, flat"
     " settings\n"
+    "#   Mjlab-SkateSplit-Steer-Back-Carve-Pupper-v3  split: steer backward,"
+    " with carves\n"
     'TASK = "Mjlab-Skate-Balance-Pupper-v3"\n'
     "NUM_ENVS = 4096  # halve it if you hit GPU OOM\n"
     "ITERATIONS = 1500\n"

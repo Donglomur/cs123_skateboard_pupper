@@ -87,6 +87,7 @@ from mjlab.tasks.pupper_skate.pupper_skate_split_env_cfg import (
   STEER_TRUCK_STIFFNESS_SCALE,
   STEER_YAW_MIN_SPEED,
   WHEEL_DRAG_SCALE_RANGE,
+  pupper_skate_split_back_carve_env_cfg,
   pupper_skate_split_back_env_cfg,
   pupper_skate_split_balance_env_cfg,
   pupper_skate_split_course_env_cfg,
@@ -113,6 +114,7 @@ SPLIT_TASKS = ("Mjlab-SkateSplit-Balance-Pupper-v3", "Mjlab-SkateSplit-Ride-Pupp
 CENTRED_TASKS = ("Mjlab-Skate-Balance-Pupper-v3", "Mjlab-Skate-Ride-Pupper-v3")
 STEER_TASK = "Mjlab-SkateSplit-Steer-Pupper-v3"
 BACK_TASK = "Mjlab-SkateSplit-Steer-Back-Pupper-v3"
+BACK_CARVE_TASK = "Mjlab-SkateSplit-Steer-Back-Carve-Pupper-v3"
 
 ##
 # Keyframe.
@@ -3011,7 +3013,8 @@ def test_only_the_back_task_trains_board_progress():
 
 
 @pytest.mark.parametrize(
-  "task", [t for t in list_tasks() if "Pupper" in t and t != BACK_TASK]
+  "task",
+  [t for t in list_tasks() if "Pupper" in t and t not in (BACK_TASK, BACK_CARVE_TASK)],
 )
 def test_no_other_export_clip_changes_with_the_back_clip(task):
   # The old rule: the trained vx range, with a 0.0 floor for a strictly
@@ -3332,3 +3335,177 @@ def test_ramp_leaves_slope_and_grip_as_they_were():
 
 def test_ramp_task_is_registered():
   assert RAMP_TASK in list_tasks()
+
+
+##
+# Steer Back-Carve: the Back ride with the steer task's carves.
+##
+
+
+def test_back_carve_task_is_back_with_the_steer_carves():
+  top = STEER_CARVE_COMMAND_RANGE[1]
+  for play in (False, True):
+    carve = pupper_skate_split_back_carve_env_cfg(play=play)
+    back = pupper_skate_split_back_env_cfg(play=play)
+    steer = pupper_skate_split_steer_env_cfg(play=play)
+    twist = carve.commands["twist"]
+    back_twist = back.commands["twist"]
+    steer_twist = steer.commands["twist"]
+    assert isinstance(twist, mdp.SteerVelocityCommandCfg)
+    assert isinstance(back_twist, mdp.SteerVelocityCommandCfg)
+    assert isinstance(steer_twist, mdp.SteerVelocityCommandCfg)
+    # The steer task's carves, as the steer config sets them.
+    assert twist.rel_straight_envs == STEER_STRAIGHT_SHARE
+    assert twist.rel_straight_envs == steer_twist.rel_straight_envs
+    assert twist.ranges.ang_vel_z == (-top, top) == (-0.6, 0.6)
+    assert twist.ranges.ang_vel_z == steer_twist.ranges.ang_vel_z
+    assert twist.carve_range == STEER_CARVE_COMMAND_RANGE
+    assert twist.yaw_min_speed == STEER_YAW_MIN_SPEED
+    # The Back speed range, and every other command setting the Back task's.
+    assert twist.ranges.lin_vel_x == BACK_SPEED_RANGE
+    for field in dataclasses.fields(twist):
+      if field.name in ("ranges", "rel_straight_envs"):
+        continue
+      assert getattr(twist, field.name) == getattr(back_twist, field.name), field
+    assert (
+      dataclasses.replace(twist.ranges, ang_vel_z=back_twist.ranges.ang_vel_z)
+      == back_twist.ranges
+    )
+    # The Back task's rewards (board_progress included), terminations, events.
+    assert set(carve.rewards) == set(back.rewards)
+    for name, term in back.rewards.items():
+      assert carve.rewards[name] == term, name
+    assert carve.rewards["board_progress"].weight == BACK_BOARD_PROGRESS_WEIGHT
+    assert carve.terminations == back.terminations
+    assert carve.events == back.events
+    assert carve.episode_length_s == back.episode_length_s
+
+
+def test_back_carve_leaves_the_other_tasks_as_they_were():
+  for play in (False, True):
+    # Built after a Back-Carve config, so a shared range object would show.
+    pupper_skate_split_back_carve_env_cfg(play=play)
+    for cfg in (
+      pupper_skate_split_steer_env_cfg(play=play),
+      pupper_skate_split_course_env_cfg(play=play),
+      pupper_skate_split_course_env_cfg(play=play, slope=True),
+      pupper_skate_split_grip_env_cfg(play=play),
+      pupper_skate_split_ramp_env_cfg(play=play),
+    ):
+      twist = cfg.commands["twist"]
+      assert isinstance(twist, mdp.SteerVelocityCommandCfg)
+      assert twist.ranges.lin_vel_x == RIDE_SPEED_RANGE
+      assert twist.ranges.ang_vel_z == (-0.6, 0.6)
+      assert twist.rel_straight_envs == STEER_STRAIGHT_SHARE
+      assert "board_progress" not in cfg.rewards
+    back = pupper_skate_split_back_env_cfg(play=play).commands["twist"]
+    assert isinstance(back, mdp.SteerVelocityCommandCfg)
+    assert back.ranges.lin_vel_x == BACK_SPEED_RANGE
+    assert back.ranges.ang_vel_z == (-0.1, 0.1)
+    assert back.rel_straight_envs == 1.0
+
+
+def test_back_carve_task_is_registered():
+  assert BACK_CARVE_TASK in list_tasks()
+
+
+def _gated_yaw(
+  monkeypatch: pytest.MonkeyPatch, speeds: torch.Tensor, yaw_min_speed: float
+) -> torch.Tensor:
+  """The steer command's yaw after a seeded resample at fixed speed commands."""
+  n = len(speeds)
+  cfg = pupper_skate_split_steer_env_cfg().commands["twist"]
+  assert isinstance(cfg, mdp.SteerVelocityCommandCfg)
+  cfg = dataclasses.replace(cfg, yaw_min_speed=yaw_min_speed)
+  term = object.__new__(mdp.SteerVelocityCommand)
+  term.cfg = cfg
+  term._env = SimpleNamespace(device="cpu", num_envs=n)
+  term.vel_command_b = torch.zeros(n, 3)
+
+  def fixed_speed(self: Any, env_ids: torch.Tensor) -> None:
+    self.vel_command_b[env_ids, 0] = speeds[env_ids]
+
+  monkeypatch.setattr(
+    mdp.BoardHeadingHoldCommand, "_resample_command", fixed_speed, raising=False
+  )
+  torch.manual_seed(0)
+  term._resample_command(torch.arange(n))
+  return term.vel_command_b[:, 2].clone()
+
+
+def test_yaw_min_speed_gate_is_unchanged_for_forward_commands(monkeypatch):
+  speeds = torch.tensor([0.0, 0.05, 0.1, 0.3]).repeat_interleave(16)
+  # The same draws with the gate off, then the old comparison on the signed
+  # speed command.
+  ungated = _gated_yaw(monkeypatch, speeds, 0.0)
+  old = torch.where(speeds < STEER_YAW_MIN_SPEED, 0.0, ungated)
+  gated = _gated_yaw(monkeypatch, speeds, STEER_YAW_MIN_SPEED)
+  assert torch.equal(gated, old)
+  assert torch.any(gated != 0.0) and torch.any(ungated[:32] != 0.0)
+
+
+def test_yaw_min_speed_gate_keeps_a_backward_carve(monkeypatch):
+  speeds = torch.tensor([-0.2, -0.05]).repeat_interleave(16)
+  ungated = _gated_yaw(monkeypatch, speeds, 0.0)
+  gated = _gated_yaw(monkeypatch, speeds, STEER_YAW_MIN_SPEED)
+  # -0.2 m/s keeps its carve; -0.05 is under the gate's size, as +0.05 is.
+  assert torch.equal(gated[:16], ungated[:16])
+  assert torch.any(gated[:16] != 0.0)
+  assert torch.all(gated[16:] == 0.0)
+
+
+def test_carve_rewards_pay_a_backward_carve_as_a_forward_one():
+  # The sign audit: the carve rewards read the yaw command and the board's
+  # world yaw rate, never the speed command's sign.
+  command = _twist([0.2, -0.2, 0.2, -0.2], [0.4, 0.4, -0.3, -0.3])
+  board_wz = [0.03, 0.03, -0.02, -0.02]
+  reward = _track_board_yaw_rate(command, board_wz)
+  assert reward[0] > 0.0
+  torch.testing.assert_close(reward[1::2], reward[0::2], atol=0.0, rtol=0.0)
+  ang_vel = torch.zeros(4, 3)
+  ang_vel[:, 2] = torch.tensor(board_wz)
+  env = _command_env(command, board=_board(root_link_ang_vel_w=ang_vel))
+  progress = mdp.board_turn_progress(
+    env,
+    command_name="twist",
+    command_threshold=STEER_CARVE_THRESHOLD,
+    carve_threshold=STEER_CARVE_THRESHOLD,
+    carve_gain=STEER_CARVE_GAIN,
+  )
+  assert progress[0].item() == pytest.approx(0.75)
+  torch.testing.assert_close(progress[1::2], progress[0::2], atol=0.0, rtol=0.0)
+
+
+@pytest.mark.slow
+def test_back_carve_command_carves_backward_both_ways():
+  n = 64
+  cfg = load_env_cfg(BACK_CARVE_TASK)
+  cfg.scene.num_envs = n
+  cfg.seed = 0
+  env = ManagerBasedRlEnv(cfg=cfg, device=get_test_device())
+  env.reset()
+  term = env.command_manager.get_term("twist")
+  assert isinstance(term, mdp.SteerVelocityCommand)
+  term._resample_command(torch.arange(n, device=env.device))
+  # The raw command, before the heading hold.
+  vx = term.vel_command_b[:, 0]
+  wz = term.vel_command_b[:, 2]
+  size = wz.abs()
+  assert torch.all((size == 0.0) | ((size >= 0.1) & (size <= 0.6)))
+  backward_carve = (wz != 0.0) & (vx <= -0.1)
+  assert torch.any(backward_carve)
+  assert torch.any(backward_carve & (wz > 0.0))
+  assert torch.any(backward_carve & (wz < 0.0))
+  env.step(torch.zeros(n, 12, device=env.device))
+  env.close()
+
+
+@pytest.mark.slow
+def test_back_carve_policy_exports_a_backward_carve_clip():
+  cfg = load_env_cfg(BACK_CARVE_TASK, play=True)
+  cfg.scene.num_envs = 1
+  env = ManagerBasedRlEnv(cfg=cfg, device=get_test_device())
+  policy = export_pupper_gait_policy_from_env(_Actor(48 * 20).eval(), env)
+  env.close()
+  assert policy["command_clip"]["vx"] == [-0.3, 0.0]
+  assert policy["command_clip"]["wz"] == [-0.6, 0.6]
