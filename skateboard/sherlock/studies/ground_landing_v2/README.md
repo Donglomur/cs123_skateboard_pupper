@@ -11,6 +11,12 @@ accepted. There is no exclusion list, automatic requeue, retry, or parallel copy
 The existing container and Python environment are mounted read only. All source
 extraction and simulator work occur within the Slurm allocation.
 
+The host supervisor and shell-embedded Python support Sherlock's Python 3.6.
+After source verification, a safe supervisor `--help` check compiles/imports it
+before acquiring a cache or launching GPU work. Training and calibration still
+use the unchanged container Python. The help output is archived as
+`host-runtime-help.txt`; this check performs no model or subprocess execution.
+
 The pipeline is:
 
 1. Load the full native input for a two-world, ten-control v2 smoke. This checks

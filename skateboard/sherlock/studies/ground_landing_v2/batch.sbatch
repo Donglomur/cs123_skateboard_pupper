@@ -168,7 +168,7 @@ board_archive_reports() {
   python3 - "$board_run" "$board_durable" <<'PY'
 import hashlib, json, pathlib, re, shutil, sys
 source, target = map(pathlib.Path, sys.argv[1:])
-names = [p.name for p in source.glob("*.json")] + ["source-archive.txt", "partition.txt", "job-id.txt", "phase-timings.jsonl"]
+names = [p.name for p in source.glob("*.json")] + ["source-archive.txt", "partition.txt", "job-id.txt", "phase-timings.jsonl", "host-runtime-help.txt"]
 names += ["baseline/policy.json", "baseline/run.json", "train/policy.json", "train/run.json", "smoke/smoke.json", "calibration/calibration.json", "calibration.log"]
 names += [str(p.relative_to(source)) for p in (source / "train").glob("model_*.proof.json")]
 files = [(name, source / name) for name in names if (source / name).is_file()]
@@ -417,6 +417,12 @@ PY
     --run-dir "$board_run" --durable-dir "$board_durable")
   python3 "$board_source/skateboard/tools/board_bootstrap_pipeline.py" check "${board_bootstrap_args[@]}"
 fi
+# Compile/import the host-only supervisor before cache ownership or GPU work.
+# Sherlock's host python3 is 3.6; the container Python remains unchanged.
+board_step=host_runtime_check
+board_status 0
+python3 "$board_source/skateboard/sherlock/studies/ground_landing_v2/study_runtime.py" \
+  --help > "$board_run/host-runtime-help.txt"
 board_build_container() {
 board_container=(apptainer exec --nv --cleanenv
   --bind "$board_local:$board_local:rw" --bind "$board_source:$board_source:ro"

@@ -1,11 +1,9 @@
 #!/usr/bin/env python3
-"""Bound and validate the isolated study calibration; standard library only.
+"""Bound and validate the isolated study calibration; Python 3.6+ stdlib only.
 
 Exit 0 permits fresh training, 10 is a valid scientific negative, and every
 other exit forbids training. This file never loads a model or starts Slurm.
 """
-
-from __future__ import annotations
 
 import argparse
 import hashlib
@@ -316,7 +314,9 @@ def main():
     parser.add_argument('--checkpoint-sha256', required=True)
     # Preserve the complete container argv without shell interpretation.
     import sys
-    divider = sys.argv.index('--')
+    # --help is a safe host syntax/import probe before any GPU work. Calibration
+    # still requires a command after --, validated by run_calibration.
+    divider = sys.argv.index('--') if '--' in sys.argv else len(sys.argv)
     args = parser.parse_args(sys.argv[1:divider])
     raise SystemExit(run_calibration(args.run_dir, args.checkpoint,
                                      args.checkpoint_sha256, sys.argv[divider + 1:]))
