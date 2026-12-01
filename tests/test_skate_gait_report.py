@@ -183,8 +183,8 @@ def test_verdict_judges_the_worst_env():
   assert all(row[4] for row in gr.gait_verdict([good]))
 
 
-@pytest.mark.parametrize("speed", [[], ["--speed", "0"], ["--speed", "-0.2"]])
-def test_ride_task_needs_a_positive_speed(speed, capsys):
+@pytest.mark.parametrize("speed", [[], ["--speed", "0"]])
+def test_ride_task_needs_a_nonzero_speed(speed, capsys):
   argv = ["Mjlab-SkateSplit-Ride-Pupper-v3", "model_1.pt", *speed]
   with pytest.raises(SystemExit) as exit_info:
     gr.main(argv)
@@ -387,3 +387,35 @@ def test_fastest_creep_of_an_env_that_always_resets_is_0():
   slide = np.array([[0.0], [0.05], [-0.05]])
   done = np.ones_like(slide, dtype=bool)
   assert gr.fastest_creep(slide, done, DT) == (0.0, 0)
+
+
+def test_speed_check_accepts_a_backward_speed_and_rejects_zero():
+  ride = "Mjlab-SkateSplit-Steer-Back-Pupper-v3"
+  assert gr.speed_error(ride, -0.2) is None
+  assert gr.speed_error(ride, 0.4) is None
+  assert "non-zero" in (gr.speed_error(ride, 0.0) or "")
+  assert "non-zero" in (gr.speed_error(ride, None) or "")
+  assert gr.speed_error("Mjlab-Skate-Balance-Pupper-v3", None) is None
+
+
+@pytest.mark.parametrize(
+  ("board", "command", "expected"),
+  [(-0.2, -0.2, 1.0), (-0.1, -0.2, 0.5), (0.2, -0.2, -1.0)],
+)
+def test_board_speed_ratio_for_a_backward_ride(board, command, expected):
+  ratio = gr.board_speed_ratio(np.full(T, board), command)
+  assert ratio == pytest.approx(expected)
+  lower = next(
+    limit
+    for name, kind, limit in gr.GAIT_LIMITS
+    if (name, kind) == ("board_speed_ratio", "min")
+  )
+  # Rolling the wrong way fails the lower bound; the right way passes it.
+  assert (ratio >= lower) == (board < 0)
+
+
+@pytest.mark.parametrize("command", [0.1, 0.4, 0.75])
+def test_board_speed_ratio_is_unchanged_for_a_forward_ride(command):
+  board = np.linspace(-0.1, 0.9, T)
+  old = float(np.mean(board) / command)
+  assert gr.board_speed_ratio(board, command) == old

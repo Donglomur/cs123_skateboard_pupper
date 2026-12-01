@@ -29,7 +29,9 @@ foot pushes; those lines are not part of the verdict.
 A split task (`Mjlab-SkateSplit-*`) counts only the two right feet, the ones
 that push off the floor: their time on the floor and how often they land. The
 left feet stay on the deck; the task ends the episode if they leave it.
-A ride task needs a positive `--speed`. Without one (balance), the speed
+A ride task needs a non-zero `--speed`; a negative one rides backward, and
+`board_speed_ratio` is then the board's speed along its own axis over the
+(negative) command, so a board rolling backward at the command reads 1.0. Without one (balance), the speed
 share is reported as 1.0 and passes. Any episode reset in any env in the
 measured steps fails the gait: a policy that falls is not a passing gait.
 `--yaw-rate` is the yaw command in rad/s (default 0, the only yaw the other
@@ -39,7 +41,7 @@ either sign) asks the board to turn at a tenth of it. The report always
 prints the board's mean yaw rate; for any carve it adds the ratio to the
 board yaw rate the command asks for (on the other tasks, for any non-zero
 `--yaw-rate`). That line is not part of the verdict. The steer task needs
-a positive `--speed`, like a ride. The heading hold runs with the policy's
+a non-zero `--speed`, like a ride. The heading hold runs with the policy's
 own clip: a `policy.json`'s `heading_hold` block, or `--hold-clip` for a
 checkpoint (steer v5 trained with 0.3; the steer task now uses 0.1).
 Three more lines are not part of the verdict: the measured resets by
@@ -95,6 +97,28 @@ def floor_feet(task: str) -> tuple[str, ...]:
   return SPLIT_FLOOR_FEET if is_split(task) else FOOT_ORDER
 
 
+def board_speed_ratio(board_speed: np.ndarray, command_speed: float | None) -> float:
+  """The board's mean speed along its own axis as a share of the command.
+
+  Signed, so a board rolling at a backward command (negative) reads about 1.0
+  and one rolling the opposite way reads negative, below the lower limit.
+  None or 0 (no speed command) gives 1.0.
+  """
+  if not command_speed:
+    return 1.0
+  return float(np.mean(board_speed) / command_speed)
+
+
+def speed_error(task: str, speed: float | None) -> str | None:
+  """The error for a bad `--speed`, or None. A ride needs a non-zero speed."""
+  if needs_speed(task) and not speed:
+    return (
+      "a ride task needs a non-zero --speed, negative to ride backward, for"
+      " example --speed 0.4 or --speed -0.2"
+    )
+  return None
+
+
 def gait_metrics(
   joint_vel: np.ndarray,
   torque: np.ndarray,
@@ -134,9 +158,7 @@ def gait_metrics(
     "saturated_fraction": float(np.mean(np.any(saturated, axis=1))),
     "min_foot_duty": float(np.min(np.mean(contact, axis=0))),
     "max_stride_rate": float(np.max(touchdowns) / (len(contact) * dt)),
-    "board_speed_ratio": (
-      float(np.mean(board_speed) / command_speed) if command_speed else 1.0
-    ),
+    "board_speed_ratio": board_speed_ratio(board_speed, command_speed),
   }
 
 
@@ -247,8 +269,8 @@ def main(argv: list[str] | None = None) -> int:
   args = parser.parse_args(argv)
   if args.steps <= args.skip:
     parser.error(f"--steps ({args.steps}) must be greater than --skip ({args.skip})")
-  if needs_speed(args.task) and not (args.speed is not None and args.speed > 0):
-    parser.error("a ride task needs a positive --speed, for example --speed 0.4")
+  if message := speed_error(args.task, args.speed):
+    parser.error(message)
   if args.envs < 1:
     parser.error(f"--envs ({args.envs}) must be at least 1")
   if args.deck_height is not None and args.deck_height <= 0:
