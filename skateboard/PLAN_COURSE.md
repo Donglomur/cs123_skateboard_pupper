@@ -658,6 +658,58 @@ iterations, in the slot that run frees. Check a checkpoint at about 500 and
 slide, resets), 20 s at +3 and -3 degrees. Stop and change it if the 60 s
 slide is not below the Slope run's by 500 iterations.
 
+## Task 9: make the Back task move (Back v2)
+
+Added 2026-11-30. The first Back run (W&B run `vb7uifr2`) was stopped at 25
+minutes: `push_stride` 0, no terminations, full-length episodes. The policy
+stood still, because under commands between -0.3 and 0 m/s standing already
+earns most of `track_board_velocity`, and nothing pays a first slow push.
+
+**Files:**
+- Modify: `src/mjlab/tasks/pupper_skate/mdp/rewards.py` (`board_progress`),
+  `src/mjlab/tasks/pupper_skate/pupper_skate_split_env_cfg.py`,
+  `skateboard/tools/make_notebook.py` and the regenerated notebook
+- Test: `tests/test_pupper_skate_split.py`, `tests/test_pupper_skate.py` (the
+  centred ride uses `board_progress`), `tests/test_skate_notebook.py`
+
+**Changes:**
+- `BACK_SPEED_RANGE` becomes `(-0.3, -0.1)`: every riding env is asked for at
+  least 0.1 m/s backward. The steer task's standing share
+  (`rel_standing_envs`) is kept, so standing on a zero command is still
+  trained. The exported `command_clip["vx"]` must stay `[-0.3, 0.0]`, so the
+  operator can still ask for a stop: check what `command_clip_from_env`
+  exports for this range with a standing share, and set the clip for the
+  Back task explicitly where the export reads it if it would come out as
+  `[-0.3, -0.1]`. Do not change what any other task exports.
+- `board_progress` becomes direction-aware: active when the command's size is
+  above `command_threshold`; the share is `board_vx / command`, clamped to
+  0 to 1, so rolling the commanded way pays whichever way that is and rolling
+  the other way pays nothing. For every command above the threshold and
+  positive, the result must be bit-for-bit what it was (the centred ride
+  trains with this term).
+- The Back config gains `board_progress` with `command_name="twist"`,
+  `command_threshold=0.05`, at weight `BACK_BOARD_PROGRESS_WEIGHT = 4.0` (the
+  centred ride's weight, where the same term got the first push started).
+  No other task gains it. The notebook's weight table gives the Back task
+  4.0 for it and leaves every other task's table as it was.
+
+- [ ] **Step 1: failing tests.** `board_progress`: a command of -0.2 with the
+  board at -0.1 m/s pays 0.5, at -0.3 pays 1.0, at +0.1 pays 0; a command of
+  +0.2 with the board at +0.1, +0.3 and -0.1 pays exactly what the old
+  expression pays (compute it in the test); commands of 0.0 and 0.04 pay 0.
+  Config: range `(-0.3, -0.1)`; the term's weight and params on the Back
+  task; steer, Long, Slope and Grip (if present) do not have the term; the
+  Back export's `vx` clip is `[-0.3, 0.0]`; the notebook table.
+- [ ] **Step 2:** run them; they fail.
+- [ ] **Step 3:** implement; regenerate the notebook.
+- [ ] **Step 4:** run `FORCE_CPU=1 uv run pytest tests/test_pupper_skate_split.py tests/test_pupper_skate.py tests/test_skate_notebook.py`; all pass.
+- [ ] **Step 5:** commit: `fix: make the Back task pay for moving backward`
+
+**Training (controller):** resume from v10 (`74jsd4gb`), 3000 iterations.
+Checks at 10, 20 and 30 minutes on W&B: `push_stride` must be above zero and
+`board_progress` rising by 30 minutes, or the run is stopped and changed
+again. Pass bar unchanged (Task 7).
+
 ## Accounting
 
 - **Skipped:** tight turns (board limit); ramp transitions in sim (gravity
