@@ -19,10 +19,10 @@ the lowered ones; use it for the check before the robot.
 Drops the first `--skip` steps (settling), then measures, per env, peak joint
 speed (the largest per-joint 99th percentile), time at the torque limit, the
 smallest share of time any foot touches the deck or the floor, the most often
-any foot lands on the floor, and the board's mean forward speed as a share of
-`--speed`, which must be from 0.5 to 1.5 (a robot that does not move fails,
-and so does a board running away). Each limit is judged on the worst env, and
-the line names that env.
+any foot lands on the floor, and the board's mean speed along its own axis (signed) as a
+share of `--speed`, which must be from 0.5 to 1.5 (a robot that does not move fails, and
+so does a board running away). Each limit is judged on the worst env, and the line names
+that env.
 It also prints the true largest joint speed of any env and each foot's share
 of time on the floor (in the worst env for floor duty), so you can see which
 foot pushes; those lines are not part of the verdict.
@@ -30,10 +30,10 @@ A split task (`Mjlab-SkateSplit-*`) counts only the two right feet, the ones
 that push off the floor: their time on the floor and how often they land. The
 left feet stay on the deck; the task ends the episode if they leave it.
 A ride task needs a non-zero `--speed`; a negative one rides backward, and
-`board_speed_ratio` is then the board's speed along its own axis over the
-(negative) command, so a board rolling backward at the command reads 1.0. Without one (balance), the speed
-share is reported as 1.0 and passes. Any episode reset in any env in the
-measured steps fails the gait: a policy that falls is not a passing gait.
+`board_speed_ratio` is then the board's speed along its own axis over the (negative)
+command, so a board rolling backward at the command reads 1.0. Without a speed
+(balance), the speed share is reported as 1.0 and passes. Any episode reset in any env
+in the measured steps fails the gait: a policy that falls is not a passing gait.
 `--yaw-rate` is the yaw command in rad/s (default 0, the only yaw the other
 tasks trained on). On the steer task 0 rides straight with the heading hold
 on, as in the ride, and a carve command (above 0.1 and up to 0.6 in size,
@@ -140,9 +140,9 @@ def gait_metrics(
   the floor (a pushing foot is on the floor for part of each stroke);
   `max_stride_rate` is the most landings on the floor per second by any one
   foot.
-  `board_speed` is the board's [T] forward speed along its own long axis in
-  m/s; `command_speed` is the commanded speed, and None or 0 (no speed
-  command) makes `board_speed_ratio` 1.0.
+  `board_speed` is the board's [T] signed speed along its own long axis in m/s (negative
+  when it rolls backward); `command_speed` is the commanded speed, and None or 0 (no
+  speed command) makes `board_speed_ratio` 1.0.
   `max_joint_speed` is the largest joint speed on any step. It has no limit;
   it shows what the 99th percentile in `peak_joint_speed` leaves out.
   """
