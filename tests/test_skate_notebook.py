@@ -16,6 +16,7 @@ from mjlab.tasks.pupper_skate.pupper_skate_split_env_cfg import (
   pupper_skate_split_back_carve_env_cfg,
   pupper_skate_split_back_env_cfg,
   pupper_skate_split_balance_env_cfg,
+  pupper_skate_split_caster_env_cfg,
   pupper_skate_split_course_env_cfg,
   pupper_skate_split_grip_env_cfg,
   pupper_skate_split_hold_env_cfg,
@@ -407,3 +408,28 @@ def test_hold_trains_the_unloaded_deck_foot_at_minus_2():
   term = scope["env_cfg"].rewards["deck_foot_unloaded"]
   assert term.func is mdp.deck_foot_unloaded
   assert term.weight == -2.0
+
+
+@pytest.mark.parametrize(
+  "task, layout",
+  [
+    ("Mjlab-SkateSplit-Steer-Caster4-Pupper-v3", "four"),
+    ("Mjlab-SkateSplit-Steer-CasterFront-Pupper-v3", "front"),
+  ],
+)
+def test_notebook_offers_the_caster_tasks(task, layout):
+  settings = [c for c in _code_cells() if "NUM_ENVS = " in c]
+  assert len(settings) == 1
+  assert f"#   {task}" in settings[0]
+  assert f"| `{task}` |" in NOTEBOOK.read_text()
+  # The steer weight table, at the env's weights, with no extra term.
+  scope: dict = {"TASK": task}
+  exec(_reward_weights_cell(), scope)
+  weights = scope["REWARD_WEIGHTS"]
+  rewards = pupper_skate_split_caster_env_cfg(layout=layout).rewards
+  assert set(weights) == set(rewards)
+  for name, weight in weights.items():
+    assert weight == pytest.approx(rewards[name].weight), name
+  steer: dict = {"TASK": "Mjlab-SkateSplit-Steer-Pupper-v3"}
+  exec(_reward_weights_cell(), steer)
+  assert weights == steer["REWARD_WEIGHTS"]

@@ -16,8 +16,11 @@ from conftest import get_test_device
 from rsl_rl.modules import MLP, EmpiricalNormalization
 
 from mjlab.asset_zoo.robots.mini_cruiser.skateboard_constants import (
+  CASTER4_WIDE_PARAMS,
+  CASTER_FRONT_WIDE_PARAMS,
   DECK_GEOM_NAME,
   SkateboardParams,
+  get_skateboard_spec,
 )
 from mjlab.asset_zoo.robots.pupper_v3.pupper_constants import (
   JOINT_NAMES,
@@ -66,6 +69,8 @@ from mjlab.tasks.pupper_skate.pupper_skate_split_env_cfg import (
   BOARD_MAX_SLIDE_ABS,
   BOARD_SIDE_CREEP_WEIGHT,
   BOARD_SLIDE_STD,
+  CASTER_CARVE_GAIN,
+  CASTER_SWIVEL_DRAG_SCALE_RANGE,
   DECK_BODY_FRICTION_RANGE,
   DECK_FEET_SLIDE_WEIGHT,
   DECK_FOOT_FRICTION_RANGE,
@@ -90,6 +95,7 @@ from mjlab.tasks.pupper_skate.pupper_skate_split_env_cfg import (
   pupper_skate_split_back_carve_env_cfg,
   pupper_skate_split_back_env_cfg,
   pupper_skate_split_balance_env_cfg,
+  pupper_skate_split_caster_env_cfg,
   pupper_skate_split_course_env_cfg,
   pupper_skate_split_grip_env_cfg,
   pupper_skate_split_hold_env_cfg,
@@ -3579,3 +3585,184 @@ def test_hold_leaves_the_other_tasks_as_they_were():
 
 def test_hold_task_is_registered():
   assert HOLD_TASK in list_tasks()
+
+
+##
+# Caster boards: the steer task on the wide caster boards.
+##
+
+CASTER_TASKS = {
+  "four": "Mjlab-SkateSplit-Steer-Caster4-Pupper-v3",
+  "front": "Mjlab-SkateSplit-Steer-CasterFront-Pupper-v3",
+}
+_CASTER_PRESETS = {"four": CASTER4_WIDE_PARAMS, "front": CASTER_FRONT_WIDE_PARAMS}
+
+
+def _board_xml(cfg) -> str:
+  spec = cfg.scene.entities["board"].spec_fn()
+  return spec.to_xml().replace(' content_type="model/stl"', "")
+
+
+def test_caster_constants():
+  assert CASTER_CARVE_GAIN == 0.5
+  assert CASTER_SWIVEL_DRAG_SCALE_RANGE == (0.3, 10.0)
+  # The steer task's own gain is unchanged.
+  assert STEER_CARVE_GAIN == 0.1
+
+
+@pytest.mark.parametrize("play", (False, True))
+@pytest.mark.parametrize("layout", ("four", "front"))
+def test_caster_task_rides_the_wide_preset(layout, play):
+  cfg = pupper_skate_split_caster_env_cfg(play=play, layout=layout)
+  steer = pupper_skate_split_steer_env_cfg(play=play)
+  preset = _CASTER_PRESETS[layout]
+  expected = get_skateboard_spec(preset).to_xml()
+  assert _board_xml(cfg) == expected.replace(' content_type="model/stl"', "")
+  # Placed where steer places its board, at the preset's axle height.
+  pos = cfg.scene.entities["board"].init_state.pos
+  steer_pos = steer.scene.entities["board"].init_state.pos
+  assert pos[:2] == steer_pos[:2]
+  assert pos[2] == preset.wheel_radius
+  assert list(cfg.scene.entities) == list(steer.scene.entities)
+  assert cfg.scene.entities["robot"] == steer.scene.entities["robot"]
+
+
+def test_caster_layout_defaults_to_the_front_casters():
+  cfg = pupper_skate_split_caster_env_cfg()
+  front = pupper_skate_split_caster_env_cfg(layout="front")
+  assert _board_xml(cfg) == _board_xml(front)
+
+
+@pytest.mark.parametrize("play", (False, True))
+@pytest.mark.parametrize("layout", ("four", "front"))
+def test_caster_task_is_steer_with_the_caster_carve_gain(layout, play):
+  cfg = pupper_skate_split_caster_env_cfg(play=play, layout=layout)
+  steer = pupper_skate_split_steer_env_cfg(play=play)
+  assert set(cfg.rewards) == set(steer.rewards)
+  carved = set()
+  for name, other in steer.rewards.items():
+    term = cfg.rewards[name]
+    assert term.func is other.func and term.weight == other.weight, name
+    if "carve_gain" in other.params:
+      assert other.params["carve_gain"] == STEER_CARVE_GAIN
+      assert term.params == {**other.params, "carve_gain": CASTER_CARVE_GAIN}
+      carved.add(name)
+    else:
+      assert term.params == other.params, name
+  # Every place steer passes STEER_CARVE_GAIN.
+  assert carved == {"track_yaw_rate", "track_board_yaw_rate", "board_turn_progress"}
+  # The hold's own gain stays.
+  board_yaw = cfg.rewards["track_board_yaw_rate"].params
+  assert board_yaw["straight_gain"] == HOLD_BOARD_GAIN
+  assert cfg.terminations == steer.terminations
+  assert cfg.commands == steer.commands
+  assert cfg.observations == steer.observations
+  assert cfg.episode_length_s == steer.episode_length_s
+  assert cfg.sim == steer.sim
+  assert cfg.scene.sensors == steer.scene.sensors
+
+
+@pytest.mark.parametrize("play", (False, True))
+@pytest.mark.parametrize("layout", ("four", "front"))
+def test_caster_task_events(layout, play):
+  cfg = pupper_skate_split_caster_env_cfg(play=play, layout=layout)
+  steer = pupper_skate_split_steer_env_cfg(play=play)
+  # The truck stiffness draw acts on deck_roll, which the casters lock with a
+  # limit at zero stiffness: dropped. The swivel drag is new. Every other steer
+  # event is kept as it is (the board parts they name exist on both layouts).
+  assert set(cfg.events) == (set(steer.events) - {"truck_stiffness"}) | {"swivel_drag"}
+  for name, other in steer.events.items():
+    if name != "truck_stiffness":
+      assert cfg.events[name] == other, name
+  swivel = cfg.events["swivel_drag"]
+  assert swivel.func is mdp.scale_joint_drag
+  assert swivel.mode == "startup"
+  assert swivel.params["scale_range"] == CASTER_SWIVEL_DRAG_SCALE_RANGE
+  assert swivel.params["log_uniform"] is True
+  asset = swivel.params["asset_cfg"]
+  assert asset.name == "board"
+  assert asset.joint_names == (r"caster_.*_swivel",)
+  # The patterns the kept board events use match the caster board.
+  model = get_skateboard_spec(_CASTER_PRESETS[layout]).compile()
+  joints = [model.joint(i).name for i in range(model.njnt)]
+  swivels = [n for n in joints if re.fullmatch(asset.joint_names[0], n)]
+  assert len(swivels) == (4 if layout == "four" else 2)
+  spins = [n for n in joints if re.fullmatch(r"wheel_.*_spin", n)]
+  assert len(spins) == 4
+  for name in ("wheel_friction", "deck_friction", "deck_height"):
+    for geom in cfg.events[name].params["asset_cfg"].geom_names:
+      model.geom(geom)
+
+
+@pytest.mark.parametrize("play", (False, True))
+def test_caster_tasks_leave_steer_and_the_others_as_they_were(play):
+  # Built after the caster configs, so shared dicts would show.
+  pupper_skate_split_caster_env_cfg(play=play, layout="four")
+  pupper_skate_split_caster_env_cfg(play=play, layout="front")
+  default = get_skateboard_spec().to_xml().replace(' content_type="model/stl"', "")
+  for make in (
+    pupper_skate_split_steer_env_cfg,
+    pupper_skate_split_course_env_cfg,
+    pupper_skate_split_ramp_env_cfg,
+    pupper_skate_split_back_env_cfg,
+    pupper_skate_split_back_carve_env_cfg,
+    pupper_skate_split_grip_env_cfg,
+    pupper_skate_split_hold_env_cfg,
+    pupper_skate_split_ride_env_cfg,
+    pupper_skate_split_balance_env_cfg,
+  ):
+    cfg = make(play=play)
+    assert _board_xml(cfg) == default, make.__name__
+    pos = cfg.scene.entities["board"].init_state.pos
+    assert pos[2] == SkateboardParams().wheel_radius
+    assert "swivel_drag" not in cfg.events
+    assert "truck_stiffness" in cfg.events
+    for term in cfg.rewards.values():
+      if "carve_gain" in term.params:
+        assert term.params["carve_gain"] == STEER_CARVE_GAIN
+  steer = pupper_skate_split_steer_env_cfg(play=play)
+  ranges = steer.events["truck_stiffness"].params["ranges"]
+  assert ranges == STEER_TRUCK_STIFFNESS_SCALE
+
+
+def test_caster_tasks_are_registered():
+  tasks = list_tasks()
+  for layout in ("four", "front"):
+    task = CASTER_TASKS[layout]
+    assert task in tasks
+    for play in (False, True):
+      cfg = load_env_cfg(task, play=play)
+      expected = pupper_skate_split_caster_env_cfg(play=play, layout=layout)
+      assert _board_xml(cfg) == _board_xml(expected)
+      assert cfg.rewards == expected.rewards
+      assert set(cfg.events) == set(expected.events)
+
+
+@pytest.mark.slow
+@pytest.mark.parametrize("layout", ("four", "front"))
+def test_caster_play_env_builds_and_steps(layout):
+  cfg = load_env_cfg(CASTER_TASKS[layout], play=True)
+  cfg.scene.num_envs = 2
+  env = ManagerBasedRlEnv(cfg=cfg, device=get_test_device())
+  obs, _ = env.reset()
+  actor = obs["actor"]
+  assert isinstance(actor, torch.Tensor) and actor.shape == (2, 48 * 20)
+  for _ in range(20):
+    obs, reward, _, _, _ = env.step(torch.zeros(2, 12, device=env.device))
+    actor = obs["actor"]
+    assert isinstance(actor, torch.Tensor)
+    assert torch.isfinite(reward).all() and torch.isfinite(actor).all()
+  # One swivel drag factor per env, damping and friction loss alike.
+  board = env.scene["board"]
+  swivel = [i for i, n in enumerate(board.joint_names) if n.endswith("_swivel")]
+  assert len(swivel) == (4 if layout == "four" else 2)
+  dofs = board.indexing.joint_v_adr[swivel]
+  preset = _CASTER_PRESETS[layout]
+  model = env.sim.model
+  damping = model.dof_damping[:, dofs] / preset.caster_swivel_damping
+  friction = model.dof_frictionloss[:, dofs] / preset.caster_swivel_frictionloss
+  torch.testing.assert_close(damping, damping[:, :1].expand_as(damping))
+  torch.testing.assert_close(friction, damping)
+  low, high = CASTER_SWIVEL_DRAG_SCALE_RANGE
+  assert torch.all((damping >= low - 1e-5) & (damping <= high + 1e-5))
+  env.close()

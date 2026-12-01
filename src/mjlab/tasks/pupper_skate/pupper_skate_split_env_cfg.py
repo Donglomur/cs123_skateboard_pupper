@@ -21,8 +21,11 @@ from __future__ import annotations
 
 import dataclasses
 import math
+from typing import Literal
 
 from mjlab.asset_zoo.robots.mini_cruiser.skateboard_constants import (
+  CASTER4_WIDE_PARAMS,
+  CASTER_FRONT_WIDE_PARAMS,
   DECK_GEOM_NAME,
   DECK_ROLL_JOINT_NAME,
   WHEEL_GEOM_NAMES,
@@ -241,6 +244,16 @@ DECK_FOOT_UNLOADED_WEIGHT = -2.0
 # Steer Hold: the same charge on the flat steer task, with no slope and none of
 # the Long changes. Grip v17 crept less than v10 but slope training cost flat
 # endurance, and the charge had never been trained without the slope.
+
+# Steer Caster4 and CasterFront: the steer task on the wide caster boards
+# (CASTER4_WIDE_PARAMS, CASTER_FRONT_WIDE_PARAMS). The board can now turn, so a
+# carve asks for half the stick as the board's yaw rate (0.05 to 0.3 rad/s over
+# the carve range), not the trucks' tenth.
+CASTER_CARVE_GAIN = 0.5
+# The swivel bearings' damping and friction loss are assumed, so both are
+# scaled by one factor per env, uniform in the log.
+CASTER_SWIVEL_DRAG_SCALE_RANGE: tuple[float, float] = (0.3, 10.0)
+CASTER_LAYOUTS = {"four": CASTER4_WIDE_PARAMS, "front": CASTER_FRONT_WIDE_PARAMS}
 
 # Split tasks: strict friction on the contacts. MuJoCo's soft contacts let a
 # loaded foot slip slowly under a steady sideways load; real grip tape holds.
@@ -1098,4 +1111,58 @@ def pupper_skate_split_hold_env_cfg(play: bool = False) -> ManagerBasedRlEnvCfg:
   """
   cfg = pupper_skate_split_steer_env_cfg(play=play)
   _add_deck_foot_unloaded(cfg)
+  return cfg
+
+
+def pupper_skate_split_caster_env_cfg(
+  play: bool = False, layout: Literal["four", "front"] = "front"
+) -> ManagerBasedRlEnvCfg:
+  """The steer task on a wide caster board: "four" swivel casters, or swivel
+  casters at the "front" with the stock rear truck.
+
+  The board entity is built from the layout's preset (CASTER_LAYOUTS), placed
+  where steer places its board at the preset's axle height; the deck top is
+  the stock 0.103 m, so the stance is steer's. A carve asks for
+  CASTER_CARVE_GAIN times the stick as the board's yaw rate. Steer's events,
+  one by one:
+
+  * ``truck_stiffness`` is dropped: it scales ``deck_roll``'s bushing
+    stiffness, which the casters lock with a limit at zero stiffness, so it
+    did nothing.
+  * ``wheel_friction``, ``wheel_drag``, ``deck_friction``, ``deck_height``,
+    ``board_inertial`` and ``reset_board`` are kept as they are: the wheel,
+    spin and deck names they use exist on both layouts (the caster wheels and
+    the kept rear truck's), and the wheel grip, rolling drag, deck grip, deck
+    height and board mass are as uncertain on casters as on trucks.
+  * The robot's events (gains, friction, shoves, resets) are kept.
+  * ``swivel_drag`` is added: the swivels' damping and friction loss, one
+    factor per env (CASTER_SWIVEL_DRAG_SCALE_RANGE, log-uniform).
+
+  Every reward, termination, command and observation is steer's, with
+  CASTER_CARVE_GAIN in place of STEER_CARVE_GAIN in the carve terms.
+  """
+  cfg = pupper_skate_split_steer_env_cfg(play=play)
+  params = CASTER_LAYOUTS[layout]
+  stock = cfg.scene.entities["board"]
+  board = get_skateboard_cfg(params)
+  x, y, _ = stock.init_state.pos
+  board.init_state = dataclasses.replace(
+    stock.init_state, pos=(x, y, params.wheel_radius)
+  )
+  cfg.scene.entities = {**cfg.scene.entities, "board": board}
+
+  cfg.events.pop("truck_stiffness")
+  cfg.events["swivel_drag"] = EventTermCfg(
+    mode="startup",
+    func=mdp.scale_joint_drag,
+    params={
+      "scale_range": CASTER_SWIVEL_DRAG_SCALE_RANGE,
+      "asset_cfg": SceneEntityCfg("board", joint_names=(r"caster_.*_swivel",)),
+      "log_uniform": True,
+    },
+  )
+
+  for term in cfg.rewards.values():
+    if "carve_gain" in term.params:
+      term.params = {**term.params, "carve_gain": CASTER_CARVE_GAIN}
   return cfg

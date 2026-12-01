@@ -9,7 +9,10 @@ import pytest
 from scipy.spatial import ConvexHull
 
 from mjlab.asset_zoo.robots.mini_cruiser.skateboard_constants import (
+  CASTER4_WIDE_PARAMS,
+  CASTER_FRONT_WIDE_PARAMS,
   CASTER_PARAMS,
+  CASTER_WIDE_Y,
   DECK_GEOM_NAME,
   DECK_ROLL_JOINT_NAME,
   FRONT_CASTER_PARAMS,
@@ -592,3 +595,113 @@ def test_front_caster_board_rolls_and_pivots_about_the_rear_truck() -> None:
   # Turns about the rear axle under the yaw torque: 1.48 rad, against 3.49 on
   # four swivel casters and 0.002 on the trucks.
   assert _yawed(FRONT_CASTER_PARAMS) >= 0.5
+
+
+def test_front_caster_rear_truck_weighs_what_the_stock_one_does() -> None:
+  # The kept rear truck's wheels and axle carry the stock board's masses; the
+  # rest of the 0.45 kg assumed for a truck and its wheels is in the deck and
+  # chassis, as it is on the stock board.
+  stock = get_skateboard_spec().compile()
+  for p in (FRONT_CASTER_PARAMS, CASTER_FRONT_WIDE_PARAMS):
+    model = get_skateboard_spec(p).compile()
+    for name in ("wheel_rl", "wheel_rr", "truck_r"):
+      assert model.body(name).mass[0] == pytest.approx(stock.body(name).mass[0])
+    assert model.body_subtreemass[1] == pytest.approx(1.427, abs=1e-6)
+
+
+##
+# The wide caster boards: the casters on an adapter block, axes 0.12 m apart.
+##
+
+_WIDE = (CASTER4_WIDE_PARAMS, CASTER_FRONT_WIDE_PARAMS)
+_WIDE_IDS = ("four", "front")
+
+
+def test_wide_caster_presets() -> None:
+  assert CASTER_WIDE_Y == 0.06
+  four, front = CASTER4_WIDE_PARAMS, CASTER_FRONT_WIDE_PARAMS
+  assert four.running_gear == "casters"
+  assert front.running_gear == "front_casters"
+  for p in _WIDE:
+    assert p.caster_y == CASTER_WIDE_Y
+    # The 27.5 mm block: the deck top is the stock board's in every layout.
+    assert p.caster_riser == FRONT_CASTER_PARAMS.caster_riser
+    assert p.caster_riser == pytest.approx(0.0275)
+    assert p.deck_top_height == pytest.approx(0.103)
+    model = get_skateboard_spec(p).compile()
+    ends = ("f", "r") if p is four else ("f",)
+    for end in ends:
+      left = model.body(f"caster_{end}l").pos
+      right = model.body(f"caster_{end}r").pos
+      assert left[1] - right[1] == pytest.approx(0.12)
+  # Only the spacing and the block change: masses are the narrow boards'.
+  assert four.mass == CASTER_PARAMS.mass
+  assert four.wheel_radius == four.caster_wheel_radius
+  assert front.mass == FRONT_CASTER_PARAMS.mass
+  assert front.wheel_radius == SkateboardParams().wheel_radius
+
+
+@pytest.mark.parametrize("p", _WIDE, ids=_WIDE_IDS)
+def test_wide_caster_pairs_cannot_overlap_at_any_swivel(p) -> None:
+  model = get_skateboard_spec(p).compile()
+  ends = ("f", "r") if p.running_gear == "casters" else ("f",)
+  angles = np.linspace(-np.pi, np.pi, 73)
+  for end in ends:
+    axes, offsets, radii = [], [], []
+    for side in ("l", "r"):
+      axes.append(model.body(f"caster_{end}{side}").pos[:2])
+      offsets.append(model.body(f"wheel_{end}{side}").pos[:2])
+      radii.append(model.geom(f"wheel_{end}{side}_collision").size[0])
+
+    # The wheel's centre at swivel a: its offset turned by a about the axis.
+    # The sphere bounds the real wheel (every point of it is within the radius
+    # of its centre), so sphere clearance is wheel clearance.
+    c, s = np.cos(angles), np.sin(angles)
+    centres = [
+      axis + np.stack((c * dx - s * dy, s * dx + c * dy), axis=1)
+      for axis, (dx, dy) in zip(axes, offsets, strict=True)
+    ]
+    gap = np.linalg.norm(centres[0][:, None] - centres[1][None], axis=2)
+    gap = gap.min() - sum(radii)
+    # Worst case from geometry: both wheels turned toward each other, the
+    # axes' spacing less two reaches (trail + radius).
+    reach = p.caster_trail + p.caster_wheel_radius
+    assert gap == pytest.approx(2 * p.caster_y - 2 * reach, abs=1e-6)
+    assert gap > 0.02, end  # 0.12 - 2 * 0.0494 = 0.0212.
+
+
+@pytest.mark.parametrize("p", _WIDE, ids=_WIDE_IDS)
+def test_wide_caster_board_rests_level_on_four_wheels(p) -> None:
+  model, data = _settled(p)
+  assert data.site("deck_site").xpos[2] == pytest.approx(0.103, abs=0.002)
+  assert _wheels_on_floor(model, data) == 4
+  deck = data.body("deck").xmat.reshape(3, 3)
+  assert abs(np.arcsin(deck[2, 0])) < 0.01
+  assert np.abs(data.qvel).max() < 1e-2
+
+
+def test_wide_caster_boards_roll_and_turn() -> None:
+  four, front = _WIDE
+  for direction in ((1.0, 0.0), (0.0, 1.0), (1.0, 1.0)):
+    assert _moved_along(four, direction) > 0.15, direction
+  assert _moved_along(front, (1.0, 0.0)) > 0.15
+  for p in _WIDE:
+    assert _yawed(p) >= 0.5
+
+
+# Every swivel angle, all casters set alike: 0 trails, +pi/2 puts the wheels
+# away from the loaded +y side (toward the centre line on the loaded left
+# pair), -pi/2 toward it, pi leads.
+_TIP_ANGLES = tuple(np.linspace(-np.pi, np.pi, 8, endpoint=False))
+
+
+@pytest.mark.parametrize("p", _WIDE, ids=_WIDE_IDS)
+def test_wide_caster_board_holds_half_of_pupper_4_cm_off_centre(p) -> None:
+  # The loaded wheels sit at least caster_y - caster_trail = 0.036 off the
+  # centre line, so the four-swivel board (13.1 N plus 15 N) should tip only
+  # past about 1.9 times that, 0.068. Full table in the task 15 report. The
+  # thick collision deck reaches lower than the real one (see
+  # test_caster_board_tip_margin), so a tip here is early, never late.
+  for swivel in _TIP_ANGLES:
+    wheels, roll = _tip(p, 0.04, swivel)
+    assert wheels == 4 and abs(roll) < 0.05, swivel

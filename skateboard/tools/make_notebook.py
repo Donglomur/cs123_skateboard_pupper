@@ -334,7 +334,14 @@ out = [
     " backward the lean is the other way. Back's reward weights. |\n"
     "| `Mjlab-SkateSplit-Steer-Hold-Pupper-v3` | Steer on the flat plus Grip's"
     " charge on a deck foot that carries under 4 N: no slope and none of the"
-    " Long changes. |\n\n"
+    " Long changes. |\n"
+    "| `Mjlab-SkateSplit-Steer-Caster4-Pupper-v3` | Steer on four swivel casters"
+    " (on adapter blocks, axes 12 cm apart, deck top as the trucks'). A carve"
+    " asks the board for half the stick, not a tenth, since the board can now"
+    " turn; the swivels' drag is drawn per env. Steer's reward weights. |\n"
+    "| `Mjlab-SkateSplit-Steer-CasterFront-Pupper-v3` | The same with two swivel"
+    " casters at the front and the stock rear truck as a fixed axle. Steer's"
+    " reward weights. |\n\n"
     "Train a stance's balance task before its ride task.\n"
   ),
   code(
@@ -354,6 +361,10 @@ out = [
     "#   Mjlab-SkateSplit-Steer-Back-Carve-Pupper-v3  split: steer backward,"
     " with carves\n"
     "#   Mjlab-SkateSplit-Steer-Hold-Pupper-v3  split: steer, loaded deck feet\n"
+    "#   Mjlab-SkateSplit-Steer-Caster4-Pupper-v3  split: steer on four swivel"
+    " casters\n"
+    "#   Mjlab-SkateSplit-Steer-CasterFront-Pupper-v3  split: steer on front"
+    " casters, rear truck\n"
     'TASK = "Mjlab-Skate-Balance-Pupper-v3"\n'
     "NUM_ENVS = 4096  # halve it if you hit GPU OOM\n"
     "ITERATIONS = 1500\n"

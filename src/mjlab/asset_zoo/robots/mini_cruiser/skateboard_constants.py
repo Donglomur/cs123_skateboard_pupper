@@ -212,6 +212,50 @@ straight at the back; deck level at 0.103 m. Without the riser the deck would
 pitch nose-down by about 4.5 degrees (0.0275 m over the 0.3525 m from the rear
 axle to the front swivel axes); that build is not provided."""
 
+CASTER_WIDE_Y = 0.06
+"""Swivel axes this far from the centre line on an adapter block wider than the
+deck (0.12 m apart). Each wheel reaches `caster_trail` + `caster_wheel_radius`
+= 0.049 from its axis, so the two wheels of a pair clear each other by 0.021 m
+at any pair of swivel angles, and the loaded wheels stay at least 0.036 m off
+the centre line however the casters point."""
+
+CASTER4_WIDE_PARAMS = SkateboardParams(
+  running_gear="casters",
+  caster_y=CASTER_WIDE_Y,
+  # The front layout's 0.0275 m block under each caster: the deck top is the
+  # stock board's 0.103 m.
+  caster_riser=FRONT_CASTER_PARAMS.caster_riser,
+  wheel_radius=_CASTER_DEFAULTS.caster_wheel_radius,
+  deck_top_height=_CASTER_DEFAULTS.caster_mount_height
+  + FRONT_CASTER_PARAMS.caster_riser
+  + _CASTER_DEFAULTS.real_deck_thickness,
+  mass=CASTER_PARAMS.mass,
+)
+"""Four swivel casters on 27.5 mm adapter blocks, axes `CASTER_WIDE_Y` off the
+centre line; deck top at 0.103 m. The blocks' own mass is not added (unknown)."""
+
+CASTER_FRONT_WIDE_PARAMS = SkateboardParams(
+  running_gear="front_casters",
+  caster_y=CASTER_WIDE_Y,
+  caster_riser=FRONT_CASTER_PARAMS.caster_riser,
+  mass=FRONT_CASTER_PARAMS.mass,
+)
+"""`FRONT_CASTER_PARAMS` with the front casters on a block `CASTER_WIDE_Y` off the
+centre line, the stock rear truck kept as a fixed axle; deck top at 0.103 m. The
+block's own mass is not added (unknown). This is the layout the team built (front
+casters on a block, near where the truck's wheels were); its spacing and block
+thickness are not measured yet: set `caster_y` here once it is (the stock track
+puts the wheels 0.052 m off the centre line). A block that leaves the deck pitched
+is not modelled: `caster_riser` must keep `deck_top_height` level."""
+
+_STOCK_WHEEL_MASS = 0.3 * _CASTER_DEFAULTS.mass / 4
+"""Each wheel's mass on the stock trucks board (0.114 kg), kept on the front-caster
+board's rear truck so the wheels spin as they do on the stock board."""
+_KEPT_TRUCK_MODEL_MASS = 0.01 + 2 * _STOCK_WHEEL_MASS
+"""The kept rear truck's geom and wheels (0.238 kg). As on the stock board, the
+rest of the truck's assumed mass is carried by the deck and chassis, so the
+board still totals `mass` (1.427 kg for `FRONT_CASTER_PARAMS`)."""
+
 _CASTER_WHEEL_MASS_FRACTION = 1 / 3
 """Assumed. Share of `caster_mass` in the wheel; the rest is plate and fork."""
 _CASTER_CHASSIS_SHARE = 0.1
@@ -326,10 +370,9 @@ def get_skateboard_spec(
     return spec
   if p.running_gear == "front_casters":
     _add_casters(spec, board, p, ("f",))
-    # The kept rear truck: no steer equality, yaw locked like the deck roll,
-    # wheels carrying the assumed truck mass. A fixed axle.
-    wheel_mass = (_TRUCK_AND_WHEELS_MASS - 0.01) / 2
-    _add_truck(spec, board, p, "r", _CASTER_ROLL_LIMIT, wheel_mass)
+    # The kept rear truck: no steer equality, yaw locked like the deck roll.
+    # A fixed axle, with the stock board's wheel and truck-geom masses.
+    _add_truck(spec, board, p, "r", _CASTER_ROLL_LIMIT, _STOCK_WHEEL_MASS)
     return spec
 
   # Trucks: front yaws against the lean and rear with it, so the board carves
@@ -404,7 +447,7 @@ def _caster_board_body_mass(p: SkateboardParams) -> float:
   """The chassis and deck mass: the board's less its casters and kept truck."""
   if p.running_gear == "casters":
     return p.mass - 4 * p.caster_mass
-  return p.mass - 2 * p.caster_mass - _TRUCK_AND_WHEELS_MASS
+  return p.mass - 2 * p.caster_mass - _KEPT_TRUCK_MODEL_MASS
 
 
 def _check_caster_params(p: SkateboardParams) -> None:
