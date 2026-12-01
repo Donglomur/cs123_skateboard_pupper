@@ -4,6 +4,8 @@ This feature connects a separately trained mounting policy to the rider in the
 same `neural_controller_student` instance. It does not include a trained mounting
 policy. Mounting stays disabled while `mount_model_path` is empty, and copying a
 policy into `policies/mount_policy.json` does not enable it.
+The optional [reference plus residual mode](MOUNT_REFERENCE.md) uses a distinct
+versioned contract; the existing full-action mounting path remains supported.
 
 The intended sequence is: teleoperate beside the board, stop with the sticks
 centred, then press square. With mounting enabled, square activates the mounting
@@ -49,6 +51,10 @@ policy files are rewritten. The temporary files remain until the launch exits.
 `--base-config /path/to/config.yaml` selects a particular configuration; without
 it, `--check` uses this checkout's configuration and a real launch uses the
 installed robot configuration. Check mode validates contracts, not the ROS build.
+For a contract-3 reference mounting policy it also checks nominal cadence. The
+current 520 Hz / 10 configuration fails because the reference requires 50 Hz;
+see [reference timing](MOUNT_REFERENCE.md#cadence-validation-before-launch).
+The launcher neither changes the shared loop rate nor resamples the reference.
 
 The launch checks that the installed launch file and controller library contain
 mount support. It refuses an already-running gamepad or Gemini controller stack;
@@ -77,6 +83,17 @@ Evaluations so far include nominal success, zero successes in four randomized
 trials, and a failed start from a warmed, settled standing state. The wrapper
 makes the workflow executable for future qualified
 candidates; it does not turn those failed evaluations into a usable behavior.
+The separate untrained reference baseline has a
+[nominal scripted-mount-to-learned-v6 simulation result](MOUNT_REFERENCE.md#nominal-scripted-baseline-evidence):
+the default startup and simulated operator-confirmed handoff passed the original
+15 s mount deadline and three seconds of rider retention. Its final lateral
+margin was only 1.708 mm. A subsequent ten-second neutral-retention test failed
+the 25 mm lateral bound at 17.56 s (3.38 s after RIDING), reaching 33.874 mm at
+21.94 s and ending at 32.930 mm at 24.18 s. All four supports and other physical
+predicates remained valid, with no joint-limit or torque-saturation events.
+The three-second pass remains valid for that window; sustained neutral alignment
+failed. Neither result qualifies learned mounting, randomized starts, ROS timing
+or hardware use.
 
 ## Configuration
 
@@ -100,11 +117,20 @@ validates the two policy contracts before activation; an incompatible pair is
 rejected. Do not substitute a rider or an untrained network for the mounting
 policy.
 
-The mount export must also carry `mount_skill.schema_version: 1` and
+The accepted version combinations are:
+
+| Policy | Deploy contract | Mount-skill schema | Reference |
+| --- | --- | --- | --- |
+| Legacy full-action mount | `2` | `1` | Zero-offset `gait_reference`; no `mount_reference`. |
+| Reference plus residual mount | `3` | `2` | `mount_reference.version: 1`; no `gait_reference`. |
+| v6/v13 rider | `2` | Not a mount skill | Existing rider contract. |
+
+The strict payload, observation, action and timing rules for the new combination
+are in [MOUNT_REFERENCE.md](MOUNT_REFERENCE.md). A mount export must carry
 `mount_skill.stage: "mount"`. Unstamped checkpoint exports and preliminary
 `settle` or one-foot stage artifacts are rejected: they are not the full mounting
 skill. The training export stamps this metadata when producing the completed
-mount-stage artifact:
+legacy mount-stage artifact (schema `2` is required for reference mounting):
 
 ```json
 {
@@ -179,6 +205,7 @@ history. Joint positions in every history frame are re-expressed relative to the
 rider's default pose; previous actions are re-expressed from the effective
 applied joint targets using the rider's action scales. The blend feeds its
 effective target back into the rider's next previous-action observation. The
+reference mode also zeroes all 20 frames' reference components at handoff. The
 heading hold resets at handoff. Rider input stays suppressed until the blend
 finishes and fresh centred sticks have been observed for the neutral dwell.
 Only command messages no older than 0.10 s can then drive the rider.
@@ -201,9 +228,9 @@ These tests use fake launch processes to check read-only help/check behavior,
 contract rejection, configuration preservation, policy snapshots, concurrent
 launch refusal, and cleanup. They require the robot's existing PyYAML package.
 
-The current host run passes all 43 synthetic mount-contract checks and seven mount-guard
-test groups, alongside the existing host tests. A ROS build was not available in
-the development environment and has not been verified.
+A ROS build was not available in the development environment and has not been
+verified. Reference-mode software checks do not establish learned mounting,
+physical startup parity or hardware success.
 
 No trained mounting policy, successful autonomous mounting result, or hardware
 deployment is implied by this integration. Keep the feature disabled until a

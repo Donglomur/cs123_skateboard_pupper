@@ -22,6 +22,7 @@ STAGES = {
   "settle": "Mjlab-SkateSplit-MountSettle-Pupper-v3",
   "one-foot": "Mjlab-SkateSplit-MountOneFoot-Pupper-v3",
   "mount": "Mjlab-SkateSplit-Mount-Pupper-v3",
+  "mount-reference": "Mjlab-SkateSplit-MountReference-Pupper-v3",
 }
 
 
@@ -35,6 +36,11 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
   parser.add_argument("--seed", type=int, default=0)
   parser.add_argument("--device", choices=("cuda:0", "cpu"), default="cuda:0")
   parser.add_argument("--smoke-test", action="store_true")
+  parser.add_argument(
+    "--initialize-only",
+    action="store_true",
+    help="Reference task only: save/export the untrained zero-residual baseline; no PPO or rollout",
+  )
   parser.add_argument("--from-scratch", action="store_true")
   parser.add_argument(
     "--initialize-split-mean",
@@ -54,9 +60,29 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
   parser.add_argument("--learning-rate", type=float)
   parser.add_argument("--learning-rate-schedule", choices=("fixed", "adaptive"))
   parser.add_argument("--learning-epochs", type=int)
+  parser.add_argument("--num-steps-per-env", type=int)
+  parser.add_argument("--num-mini-batches", type=int)
+  parser.add_argument("--save-interval", type=int)
+  parser.add_argument("--discount-factor", type=float)
+  parser.add_argument("--entropy-coefficient", type=float)
+  parser.add_argument("--desired-kl", type=float)
+  parser.add_argument("--reference-critic-warmup-iterations", type=int, default=0)
+  parser.add_argument(
+    "--freeze-normalizers-after-warmup",
+    action=argparse.BooleanOptionalAction,
+    default=None,
+    help="Reference training only: freeze actor and critic statistics after calibration",
+  )
+  parser.add_argument("--nominal-anchor-fraction", type=float, default=0.0)
   args = parser.parse_args(argv)
   if args.iterations < 1 or args.num_envs < 1:
     parser.error("--iterations and --num-envs must be positive")
+  if args.initialize_only and (
+    args.stage != "mount-reference" or args.checkpoint or args.smoke_test
+  ):
+    parser.error(
+      "--initialize-only requires mount-reference, no checkpoint or smoke test"
+    )
   if args.initialize_split_mean and (args.stage != "settle" or args.checkpoint):
     parser.error("--initialize-split-mean requires settle with no checkpoint")
   if args.action_std is not None and (
@@ -71,6 +97,43 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.error("--learning-rate must be finite and positive")
   if args.learning_epochs is not None and args.learning_epochs < 1:
     parser.error("--learning-epochs must be positive")
+  for name in ("num_steps_per_env", "num_mini_batches", "save_interval"):
+    value = getattr(args, name)
+    if value is not None and value < 1:
+      parser.error(f"--{name.replace('_', '-')} must be positive")
+  if args.discount_factor is not None and not (
+    math.isfinite(args.discount_factor) and 0 < args.discount_factor <= 1
+  ):
+    parser.error("--discount-factor must be finite and in (0, 1]")
+  if args.entropy_coefficient is not None and not (
+    math.isfinite(args.entropy_coefficient) and args.entropy_coefficient >= 0
+  ):
+    parser.error("--entropy-coefficient must be finite and nonnegative")
+  if args.desired_kl is not None and not (
+    math.isfinite(args.desired_kl) and args.desired_kl > 0
+  ):
+    parser.error("--desired-kl must be finite and positive")
+  if args.reference_critic_warmup_iterations < 0:
+    parser.error("--reference-critic-warmup-iterations must be nonnegative")
+  if not (
+    math.isfinite(args.nominal_anchor_fraction)
+    and 0 <= args.nominal_anchor_fraction < 1
+  ):
+    parser.error("--nominal-anchor-fraction must be finite and in [0, 1)")
+  if (args.reference_critic_warmup_iterations or args.nominal_anchor_fraction) and (
+    args.stage != "mount-reference" or args.initialize_only or args.smoke_test
+  ):
+    parser.error("reference warmup/anchors are opt-in reference training only")
+  if args.freeze_normalizers_after_warmup is not None and (
+    args.stage != "mount-reference" or args.initialize_only or args.smoke_test
+  ):
+    parser.error("normalizer calibration options require reference training")
+  if args.reference_critic_warmup_iterations and args.freeze_actor_normalizer:
+    parser.error(
+      "critic warmup calibrates both normalizers; use --freeze-normalizers-after-warmup"
+    )
+  if args.freeze_normalizers_after_warmup is None:
+    args.freeze_normalizers_after_warmup = True
   if args.checkpoint is not None:
     args.checkpoint = args.checkpoint.resolve()
     if not args.checkpoint.is_file() or args.checkpoint.suffix != ".pt":
@@ -79,6 +142,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     args.stage != "settle"
     and args.checkpoint is None
     and not args.smoke_test
+    and not args.initialize_only
     and not args.from_scratch
   ):
     parser.error("later stages need --checkpoint; use --from-scratch intentionally")
@@ -106,12 +170,125 @@ def source_fingerprint() -> str:
   root = Path(__file__).resolve().parents[2]
   files = [Path(__file__).resolve()]
   files.extend((root / "src/mjlab/tasks/pupper_skate").rglob("*.py"))
+  data = root / "src/mjlab/tasks/pupper_skate/data"
+  if data.is_dir():
+    files.extend(path for path in data.iterdir() if path.suffix in (".json", ".npz"))
   digest = hashlib.sha256()
   for path in sorted(files):
     digest.update(str(path.relative_to(root)).encode())
     digest.update(b"\0")
     digest.update(path.read_bytes())
   return digest.hexdigest()
+
+
+def initialize_reference_baseline(args: argparse.Namespace, task: str) -> None:
+  """Create a portable scripted comparator without optimizer or physics steps."""
+  from dataclasses import asdict
+
+  import numpy as np
+  import torch
+
+  from mjlab.envs import ManagerBasedRlEnv
+  from mjlab.rl import RslRlVecEnvWrapper
+  from mjlab.scripts.export_pupper_policy import ExportConfig, run_export
+  from mjlab.tasks.registry import load_env_cfg, load_rl_cfg, load_runner_cls
+
+  if args.device == "cpu":
+    torch.set_num_threads(2)
+  checkpoint = args.output_dir / "model_0.pt"
+  policy_path = args.output_dir / "policy.json"
+  run_file = args.output_dir / "run.json"
+  if any(path.exists() for path in (checkpoint, policy_path, run_file)):
+    raise FileExistsError("Choose a fresh initialization output directory")
+  cfg = load_env_cfg(task, play=True)
+  cfg.scene.num_envs, cfg.seed = 1, args.seed
+  # Construction only: use the same nominal configuration as the zero-policy
+  # comparator so randomization does not change parameter initialization RNG.
+  cfg.events = {
+    name: term for name, term in cfg.events.items() if term.mode != "startup"
+  }
+  cfg.events["reset_mount"].params.update(
+    xy_noise=0.0, yaw_noise=0.0, relative_yaw_noise=0.0
+  )
+  agent = load_rl_cfg(task)
+  agent.seed, agent.logger, agent.upload_model = args.seed, "tensorboard", False
+  from mjlab.tasks.pupper_skate.rl import MountRunnerCfg
+
+  if not isinstance(agent, MountRunnerCfg):
+    raise TypeError("Reference task requires MountRunnerCfg")
+  if args.action_std is not None:
+    agent.action_std = args.action_std
+  metadata = {
+    "task": task,
+    "stage": "mount-reference",
+    "status": "initializing",
+    "method": "zero_residual_initialization",
+    "training_status": "untrained_scripted_reference_baseline",
+    "optimizer_updates": 0,
+    "ppo_updates": 0,
+    "critic_trained": False,
+    "hardware_qualified": False,
+    "seed": args.seed,
+    "construction_nominal": True,
+    "action_std": agent.action_std,
+    "mount_source_sha256": source_fingerprint(),
+    "started_utc": datetime.now(timezone.utc).isoformat(),
+  }
+  write_json(run_file, metadata)
+  env = None
+  try:
+    raw = ManagerBasedRlEnv(cfg=cfg, device=args.device)
+    env = RslRlVecEnvWrapper(raw, clip_actions=agent.clip_actions)
+    runner_cls = load_runner_cls(task)
+    if runner_cls is None:
+      raise TypeError("Reference task must register its reference-aware runner")
+    runner = runner_cls(env, asdict(agent), device=args.device)
+    runner.alg.eval_mode()
+    actor = runner.alg.get_policy()
+    obs = env.get_observations()["actor"]
+    with torch.no_grad():
+      mean = actor.mlp(actor.obs_normalizer(obs))
+    if torch.count_nonzero(mean).item() or runner.alg.optimizer.state:
+      raise RuntimeError("Initialization must have exact zero mean and fresh optimizer")
+    metadata["mount_reference_contract"] = runner._mount_reference_contract
+    runner.save(str(checkpoint), infos=dict(metadata))
+    env.close()
+    env = None
+    run_export(
+      task,
+      ExportConfig(
+        checkpoint_file=str(checkpoint), output=str(policy_path), device=args.device
+      ),
+    )
+    policy = json.loads(policy_path.read_text())
+    output = policy["layers"][-1]["weights"]
+    if np.any(np.asarray(output[0])) or np.any(np.asarray(output[1])):
+      raise RuntimeError("Export changed the exact zero-residual output layer")
+    policy["mount_training"] = {
+      "method": "zero_residual_initialization",
+      "status": "untrained_scripted_reference_baseline",
+      "optimizer_updates": 0,
+      "ppo_updates": 0,
+      "critic_trained": False,
+    }
+    write_json(policy_path, policy)
+    metadata.update(
+      status="initialized_scripted_reference",
+      checkpoint_output=str(checkpoint),
+      checkpoint_sha256=hashlib.sha256(checkpoint.read_bytes()).hexdigest(),
+      policy_sha256=hashlib.sha256(policy_path.read_bytes()).hexdigest(),
+      physics_steps=0,
+      residual_mean_exactly_zero=True,
+    )
+  except BaseException as exc:
+    metadata.update(status="failed", error=f"{type(exc).__name__}: {exc}")
+    raise
+  finally:
+    if env is not None:
+      env.close()
+    metadata["finished_utc"] = datetime.now(timezone.utc).isoformat()
+    write_json(run_file, metadata)
+  print(f"SCRIPTED ZERO-RESIDUAL BASELINE (untrained): {policy_path}", flush=True)
 
 
 def main(argv: list[str] | None = None) -> None:
@@ -140,6 +317,9 @@ def main(argv: list[str] | None = None) -> None:
 
   task = STAGES[args.stage]
   args.output_dir.mkdir(parents=True, exist_ok=True)
+  if args.initialize_only:
+    initialize_reference_baseline(args, task)
+    return
   if args.smoke_test:
     cfg = load_env_cfg(task)
     cfg.scene.num_envs = min(args.num_envs, 4)
@@ -186,11 +366,13 @@ def main(argv: list[str] | None = None) -> None:
   cfg.agent.seed = args.seed
   cfg.agent.max_iterations = args.iterations
   cfg.agent.logger = "tensorboard"
-  cfg.agent.save_interval = min(100, args.iterations)
+  cfg.agent.save_interval = min(args.save_interval or 100, args.iterations)
   if not isinstance(cfg.agent, MountRunnerCfg):
     raise TypeError("Mount task did not register its mounting runner configuration")
   cfg.agent.initialize_split_mean = args.initialize_split_mean
-  cfg.agent.action_std = args.action_std
+  cfg.agent.initialize_zero_residual = args.stage == "mount-reference"
+  if args.action_std is not None:
+    cfg.agent.action_std = args.action_std
   cfg.agent.freeze_actor_normalizer = args.freeze_actor_normalizer
   if args.learning_rate is not None:
     cfg.agent.algorithm.learning_rate = args.learning_rate
@@ -199,6 +381,34 @@ def main(argv: list[str] | None = None) -> None:
     cfg.agent.algorithm.schedule = args.learning_rate_schedule
   if args.learning_epochs is not None:
     cfg.agent.algorithm.num_learning_epochs = args.learning_epochs
+  if args.num_steps_per_env is not None:
+    cfg.agent.num_steps_per_env = args.num_steps_per_env
+  if args.num_mini_batches is not None:
+    cfg.agent.algorithm.num_mini_batches = args.num_mini_batches
+  if args.discount_factor is not None:
+    cfg.agent.algorithm.gamma = args.discount_factor
+  if args.entropy_coefficient is not None:
+    cfg.agent.algorithm.entropy_coef = args.entropy_coefficient
+  if args.desired_kl is not None:
+    cfg.agent.algorithm.desired_kl = args.desired_kl
+  anchor_metadata = None
+  if args.nominal_anchor_fraction:
+    from dataclasses import replace
+
+    from mjlab.tasks.pupper_skate.reference_training_mixture import (
+      with_nominal_mount_anchors,
+    )
+
+    mixed, anchor_metadata = with_nominal_mount_anchors(
+      cfg.env, args.nominal_anchor_fraction, training=True
+    )
+    cfg = replace(cfg, env=mixed)
+  if not isinstance(cfg.agent, MountRunnerCfg):
+    raise TypeError("Reference mixture must preserve MountRunnerCfg")
+  cfg.agent.reference_critic_warmup_iterations = args.reference_critic_warmup_iterations
+  cfg.agent.reference_freeze_normalizers_after_warmup = (
+    args.freeze_normalizers_after_warmup
+  )
   if args.checkpoint:
     # run_train resolves a checkpoint as log_dir.parent / run / checkpoint.
     # Copy the exact requested input into this run; never select "latest" from
@@ -222,11 +432,22 @@ def main(argv: list[str] | None = None) -> None:
       else None
     ),
     "initialize_split_mean": args.initialize_split_mean,
+    "initialize_zero_residual": args.stage == "mount-reference",
     "action_std_override": args.action_std,
     "freeze_actor_normalizer": args.freeze_actor_normalizer,
     "learning_rate_override": args.learning_rate,
     "learning_rate_schedule": cfg.agent.algorithm.schedule,
     "learning_epochs": cfg.agent.algorithm.num_learning_epochs,
+    "num_steps_per_env": cfg.agent.num_steps_per_env,
+    "num_mini_batches": cfg.agent.algorithm.num_mini_batches,
+    "save_interval": cfg.agent.save_interval,
+    "discount_factor": cfg.agent.algorithm.gamma,
+    "entropy_coefficient": cfg.agent.algorithm.entropy_coef,
+    "desired_kl": cfg.agent.algorithm.desired_kl,
+    "reference_critic_warmup_iterations": args.reference_critic_warmup_iterations,
+    "freeze_normalizers_after_warmup": args.freeze_normalizers_after_warmup,
+    "nominal_anchor_fraction": args.nominal_anchor_fraction,
+    "nominal_anchor_configuration": anchor_metadata,
     "source_revision": source_revision(),
     "mount_source_sha256": source_fingerprint(),
     "slurm_job_id": os.environ.get("SLURM_JOB_ID"),
@@ -260,15 +481,24 @@ def main(argv: list[str] | None = None) -> None:
     # not a success claim: the separate audit must still evaluate the skill.
     policy_path = args.output_dir / "policy.json"
     policy = json.loads(policy_path.read_text())
-    policy["mount_skill"] = {
-      "schema_version": 1,
-      "stage": args.stage,
-      "entry": "manually_aligned_floor_stand",
-      "hardware_qualified": False,
-      "board_center_offset_m": [-0.01, 0.23],
-      "deck_top_m": 0.103,
-      "mount_source_sha256": metadata["mount_source_sha256"],
-    }
+    if args.stage == "mount-reference":
+      if (
+        policy.get("contract_version") != 3
+        or policy.get("mount_skill", {}).get("schema_version") != 2
+      ):
+        raise RuntimeError("Reference export lost its versioned mounting contract")
+      policy["mount_skill"]["mount_source_sha256"] = metadata["mount_source_sha256"]
+      policy["mount_training"]["iterations_requested"] = args.iterations
+    else:
+      policy["mount_skill"] = {
+        "schema_version": 1,
+        "stage": args.stage,
+        "entry": "manually_aligned_floor_stand",
+        "hardware_qualified": False,
+        "board_center_offset_m": [-0.01, 0.23],
+        "deck_top_m": 0.103,
+        "mount_source_sha256": metadata["mount_source_sha256"],
+      }
     write_json(policy_path, policy)
     metadata.update(status="trained_unaudited", checkpoint_output=str(checkpoints[-1]))
   except BaseException as exc:

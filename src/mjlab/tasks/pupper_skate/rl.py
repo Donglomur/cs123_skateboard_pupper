@@ -11,8 +11,11 @@ its accumulated moments.
 
 from __future__ import annotations
 
+import copy
+import json
 import math
 from dataclasses import dataclass
+from pathlib import Path
 
 import torch
 from rsl_rl.env import VecEnv
@@ -34,6 +37,12 @@ from mjlab.tasks.pupper.rl import PupperOnPolicyRunner
 class MountRunnerCfg(RslRlOnPolicyRunnerCfg):
   initialize_split_mean: bool = False
   """Initialize a fresh actor to hold the split pose; default keeps the baseline."""
+  initialize_zero_residual: bool = False
+  """Initialize the reference task's fresh actor to exactly zero residual.
+
+  Only the final mean layer is zeroed. A later checkpoint load replaces this
+  fresh initialization; restored learned residual weights are never zeroed.
+  """
   action_std: float | None = None
   """Override Gaussian exploration, also after loading a fine-tuning checkpoint.
 
@@ -54,6 +63,10 @@ class MountRunnerCfg(RslRlOnPolicyRunnerCfg):
   their own rates, so changing algorithm.learning_rate alone cannot reliably
   configure fine-tuning, especially with a fixed schedule.
   """
+  reference_critic_warmup_iterations: int = 0
+  """Opt-in total critic-only iterations before the first residual PPO update."""
+  reference_freeze_normalizers_after_warmup: bool = True
+  """Freeze both calibrated normalizers after successful reference warmup."""
 
 
 def freeze_mount_actor_normalizer(actor: MLPModel) -> None:
@@ -140,6 +153,158 @@ def initialize_split_action_mean(
   return mean.detach().clone()
 
 
+def mount_reference_checkpoint_contract(env: ManagerBasedRlEnv) -> dict | None:
+  """Bind residual weights to the task, observation provider and frozen table."""
+  from mjlab.tasks.pupper_skate.mdp.mount_reference import (
+    MountReferenceAction,
+    mount_reference_metadata,
+  )
+
+  action = env.action_manager.get_term("joint_pos")
+  if not isinstance(action, MountReferenceAction):
+    return None
+  observation = env.observation_manager.get_term_cfg("actor", "policy")
+  metadata = mount_reference_metadata(env)
+  return {
+    "task_id": "Mjlab-SkateSplit-MountReference-Pupper-v3",
+    "provider": f"{type(action).__module__}.{type(action).__qualname__}",
+    "observation_provider": f"{observation.func.__module__}.{observation.func.__qualname__}",
+    "contract_version": 3,
+    "reference_version": metadata["version"],
+    "source_trajectory_sha256": metadata["source_trajectory_sha256"],
+    "target_table_sha256": metadata["target_table_sha256"],
+  }
+
+
+def validate_mount_checkpoint_contract(checkpoint: dict, expected: dict | None) -> None:
+  """Reject cross-family or different-reference weights before model mutation."""
+  infos = checkpoint.get("infos") or {}
+  if not isinstance(infos, dict):
+    raise ValueError("Mount checkpoint infos must be a mapping")
+  actual = infos.get("mount_reference_contract")
+  if actual is None and expected is None:
+    return
+  if expected is None:
+    raise ValueError("Reference residual checkpoint cannot load into a legacy task")
+  if (
+    not isinstance(actual, dict)
+    or actual != expected
+    or any(type(actual.get(key)) is not type(value) for key, value in expected.items())
+  ):
+    raise ValueError(
+      "Mount reference checkpoint task/provider/reference contract does not match; "
+      "legacy full-action weights are not a residual warm start"
+    )
+
+
+def initialize_zero_residual_mean(actor: MLPModel, env: ManagerBasedRlEnv) -> None:
+  """Zero only the residual mean head, preserving hidden state and variance."""
+  if mount_reference_checkpoint_contract(env) is None:
+    raise ValueError("Zero residual initialization requires the reference mount task")
+  if not isinstance(actor.distribution, GaussianDistribution):
+    raise ValueError("Zero residual initialization requires a Gaussian actor")
+  final = actor.mlp[-1]
+  if not isinstance(final, nn.Linear) or final.out_features != len(JOINT_NAMES):
+    raise ValueError(
+      "Zero residual initialization requires a final 12-output linear layer"
+    )
+  if final.bias is None:
+    raise ValueError("Zero residual initialization requires an output bias")
+  with torch.no_grad():
+    final.weight.zero_()
+    final.bias.zero_()
+
+
+def reference_training_metadata(infos: dict) -> dict:
+  """Portable phase provenance; critic calibration is never labeled actor PPO."""
+  state = infos.get("reference_training_state", {})
+  warmup = infos.get("reference_critic_warmup", {})
+  updates = state.get("actor_updates_completed", 0)
+  completed = warmup.get("completed_iterations", 0)
+  if updates:
+    method, status = "ppo", "trained_unaudited"
+  elif completed:
+    method, status = (
+      "zero_residual_critic_warmup",
+      "scripted_reference_critic_calibrated"
+      if warmup.get("complete")
+      else "scripted_reference_critic_warmup_incomplete",
+    )
+  else:
+    method, status = (
+      "zero_residual_initialization",
+      "untrained_scripted_reference_baseline",
+    )
+  return {
+    "method": method,
+    "status": status,
+    "ppo_updates": updates,
+    "critic_warmup_iterations": completed,
+    "optimizer_updates": updates + completed,
+    "critic_trained": bool(updates or completed),
+    "normalizers_frozen": warmup.get("normalizers_frozen", False),
+  }
+
+
+def _validate_reference_progress(infos: dict) -> None:
+  warmup = infos.get("reference_critic_warmup")
+  if warmup is not None:
+    if (
+      not isinstance(warmup, dict)
+      or type(warmup.get("schema_version")) is not int
+      or warmup["schema_version"] != 1
+    ):
+      raise ValueError("Invalid reference critic warmup schema")
+    for key in ("requested_iterations", "completed_iterations"):
+      if type(warmup.get(key)) is not int or warmup[key] < 0:
+        raise ValueError(f"Invalid reference critic warmup {key}")
+    for key in ("complete", "normalizers_frozen"):
+      if type(warmup.get(key)) is not bool:
+        raise ValueError(f"Invalid reference critic warmup {key}")
+    if (
+      "freeze_normalizers_after_warmup" in warmup
+      and type(warmup["freeze_normalizers_after_warmup"]) is not bool
+    ):
+      raise ValueError("Invalid reference critic warmup normalizer freeze plan")
+    requested, completed = (
+      warmup["requested_iterations"],
+      warmup["completed_iterations"],
+    )
+    if (
+      completed > requested
+      or (warmup["complete"] and (not requested or completed != requested))
+      or (warmup["normalizers_frozen"] and not warmup["complete"])
+    ):
+      raise ValueError("Inconsistent reference critic warmup progress")
+  state = infos.get("reference_training_state")
+  if state is not None:
+    if (
+      not isinstance(state, dict)
+      or type(state.get("schema_version")) is not int
+      or state["schema_version"] != 1
+    ):
+      raise ValueError("Invalid reference training state schema")
+    if state.get("phase") not in {
+      "initialized",
+      "critic_warmup",
+      "critic_calibrated",
+      "actor_ppo",
+    }:
+      raise ValueError("Invalid reference training phase")
+    updates = state.get("actor_updates_completed")
+    rate = state.get("scheduler_learning_rate")
+    if type(updates) is not int or updates < 0:
+      raise ValueError("Invalid reference actor update count")
+    if type(rate) is not int and type(rate) is not float:
+      raise ValueError("Invalid reference scheduler learning rate")
+    if not math.isfinite(rate) or rate <= 0:
+      raise ValueError("Invalid reference scheduler learning rate")
+    if (updates > 0) != (state["phase"] == "actor_ppo"):
+      raise ValueError("Inconsistent reference actor phase/count")
+    if updates and warmup and warmup["requested_iterations"] and not warmup["complete"]:
+      raise ValueError("Actor PPO cannot precede completed reference warmup")
+
+
 class MountOnPolicyRunner(PupperOnPolicyRunner):
   """Mount runner with explicit initialization and fine-tuning overrides."""
 
@@ -151,9 +316,38 @@ class MountOnPolicyRunner(PupperOnPolicyRunner):
     device: str = "cpu",
   ) -> None:
     initialize = train_cfg.get("initialize_split_mean", False)
+    initialize_residual = train_cfg.get("initialize_zero_residual", False)
+    if initialize and initialize_residual:
+      raise ValueError(
+        "Split-mean and zero-residual initialization are mutually exclusive"
+      )
     self._mount_action_std = train_cfg.get("action_std")
     self._freeze_actor_normalizer = train_cfg.get("freeze_actor_normalizer", False)
     self._mount_learning_rate = train_cfg.get("learning_rate_override")
+    requested = train_cfg.get("reference_critic_warmup_iterations", 0)
+    freeze = train_cfg.get("reference_freeze_normalizers_after_warmup", True)
+    if type(requested) is not int or requested < 0:
+      raise ValueError(
+        "Reference critic warmup iterations must be a nonnegative integer"
+      )
+    if type(freeze) is not bool:
+      raise ValueError("Reference normalizer freeze must be a boolean")
+    if requested and self._freeze_actor_normalizer:
+      raise ValueError("Reference critic warmup calibrates both normalizers")
+    self._reference_warmup_requested = requested
+    self._reference_freeze_normalizers = freeze
+    self._reference_warmup = {
+      "schema_version": 1,
+      "requested_iterations": requested,
+      "completed_iterations": 0,
+      "complete": False,
+      "normalizers_frozen": False,
+      "freeze_normalizers_after_warmup": freeze,
+    }
+    self._reference_actor_updates = 0
+    self._reference_actor_learning = False
+    self._reference_warmup_failed = False
+    self._reference_partial_load = False
     if self._mount_action_std is not None and (
       not math.isfinite(self._mount_action_std) or self._mount_action_std <= 0
     ):
@@ -163,11 +357,169 @@ class MountOnPolicyRunner(PupperOnPolicyRunner):
     ):
       raise ValueError("Mount learning_rate_override must be finite and positive")
     super().__init__(env, train_cfg, log_dir, device)
+    self._reference_normalizer_defaults = [
+      getattr(model.obs_normalizer, "until", None)
+      for model in (self.alg.actor, self.alg.critic)
+    ]
+    self._mount_reference_contract = mount_reference_checkpoint_contract(
+      self.env.unwrapped
+    )
+    if self._mount_reference_contract is not None and not initialize_residual:
+      raise ValueError("Fresh reference task actors must initialize_zero_residual")
+    if requested and self._mount_reference_contract is None:
+      raise ValueError("Critic warmup requires the reference mounting task")
     if initialize:
       initialize_split_action_mean(
         self.alg.get_policy(), self.env.unwrapped, train_cfg.get("clip_actions")
       )
+    if initialize_residual:
+      initialize_zero_residual_mean(self.alg.get_policy(), self.env.unwrapped)
     self._apply_mount_overrides()
+
+  def save(self, path: str, infos=None):
+    if self._mount_reference_contract is not None:
+      if self._reference_warmup_failed:
+        raise RuntimeError("Failed reference warmup cannot be checkpointed; reload")
+      infos = {
+        **(infos or {}),
+        "mount_reference_contract": dict(self._mount_reference_contract),
+        "reference_critic_warmup": copy.deepcopy(self._reference_warmup),
+        "reference_training_state": self._reference_training_state(),
+      }
+    super().save(path, infos)
+
+  def _reference_training_state(self) -> dict:
+    updates = self._reference_actor_updates
+    warmup = self._reference_warmup
+    phase = "initialized"
+    if warmup["completed_iterations"]:
+      phase = "critic_calibrated" if warmup["complete"] else "critic_warmup"
+    if updates:
+      phase = "actor_ppo"
+    return {
+      "schema_version": 1,
+      "phase": phase,
+      "actor_updates_completed": updates,
+      "scheduler_learning_rate": float(self.alg.learning_rate),
+    }
+
+  def _export_deploy_json(self, out_dir: Path) -> None:
+    super()._export_deploy_json(out_dir)
+    if self._mount_reference_contract is not None:
+      path = out_dir / "policy.json"
+      policy = json.loads(path.read_text())
+      training = reference_training_metadata(
+        {
+          "reference_training_state": self._reference_training_state(),
+          "reference_critic_warmup": self._reference_warmup,
+        }
+      )
+      if not training["ppo_updates"]:
+        head = self.alg.get_policy().mlp[-1]
+        if not isinstance(head, nn.Linear) or head.bias is None:
+          raise ValueError("Reference actor requires a final biased linear layer")
+        if bool(torch.count_nonzero(head.weight)) or bool(
+          torch.count_nonzero(head.bias)
+        ):
+          raise ValueError(
+            "Checkpoint claims no residual actor updates but has nonzero output"
+          )
+      policy["mount_training"] = training
+      path.write_text(json.dumps(policy, indent=2) + "\n")
+
+  def _write_warmup_report(self, report: dict) -> None:
+    log_dir = getattr(self.logger, "log_dir", None)
+    if log_dir is not None:
+      path = Path(log_dir) / "reference_warmup.json"
+      temporary = path.with_suffix(".json.tmp")
+      temporary.write_text(json.dumps(report, indent=2) + "\n")
+      temporary.replace(path)
+
+  def _run_reference_warmup(self) -> None:
+    from mjlab.tasks.pupper_skate.reference_learning import run_reference_critic_warmup
+
+    progress = self._reference_warmup
+    if progress["complete"] or not progress["requested_iterations"]:
+      return
+    if self._reference_actor_updates:
+      raise ValueError("Cannot warm up the critic after actor PPO has begun")
+    before = progress["completed_iterations"]
+    remaining = progress["requested_iterations"] - before
+    if remaining <= 0:
+      raise ValueError("Incomplete warmup checkpoint has no remaining iterations")
+    log_dir = getattr(self.logger, "log_dir", None)
+
+    def record(report: dict) -> None:
+      progress["completed_iterations"] = report["completed_iterations"]
+      self._write_warmup_report(report)
+      # Do not save the last callback as complete: normalizers are frozen only
+      # after the helper returns successfully and restores the optimizer rates.
+      completed = progress["completed_iterations"]
+      if (
+        log_dir
+        and completed < progress["requested_iterations"]
+        and completed % self.cfg["save_interval"] == 0
+      ):
+        self.save(str(Path(log_dir) / f"reference_warmup_{completed}.pt"))
+
+    try:
+      report = run_reference_critic_warmup(
+        self,
+        remaining,
+        freeze_normalizers=self._reference_freeze_normalizers,
+        completed_iterations=before,
+        on_iteration=record,
+      )
+    except BaseException as exc:
+      self._reference_warmup_failed = True
+      report = getattr(
+        exc,
+        "report",
+        getattr(
+          exc, "reference_warmup_report", {"status": "failed", "error": str(exc)}
+        ),
+      )
+      self._write_warmup_report(report)
+      raise
+    progress.update(
+      completed_iterations=report["completed_iterations"],
+      complete=True,
+      normalizers_frozen=report["normalizers_frozen"],
+    )
+    self._write_warmup_report(report)
+    if log_dir:
+      self.save(str(Path(log_dir) / "reference_warmup_complete.pt"))
+
+  def learn(
+    self, num_learning_iterations: int, init_at_random_ep_len: bool = False
+  ) -> None:
+    # The generic trainer requests random episode ages. A finite reference
+    # skill must keep its complete horizon aligned with reference tick zero.
+    if self._mount_reference_contract is None:
+      return super().learn(num_learning_iterations, init_at_random_ep_len)
+    if self._reference_warmup_failed:
+      raise RuntimeError("Reference warmup failed; reload a valid checkpoint")
+    if self._reference_partial_load:
+      raise RuntimeError(
+        "Reference learning requires a full actor/critic/optimizer/iteration load"
+      )
+    self._run_reference_warmup()
+    self._reference_actor_learning = True
+    original_update = self.alg.update
+
+    def counted_update():
+      result = original_update()
+      # RSL's checkpoint iteration is a zero-based label and is reused on
+      # resume. Count actual returned PPO updates independently of that label.
+      self._reference_actor_updates += 1
+      return result
+
+    setattr(self.alg, "update", counted_update)  # noqa: B010 -- temporary bound-method wrapper
+    try:
+      return super().learn(num_learning_iterations, False)
+    finally:
+      setattr(self.alg, "update", original_update)  # noqa: B010
+      self._reference_actor_learning = False
 
   def _apply_mount_overrides(self) -> None:
     actor = self.alg.get_policy()
@@ -187,7 +539,69 @@ class MountOnPolicyRunner(PupperOnPolicyRunner):
     strict: bool = True,
     map_location: str | None = None,
   ) -> dict:
+    # Check before super.load mutates actor, critic, optimizer or environment
+    # counters. The same 960/12 tensor shapes do not imply compatible semantics.
+    checkpoint = torch.load(path, map_location="cpu", weights_only=False)
+    validate_mount_checkpoint_contract(checkpoint, self._mount_reference_contract)
+    saved_infos = checkpoint.get("infos") or {}
+    if self._mount_reference_contract is not None:
+      _validate_reference_progress(saved_infos)
+      progress = saved_infos.get("reference_critic_warmup")
+      if (
+        progress
+        and progress["requested_iterations"] > progress["completed_iterations"]
+        and self._freeze_actor_normalizer
+      ):
+        raise ValueError("Resumed reference warmup calibrates both normalizers")
+      if (
+        progress
+        and progress["completed_iterations"]
+        and self._reference_warmup_requested
+        not in (0, progress["requested_iterations"])
+      ):
+        raise ValueError("Cannot change a checkpoint's reference warmup target")
     infos = super().load(path, load_cfg, strict, map_location)
+    if self._mount_reference_contract is not None:
+      self._reference_partial_load = load_cfg is not None and not all(
+        load_cfg.get(key, False)
+        for key in ("actor", "critic", "optimizer", "iteration")
+      )
+      progress = saved_infos.get("reference_critic_warmup")
+      if progress:
+        self._reference_warmup = copy.deepcopy(progress)
+        if not progress["completed_iterations"] and self._reference_warmup_requested:
+          self._reference_warmup["requested_iterations"] = (
+            self._reference_warmup_requested
+          )
+          self._reference_warmup["freeze_normalizers_after_warmup"] = (
+            self._reference_freeze_normalizers
+          )
+      else:
+        self._reference_warmup = {
+          "schema_version": 1,
+          "requested_iterations": self._reference_warmup_requested,
+          "completed_iterations": 0,
+          "complete": False,
+          "normalizers_frozen": False,
+          "freeze_normalizers_after_warmup": self._reference_freeze_normalizers,
+        }
+      self._reference_freeze_normalizers = self._reference_warmup.get(
+        "freeze_normalizers_after_warmup", self._reference_freeze_normalizers
+      )
+      for model, default_until in zip(
+        (self.alg.actor, self.alg.critic),
+        self._reference_normalizer_defaults,
+        strict=True,
+      ):
+        if isinstance(model.obs_normalizer, EmpiricalNormalization):
+          model.obs_normalizer.until = (
+            0 if self._reference_warmup["normalizers_frozen"] else default_until
+          )
+      state = saved_infos.get("reference_training_state", {})
+      self._reference_actor_updates = state.get("actor_updates_completed", 0)
+      if self._mount_learning_rate is None and "scheduler_learning_rate" in state:
+        self.alg.learning_rate = state["scheduler_learning_rate"]
+      self._reference_warmup_failed = False
     # Deliberate overrides survive saved variance and optimizer learning rates;
     # the normalizer's `until` attribute is not serialized in state_dict.
     # Do not replace parameters or clear the restored optimizer.

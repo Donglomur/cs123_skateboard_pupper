@@ -7,6 +7,9 @@ from mjlab.tasks.pupper_skate.pupper_skate_env_cfg import (
 from mjlab.tasks.pupper_skate.pupper_skate_mount_env_cfg import (
   pupper_skate_mount_env_cfg,
 )
+from mjlab.tasks.pupper_skate.pupper_skate_mount_reference_env_cfg import (
+  pupper_skate_mount_reference_env_cfg,
+)
 from mjlab.tasks.pupper_skate.pupper_skate_split_env_cfg import (
   pupper_skate_split_balance_env_cfg,
   pupper_skate_split_ride_env_cfg,
@@ -92,3 +95,21 @@ for _stage, _task in enumerate(
     rl_cfg=_mount_runner_cfg(_stage),
     runner_cls=MountOnPolicyRunner,
   )
+
+
+def _mount_reference_runner_cfg() -> MountRunnerCfg:
+  cfg = _mount_runner_cfg(2)
+  cfg.experiment_name = "pupper_skate_mount_reference"
+  cfg.initialize_zero_residual = True
+  assert cfg.actor.distribution_cfg is not None
+  cfg.actor.distribution_cfg["init_std"] = 0.03
+  return cfg
+
+
+register_mjlab_task(
+  task_id="Mjlab-SkateSplit-MountReference-Pupper-v3",
+  env_cfg=pupper_skate_mount_reference_env_cfg(),
+  play_env_cfg=pupper_skate_mount_reference_env_cfg(play=True),
+  rl_cfg=_mount_reference_runner_cfg(),
+  runner_cls=MountOnPolicyRunner,
+)

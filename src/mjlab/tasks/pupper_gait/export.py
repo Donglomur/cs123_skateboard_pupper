@@ -111,6 +111,10 @@ def gait_frame_kind(env) -> str | None:
   whose reference dims are identically zero.
   """
   params = env.observation_manager.get_term_cfg("actor", "policy").params
+  if params.get("mount_reference") is True:
+    # This separately versioned family is handled by the base exporter. It
+    # must never receive legacy command-driven gait_reference tables.
+    return None
   if "zero_reference" in params:
     return "zeroref"
   if all(k in params for k in _JUMP_PARAM_KEYS):
@@ -338,6 +342,9 @@ def export_pupper_gait_policy_from_env(
   actor: nn.Module, env, *, use_imu: bool = True
 ) -> dict[str, Any]:
   """Export the gait policy: the standard deploy JSON plus ``gait_reference``."""
+  params = env.observation_manager.get_term_cfg("actor", "policy").params
+  if params.get("mount_reference") is True:
+    return export_pupper_policy_from_env(actor, env, use_imu=use_imu)
   policy = export_pupper_policy_from_env(
     actor,
     env,

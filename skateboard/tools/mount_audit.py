@@ -27,6 +27,11 @@ preserving actor noise and IMU latency. --home-hold-seconds 1 holds HOME before
 policy activation, then repeats a newly measured frame into the actor history.
 These are development entry diagnostics, not randomized qualification or the
 controller's startup/fade sequence. Policy time still runs from zero to 15 s.
+
+--stage mount-reference selects the versioned frozen reference plus residual
+action task. Its reference clock starts at policy activation and remains paused
+during a HOME hold. A zero residual replays the scripted teacher; an audit pass
+alone does not establish that the residual actor has learned a mounting skill.
 """
 
 from __future__ import annotations
@@ -46,6 +51,7 @@ TASKS = {
   "settle": "Mjlab-SkateSplit-MountSettle-Pupper-v3",
   "one-foot": "Mjlab-SkateSplit-MountOneFoot-Pupper-v3",
   "mount": "Mjlab-SkateSplit-Mount-Pupper-v3",
+  "mount-reference": "Mjlab-SkateSplit-MountReference-Pupper-v3",
 }
 DEFAULT_RIDER = (
   Path(__file__).resolve().parents[1] / "policies" / "split_steer_v6_max0.3_policy.json"
@@ -384,6 +390,39 @@ def entry_protocol(nominal: bool, home_hold_seconds: float) -> dict[str, Any]:
   }
 
 
+def _mount_reference_action(raw: Any) -> Any | None:
+  """Return the concrete reference action, leaving legacy actions untouched."""
+  manager = getattr(raw, "action_manager", None)
+  get_term = getattr(manager, "get_term", None)
+  if get_term is None:
+    return None
+  from mjlab.tasks.pupper_skate.mdp.mount_reference import MountReferenceAction
+
+  action = get_term("joint_pos")
+  return action if isinstance(action, MountReferenceAction) else None
+
+
+def reference_clock_state(raw: Any) -> dict[str, Any] | None:
+  """Copy the live reference clock without advancing it or reading observations."""
+  action = _mount_reference_action(raw)
+  if action is None:
+    return None
+  from mjlab.tasks.pupper_skate.mdp.mount_reference import mount_reference_metadata
+
+  metadata = mount_reference_metadata(raw)
+  ticks = action.reference_tick.detach().cpu().numpy().copy()
+  return {
+    "clock": metadata["clock"],
+    "sample_period_s": metadata["sample_period_s"],
+    "activation_tick": metadata["activation_tick"],
+    "end_behavior": metadata["end_behavior"],
+    "reference_tick": ticks.tolist(),
+    "reference_index": np.minimum(ticks, len(metadata["joint_targets"]) - 1).tolist(),
+    "source_trajectory_sha256": metadata["source_trajectory_sha256"],
+    "target_table_sha256": metadata["target_table_sha256"],
+  }
+
+
 def hold_home_before_policy(
   raw: Any, env: Any, seconds: float
 ) -> tuple[dict[str, Any], np.ndarray]:
@@ -392,7 +431,9 @@ def hold_home_before_policy(
   No entity, actuator, action, command, termination or IMU latency reset occurs.
   A failed first attempt aborts the whole batch before any policy call; surviving
   worlds are explicitly unattempted. Only a successful hold clears the episode
-  clock and observation-manager history. This is not the controller's fade-in.
+  clock and observation-manager history. Reference actions are paused for HOME
+  and activated at reference tick zero only after a successful hold. This is not
+  the controller's fade-in.
   """
   import torch
 
@@ -404,6 +445,11 @@ def hold_home_before_policy(
     return info, failed
   if raw.cfg.auto_reset:
     raise ValueError("HOME hold requires an audit with auto_reset=False")
+  reference_action = _mount_reference_action(raw)
+  if reference_action is not None:
+    # Zero residual means replay the reference, not hold HOME. Pause the
+    # reference explicitly so entry physics and its clock match the contract.
+    reference_action.pause_reference()
   steps = max(1, math.ceil(seconds / raw.step_dt - 1e-9))
   zeros = torch.zeros(
     (raw.num_envs, raw.action_manager.total_action_dim), device=raw.device
@@ -475,6 +521,10 @@ def hold_home_before_policy(
   # compute() without update_history=True can return unseeded history after a
   # reset; explicitly repeat this actual measured frame across the history.
   raw.episode_length_buf.zero_()
+  if reference_action is not None:
+    # Reset only the reference's activation clock. Its first reference enters
+    # the seeded frame while the effective previous HOME command is retained.
+    reference_action.activate_reference()
   raw.observation_manager.reset()
   observed = raw.observation_manager.compute(update_history=True)
   actor = observed["actor"]
@@ -532,7 +582,7 @@ def validate_mount_export(policy: dict[str, Any], raw: Any) -> None:
   This checks the policy interface, not controller startup or rider transfer.
   """
   from mjlab.asset_zoo.robots.pupper_v3.pupper_constants import JOINT_NAMES
-  from mjlab.tasks.pupper.export import CONTRACT_VERSION
+  from mjlab.tasks.pupper.export import BASE_OBS_COMPONENTS, CONTRACT_VERSION
   from mjlab.tasks.pupper_gait.export import (
     GAIT_OBS_COMPONENTS,
     GAIT_SINGLE_OBS_DIM,
@@ -569,12 +619,81 @@ def validate_mount_export(policy: dict[str, Any], raw: Any) -> None:
       value.detach().cpu().numpy() if hasattr(value, "detach") else np.asarray(value)
     )
 
+  def canonical_match(value: Any, expected: Any) -> bool:
+    # Exact frozen-table metadata is stronger than network parity. Reject
+    # boolean-as-number substitutions, unknown keys and altered table values.
+    if isinstance(expected, dict):
+      return (
+        isinstance(value, dict)
+        and set(value) == set(expected)
+        and all(canonical_match(value[key], item) for key, item in expected.items())
+      )
+    if isinstance(expected, list):
+      return (
+        isinstance(value, list)
+        and len(value) == len(expected)
+        and all(canonical_match(a, b) for a, b in zip(value, expected, strict=True))
+      )
+    if isinstance(expected, bool):
+      return type(value) is bool and value == expected
+    if isinstance(expected, int):
+      return type(value) is int and value == expected
+    if isinstance(expected, float):
+      return type(value) in (int, float) and math.isfinite(value) and value == expected
+    return type(value) is type(expected) and value == expected
+
   robot = raw.scene["robot"]
   action = raw.action_manager.get_term("joint_pos")
   require(
     tuple(action.target_names) == tuple(robot.joint_names) == JOINT_NAMES, "joint order"
   )
-  require(gait_frame_kind(raw) == "zeroref", "zero-reference actor")
+  reference_action = _mount_reference_action(raw)
+  reference_contract = reference_action is not None
+  expected_components = GAIT_OBS_COMPONENTS
+  if reference_contract:
+    from mjlab.tasks.pupper_skate.mdp.mount_reference import (
+      mount_reference_actor_obs,
+      mount_reference_metadata,
+    )
+
+    term = raw.observation_manager.get_term_cfg("actor", "policy")
+    require(
+      term.func is mount_reference_actor_obs
+      and term.params.get("mount_reference") is True
+      and "zero_reference" not in term.params,
+      "mount-reference actor",
+    )
+    expected_components = BASE_OBS_COMPONENTS + (("mount_reference", len(JOINT_NAMES)),)
+    require("gait_reference" not in policy, "reference family")
+    reference_metadata = mount_reference_metadata(raw)
+    require(
+      canonical_match(policy.get("mount_reference"), reference_metadata),
+      "mount_reference",
+    )
+    require(
+      math.isfinite(raw.step_dt)
+      and abs(raw.step_dt - reference_metadata["sample_period_s"]) <= 1e-12,
+      "reference sample period",
+    )
+    skill = policy.get("mount_skill")
+    require(
+      isinstance(skill, dict)
+      and type(skill.get("schema_version")) is int
+      and skill["schema_version"] == 2
+      and skill.get("stage") == "mount",
+      "mount_skill",
+    )
+  else:
+    require(gait_frame_kind(raw) == "zeroref", "zero-reference actor")
+    require("mount_reference" not in policy, "reference family")
+    if "mount_skill" in policy:
+      skill = policy["mount_skill"]
+      require(
+        isinstance(skill, dict)
+        and type(skill.get("schema_version")) is int
+        and skill["schema_version"] == 1,
+        "mount_skill",
+      )
   frame = GAIT_SINGLE_OBS_DIM
   history = raw.observation_manager.get_term_cfg("actor", "policy").history_length
   require(
@@ -582,7 +701,7 @@ def validate_mount_export(policy: dict[str, Any], raw: Any) -> None:
   )
   require(
     type(policy.get("contract_version")) is int
-    and policy["contract_version"] == CONTRACT_VERSION,
+    and policy["contract_version"] == (3 if reference_contract else CONTRACT_VERSION),
     "contract_version",
   )
   require(policy.get("use_imu") is True, "use_imu")
@@ -603,7 +722,7 @@ def validate_mount_export(policy: dict[str, Any], raw: Any) -> None:
     == {
       "frame_order": "newest_first",
       "history": history,
-      "components": [{"name": n, "size": s} for n, s in GAIT_OBS_COMPONENTS],
+      "components": [{"name": n, "size": s} for n, s in expected_components],
     },
     "obs_spec",
   )
@@ -616,6 +735,8 @@ def validate_mount_export(policy: dict[str, Any], raw: Any) -> None:
   match(policy.get("default_joint_pos"), default, "default_joint_pos")
   scale = np.broadcast_to(snapshot(action.scale), (raw.num_envs, len(JOINT_NAMES)))
   match(policy.get("action_scale"), scale[0], "action_scale", scalar=True)
+  if reference_contract:
+    require(bool(np.all(np.asarray(policy["action_scale"]) == 0.75)), "action_scale")
   require(bool(np.allclose(scale, scale[0], rtol=0, atol=0)), "per-world action_scale")
   match(
     snapshot(action.offset), snapshot(robot.data.default_joint_pos), "action offset"
@@ -653,6 +774,8 @@ def validate_mount_export(policy: dict[str, Any], raw: Any) -> None:
         type(hold[key]) in (int, float) and math.isfinite(hold[key]) and hold[key] >= 0,
         f"heading_hold.{key}",
       )
+  if reference_contract:
+    return
   gait = policy.get("gait_reference", {})
   require(isinstance(gait, dict), "gait_reference")
   require(gait.get("joint_names") == list(JOINT_NAMES), "gait_reference.joint_names")
@@ -784,6 +907,14 @@ def run_audit(
       )
       if warm_failed.any():
         protocol["video_clock_origin"] = "pre_activation_failure"
+    reference = reference_clock_state(raw)
+    if reference is not None:
+      reference["policy_activated"] = not bool(warm_failed.any())
+      if not warm_failed.any() and any(reference["reference_tick"]):
+        raise RuntimeError(
+          "Mount reference must start at tick zero at policy activation"
+        )
+      protocol["mount_reference"] = reference
     start_board = snapshot(board.data.root_link_pos_w[:, :2])
     stats = FirstEpisodeAudit(num_envs, raw.step_dt, goal_dwell)
     stats.entry_protocol = protocol

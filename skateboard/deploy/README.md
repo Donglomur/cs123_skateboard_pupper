@@ -5,10 +5,28 @@ controller lives in [pupper_gait_deploy](https://github.com/cs123-stanford/puppe
 `pupper_mount.patch` supplies the companion changes, including the launch helper.
 It is based on companion commit `70df56dd47e98195b7d51fe7ff7194a2581b0e0d`.
 
-No qualified mounting weights ship with this integration. A revised prototype
-passes one nominal and one measured-history settled-entry trial, but fails
-randomized starts and the complete controller-startup simulation. Keep ordinary
-riding setup separate until a mounting candidate is qualified.
+No qualified learned mounting weights ship with this integration. The new
+contract-3 reference/residual path can run an **untrained scripted mounting
+baseline**. In one nominal simulation, that baseline passed mounting and the
+actual C++ transition to the **learned v6 rider**: physical completion and fresh
+simulated L1 at 13.68 s, RIDING at 14.18 s, neutral commands armed at 14.52 s, and
+stable support through 17.18 s, three seconds after RIDING. The original 15 s
+physical/guard audit and registered three-second retention check passed.
+
+A separate 10 s neutral-retention follow-up **failed lateral alignment**:
+error first exceeded the 25 mm limit at 17.56 s (3.38 s after RIDING), peaked at
+33.874 mm at 21.94 s, and ended at 32.930 mm at 24.18 s. The first 859 trace
+rows through 17.18 s matched exactly, preserving the earlier short-window pass.
+All four foot supports and every other physical predicate remained satisfied;
+there were no hard terminations, joint-limit crossings or torque saturation.
+
+This used a 1 s HOME settle, 2 s measured-position hold and 2 s fade; times start
+at first inference. It is not learned mounting improvement, sustained neutral
+alignment, ROS/hardware validation or randomized robustness. The scripted teacher
+still fails all four randomized development starts, and the learned prototypes remain unqualified. The reference-residual
+GPU pilot is **NOT RUN**. See [MOUNT.md](../MOUNT.md) and the companion
+[nominal handoff evidence](MOUNT_REFERENCE.md#nominal-scripted-baseline-evidence)
+for the measured scope and remaining limits.
 
 ## One-time setup
 
@@ -36,23 +54,50 @@ builds it; it does not start a mounting attempt. It applies the checkout's
 existing robot trims. The mount feature remains disabled in the default config.
 The complete ROS build has not been validated by the laptop host tests.
 
-## Each session
+## Contracts and timing preflight
 
-From the skateboard checkout, inspect the candidate pair without launching:
+The companion supports both legacy full-action mounting and the new reference
+plus residual interface:
+
+| Mounting mode | `contract_version` | `mount_skill.schema_version` | Reference |
+| --- | --- | --- | --- |
+| Legacy | `2` | `1` | Existing zero-offset gait reference |
+| Reference plus residual | `3` | `2` | `mount_reference.version: 1` |
+
+The paired v6/v13 rider retains its existing contract. Contract 3 is accepted in
+the paired mounting slot, not as a standalone rider. Its fixed table requires
+50 Hz policy inference. The stock `update_rate: 520` with `repeat_action: 10`
+means 52 Hz and **fails** read-only preflight. The launcher does not change the
+shared controller rate or resample the reference automatically.
+
+An explicitly reviewed `--base-config` selects the configuration to check.
+For example, 500/10 is numerically compatible, but changing the shared loop also
+affects other controllers; the matching ratio does not verify actual ROS cadence
+or hardware behavior. See the companion
+[reference contract and timing guide](MOUNT_REFERENCE.md#cadence-validation-before-launch)
+for exact payload, phase, feedback and cadence requirements.
+
+From the skateboard checkout, inspect the pair and selected configuration
+without launching:
 
 ```bash
 python3 skateboard/deploy/launch_mount.py \
   --deploy-repo "$HOME/pupper_gait_deploy" \
   --mount /absolute/path/to/mount_policy.json \
   --rider "$PWD/skateboard/policies/split_steer_v6_max0.3_policy.json" \
+  --base-config /path/to/reviewed_controller.yaml \
   --check
 ```
 
-After simulation qualification and the required first-run approval, run the
-same command without `--check`. The helper starts one gamepad stack with
-policy controllers inactive, using a temporary session configuration. It
-does not replace the installed v6/v13 files or persistently enable mounting.
-It refuses an existing controller stack instead of stopping it automatically.
+`--check` makes no ROS calls and changes no files. Omitting `--base-config`
+checks the companion checkout's configuration; its stock 52 Hz setting is
+expected to reject a contract-3 pair. A successful check validates files and
+numeric configuration only. No mounting candidate is ready for robot operation
+on the evidence above. The companion guide describes launch behavior for later
+qualified pairs; the helper uses a temporary session configuration and refuses
+an existing controller stack instead of stopping it.
+
+The intended workflow after qualification is:
 
 1. Use **X** to walk and align Pupper beside the board, then centre the sticks.
 2. Press **Square** to activate mounting.

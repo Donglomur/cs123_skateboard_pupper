@@ -275,6 +275,10 @@ SKATE_TASKS = (
   "Mjlab-SkateSplit-Balance-Pupper-v3",
   "Mjlab-SkateSplit-Ride-Pupper-v3",
   "Mjlab-SkateSplit-Steer-Pupper-v3",
+  "Mjlab-SkateSplit-MountSettle-Pupper-v3",
+  "Mjlab-SkateSplit-MountOneFoot-Pupper-v3",
+  "Mjlab-SkateSplit-Mount-Pupper-v3",
+  "Mjlab-SkateSplit-MountReference-Pupper-v3",
 )
 
 
@@ -313,8 +317,8 @@ def test_skate_hold_exports_stamp_the_task_clip(task):
 
 @pytest.mark.parametrize("task", SKATE_TASKS)
 def test_skate_exports_clip_yaw_to_the_trained_range(task):
-  # Only the steer task trains on a yaw-rate command; the other four clip the
-  # robot's yaw command to zero, as before it existed.
+  # Only the steer task trains on a yaw-rate command; the other skate tasks
+  # clip the robot's yaw command to zero, including every mounting stage.
   env = SimpleNamespace(cfg=load_env_cfg(task, play=True))
   wz = (-0.6, 0.6) if "Steer" in task else (0.0, 0.0)
   clip = command_clip_from_env(env)

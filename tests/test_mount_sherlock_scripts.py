@@ -20,6 +20,17 @@ REPO = Path(__file__).resolve().parents[1]
 SUBMIT = REPO / "skateboard/sherlock/submit_mount.sh"
 BATCH = REPO / "skateboard/sherlock/mount.sbatch"
 
+PPO_CONTROLS = (
+  ("num_steps_per_env", "32", int),
+  ("discount_factor", "0.997", float),
+  ("entropy_coefficient", "0", float),
+  ("desired_kl", "0.01", float),
+  ("num_mini_batches", "4", int),
+  ("save_interval", "32", int),
+  ("nominal_anchor_fraction", "0.25", float),
+  ("reference_critic_warmup_iterations", "32", int),
+)
+
 
 def _executable(path: Path, program: str) -> None:
   path.write_text(f"#!{sys.executable}\n" + textwrap.dedent(program))
@@ -77,6 +88,14 @@ def shell_setup(tmp_path: Path) -> dict:
         sys.exit(77)  # The reused image lacks pytest; exercise explicit skip.
     def value(option):
         return python_args[python_args.index(option) + 1]
+    if python_args[:2] == ["-m", "mjlab.scripts.export_pupper_policy"]:
+        if os.environ.get("MOCK_EXPORT_ERROR"):
+            print(os.environ["MOCK_EXPORT_ERROR"], file=sys.stderr)
+        exit_code = int(os.environ.get("MOCK_EXPORT_EXIT", "0"))
+        if exit_code:
+            sys.exit(exit_code)
+        pathlib.Path(value("--output")).write_text('{"policy": "mock public export"}')
+        sys.exit(0)
     if python_args[0].endswith("train_mount.py"):
         output = pathlib.Path(value("--output-dir"))
         if (output / "run.json").exists():
@@ -91,17 +110,35 @@ def shell_setup(tmp_path: Path) -> dict:
         sys.exit(0)
     if python_args[0].endswith("mount_audit.py"):
         output = pathlib.Path(value("--output"))
-        baseline = output.name == "input_audit.json"
-        prefix = "MOCK_INPUT_AUDIT" if baseline else "MOCK_AUDIT"
+        prefix = {
+            "input_audit.json": "MOCK_INPUT_AUDIT",
+            "input_nominal_audit.json": "MOCK_INPUT_NOMINAL_AUDIT",
+            "input_home_hold_audit.json": "MOCK_INPUT_HOME_HOLD_AUDIT",
+            "nominal_audit.json": "MOCK_NOMINAL_AUDIT",
+            "home_hold_audit.json": "MOCK_HOME_HOLD_AUDIT",
+            "audit.json": "MOCK_AUDIT",
+        }[output.name]
         exit_code = int(os.environ.get(prefix + "_EXIT", "0"))
+        if os.environ.get(prefix + "_ERROR"):
+            print(os.environ[prefix + "_ERROR"], file=sys.stderr)
         if os.environ.get(prefix + "_NO_REPORT"):
             sys.exit(exit_code)
         verdict = "PASS" if exit_code == 0 else "FAIL"
         report = {
             "stage": value("--stage"), "policy": value("--policy"),
+            "task": {"settle": "Mjlab-SkateSplit-MountSettle-Pupper-v3",
+                     "one-foot": "Mjlab-SkateSplit-MountOneFoot-Pupper-v3",
+                     "mount": "Mjlab-SkateSplit-Mount-Pupper-v3",
+                     "mount-reference": "Mjlab-SkateSplit-MountReference-Pupper-v3"}[value("--stage")],
             "seed": int(value("--seed")), "criterion": value("--criterion"),
+            "entry_protocol": {
+                "nominal": "--nominal" in python_args,
+                "home_hold_seconds": float(value("--home-hold-seconds")) if "--home-hold-seconds" in python_args else 0.0,
+                "home_hold": {"completed": True, "failed_trials": 0},
+            },
             "passed": exit_code == 0,
             "metrics": {"verdict": verdict, "physical_verdict": verdict,
+                        "guard_verdict": verdict, "combined_verdict": verdict,
                         "criterion": value("--criterion"),
                         "num_trials": int(value("--num-envs"))},
         }
@@ -113,14 +150,16 @@ def shell_setup(tmp_path: Path) -> dict:
             del report["metrics"]
         elif invalid == "stage":
             report["stage"] = "unexpected-stage"
+        elif invalid == "task":
+            report["task"] = "Mjlab-SkateSplit-Mount-Pupper-v3"
         elif invalid == "seed":
             report["seed"] += 1
         elif invalid == "policy":
             report["policy"] = str(output.parent / "different-policy.pt")
         elif invalid == "criterion":
-            report["criterion"] = "combined"
+            report["criterion"] = "physical" if report["criterion"] == "combined" else "combined"
         elif invalid == "metrics_criterion":
-            report["metrics"]["criterion"] = "combined"
+            report["metrics"]["criterion"] = "physical" if report["metrics"]["criterion"] == "combined" else "combined"
         elif invalid == "num_trials":
             report["metrics"]["num_trials"] -= 1
         elif invalid == "verdict":
@@ -130,7 +169,23 @@ def shell_setup(tmp_path: Path) -> dict:
             report["metrics"]["physical_verdict"] = "FAIL"
         elif invalid == "physical_verdict":
             report["metrics"]["physical_verdict"] = "FAIL"
+        elif invalid == "guard_verdict":
+            report["metrics"]["guard_verdict"] = "FAIL"
+        elif invalid == "combined_verdict":
+            report["metrics"]["combined_verdict"] = "FAIL"
+        elif invalid == "nominal":
+            report["entry_protocol"]["nominal"] = not report["entry_protocol"]["nominal"]
+        elif invalid == "home_hold_seconds":
+            report["entry_protocol"]["home_hold_seconds"] += 1
+        elif invalid == "home_hold_incomplete":
+            report["entry_protocol"]["home_hold"]["completed"] = False
+        elif invalid == "home_hold_failed_trials":
+            report["entry_protocol"]["home_hold"]["failed_trials"] = 1
         output.write_text(json.dumps(report))
+        mutate = os.environ.get(prefix + "_MUTATE_INPUT")
+        if mutate:
+            provenance = json.loads((output.parent / "input_policy_provenance.json").read_text())
+            pathlib.Path(provenance[mutate]).write_text('{"changed after audit": true}')
         sys.exit(exit_code)
     raise RuntimeError("Unexpected mocked container command: " + repr(python_args))
     """,
@@ -155,7 +210,7 @@ def shell_setup(tmp_path: Path) -> dict:
   ):
     environment.pop(variable, None)
   for variable in tuple(environment):
-    if variable.startswith("MOCK_INPUT_AUDIT_"):
+    if variable.startswith("MOCK_") and variable != "MOCK_CALLS":
       environment.pop(variable)
   return {
     "source": source,
@@ -213,6 +268,23 @@ def _batch(setup: dict, arguments: list[str]) -> subprocess.CompletedProcess:
   )
 
 
+def _reference_run(setup: dict) -> tuple[Path, list[str]]:
+  checkpoint = setup["scratch"] / "reference checkpoint.pt"
+  checkpoint.write_bytes(b"mock reference checkpoint")
+  result = _submit(setup, "--stage", "mount-reference", "--checkpoint", str(checkpoint))
+  assert result.returncode == 0, result.stderr
+  return checkpoint, _batch_arguments(_calls(setup, "sbatch")[-1])
+
+
+def _ppo_calls(setup: dict) -> list[list[str]]:
+  return [
+    call["python_args"]
+    for call in _calls(setup, "apptainer")
+    if call["python_args"][0].endswith("train_mount.py")
+    and "--smoke-test" not in call["python_args"]
+  ]
+
+
 @pytest.mark.parametrize("partition", [None, "owners,gpu"])
 def test_submission_partition_is_explicit_and_not_requeued(shell_setup, partition):
   options = [] if partition is None else ["--partition", partition]
@@ -228,6 +300,8 @@ def test_submission_partition_is_explicit_and_not_requeued(shell_setup, partitio
   assert arguments[8] == ""
   assert arguments[9] == "0"
   assert arguments[10:13] == ["", "", ""]
+  assert arguments[13:21] == [""] * 8
+  assert arguments[21] == ""
   assert (Path(arguments[4]) / "job-id.txt").read_text().strip() == "12345"
 
 
@@ -407,6 +481,291 @@ def test_split_mean_rejected_when_resuming_settle(shell_setup):
   assert not _calls(shell_setup, "sbatch")
 
 
+def test_mount_reference_requires_checkpoint_before_submission(shell_setup):
+  result = _submit(shell_setup, "--stage", "mount-reference")
+  assert result.returncode == 2
+  assert not _calls(shell_setup, "sbatch")
+
+
+def test_mount_reference_batch_requires_checkpoint_before_container(shell_setup):
+  assert _submit(shell_setup).returncode == 0
+  arguments = _batch_arguments(_calls(shell_setup, "sbatch")[-1])
+  arguments[1] = "mount-reference"
+  result = _batch(shell_setup, arguments)
+  assert result.returncode == 2
+  assert not _calls(shell_setup, "apptainer")
+
+
+@pytest.mark.parametrize("baseline_exit", [0, 1])
+def test_mount_reference_stage_keeps_matching_baseline_and_reports(
+  shell_setup, baseline_exit
+):
+  checkpoint = shell_setup["scratch"] / "reference zero mean.pt"
+  checkpoint.write_bytes(b"mock prebuilt reference checkpoint")
+  result = _submit(
+    shell_setup, "--stage", "mount-reference", "--checkpoint", str(checkpoint)
+  )
+  assert result.returncode == 0, result.stderr
+  arguments = _batch_arguments(_calls(shell_setup, "sbatch")[-1])
+  assert arguments[1] == "mount-reference"
+  assert arguments[6] == str(checkpoint)
+  shell_setup["env"]["MOCK_INPUT_AUDIT_EXIT"] = str(baseline_exit)
+  batch = _batch(shell_setup, arguments)
+  assert batch.returncode == 0, (batch.stdout, batch.stderr)
+  calls = [call["python_args"] for call in _calls(shell_setup, "apptainer")]
+  export = next(
+    args for args in calls if args[:2] == ["-m", "mjlab.scripts.export_pupper_policy"]
+  )
+  run = Path(arguments[4])
+  input_policy = run / "input_policy.json"
+  assert export[2] == "Mjlab-SkateSplit-MountReference-Pupper-v3"
+  assert export[export.index("--checkpoint-file") + 1] == str(checkpoint)
+  assert export[export.index("--output") + 1] == str(input_policy)
+  assert export[export.index("--device") + 1] == "cuda:0"
+  stages = [
+    args for args in calls if args[0].endswith(("train_mount.py", "mount_audit.py"))
+  ]
+  smoke, train = [args for args in stages if args[0].endswith("train_mount.py")]
+  assert "--smoke-test" in smoke
+  assert train[0].endswith("train_mount.py") and "--smoke-test" not in train
+  for command in stages:
+    assert command[command.index("--stage") + 1] == "mount-reference"
+  audits = {
+    Path(args[args.index("--output") + 1]).name: args
+    for args in stages
+    if args[0].endswith("mount_audit.py")
+  }
+  assert set(audits) == {
+    "input_audit.json",
+    "input_nominal_audit.json",
+    "input_home_hold_audit.json",
+    "audit.json",
+    "nominal_audit.json",
+    "home_hold_audit.json",
+  }
+  for name, audit in audits.items():
+    before_training = name.startswith("input_")
+    assert (calls.index(audit) < calls.index(train)) is before_training
+    assert calls.index(export) < calls.index(audit)
+    assert audit[audit.index("--seed") + 1] == "10"
+    assert audit[audit.index("--policy") + 1] == str(
+      input_policy if before_training else run / "train/policy.json"
+    )
+    if name in ("input_audit.json", "audit.json"):
+      assert audit[audit.index("--num-envs") + 1] == "64"
+      assert audit[audit.index("--criterion") + 1] == "physical"
+      assert "--nominal" not in audit
+    else:
+      assert audit[audit.index("--num-envs") + 1] == "1"
+      assert audit[audit.index("--criterion") + 1] == "combined"
+      assert "--nominal" in audit
+      home_hold = (
+        float(audit[audit.index("--home-hold-seconds") + 1])
+        if "--home-hold-seconds" in audit
+        else 0.0
+      )
+      assert home_hold == (1.0 if "home_hold" in name else 0.0)
+  assert train[train.index("--checkpoint") + 1] == str(checkpoint)
+  archive = Path(arguments[5])
+  for name in audits:
+    assert (archive / name).is_file()
+  assert (archive / "input_policy.json").read_bytes() == input_policy.read_bytes()
+  provenance = json.loads((archive / "input_policy_provenance.json").read_text())
+  checkpoint_hash = hashlib.sha256(checkpoint.read_bytes()).hexdigest()
+  policy_hash = hashlib.sha256(input_policy.read_bytes()).hexdigest()
+  assert provenance["checkpoint_sha256"] == checkpoint_hash
+  assert provenance["exported_json_sha256"] == policy_hash
+  input_report = json.loads((archive / "input_audit.json").read_text())
+  assert input_report["stage"] == "mount-reference"
+  assert input_report["metrics"]["physical_verdict"] == (
+    "PASS" if baseline_exit == 0 else "FAIL"
+  )
+  assert json.loads((archive / "audit.json").read_text())["stage"] == "mount-reference"
+  status = json.loads((archive / "status.json").read_text())
+  assert status["stage"] == "mount-reference"
+  assert status["task_id"] == "Mjlab-SkateSplit-MountReference-Pupper-v3"
+  assert status["input_audit_exit_code"] == baseline_exit
+  assert status["input_checkpoint_sha256"] == checkpoint_hash
+  assert status["input_exported_json_sha256"] == policy_hash
+  assert status["status"] == "completed"
+  assert status["hardware_ready"] is False
+  assert checkpoint.read_bytes() == b"mock prebuilt reference checkpoint"
+
+
+@pytest.mark.parametrize("mismatch", ["task", "reference provider"])
+def test_mount_reference_checkpoint_contract_error_stops_before_ppo(
+  shell_setup, mismatch
+):
+  """Public export owns validation; its error must stop audits and PPO."""
+  checkpoint = shell_setup["scratch"] / "legacy checkpoint.pt"
+  checkpoint.write_bytes(b"mock incompatible legacy checkpoint")
+  result = _submit(
+    shell_setup, "--stage", "mount-reference", "--checkpoint", str(checkpoint)
+  )
+  assert result.returncode == 0, result.stderr
+  arguments = _batch_arguments(_calls(shell_setup, "sbatch")[-1])
+  shell_setup["env"].update(
+    MOCK_EXPORT_EXIT="2",
+    MOCK_EXPORT_ERROR=f"Checkpoint {mismatch} mismatch",
+  )
+  batch = _batch(shell_setup, arguments)
+  assert batch.returncode != 0
+  assert f"Checkpoint {mismatch} mismatch" in batch.stderr
+  calls = [call["python_args"] for call in _calls(shell_setup, "apptainer")]
+  assert any(args[:2] == ["-m", "mjlab.scripts.export_pupper_policy"] for args in calls)
+  assert not any(args[0].endswith("mount_audit.py") for args in calls)
+  assert not any(
+    args[0].endswith("train_mount.py") and "--smoke-test" not in args for args in calls
+  )
+  run = Path(arguments[4])
+  assert not (run / "input_policy.json").exists()
+  assert not (run / "input_audit.json").exists()
+  assert not (run / "train").exists()
+  assert json.loads((run / "status.json").read_text())["stage"] == "mount-reference"
+  assert checkpoint.read_bytes() == b"mock incompatible legacy checkpoint"
+
+
+def test_mount_reference_rejects_report_from_original_task(shell_setup):
+  checkpoint = shell_setup["scratch"] / "reference checkpoint.pt"
+  checkpoint.write_bytes(b"mock reference checkpoint")
+  result = _submit(
+    shell_setup, "--stage", "mount-reference", "--checkpoint", str(checkpoint)
+  )
+  assert result.returncode == 0, result.stderr
+  arguments = _batch_arguments(_calls(shell_setup, "sbatch")[-1])
+  shell_setup["env"]["MOCK_INPUT_AUDIT_INVALID_REPORT"] = "task"
+  batch = _batch(shell_setup, arguments)
+  assert batch.returncode != 0
+  calls = [call["python_args"] for call in _calls(shell_setup, "apptainer")]
+  assert not any(
+    args[0].endswith("train_mount.py") and "--smoke-test" not in args for args in calls
+  )
+  report = json.loads((Path(arguments[4]) / "input_audit.json").read_text())
+  assert report["stage"] == "mount-reference"
+  assert report["task"] == "Mjlab-SkateSplit-Mount-Pupper-v3"
+
+
+@pytest.mark.parametrize("gate", ["NOMINAL", "HOME_HOLD"])
+def test_mount_reference_pre_entry_failure_stops_before_ppo(shell_setup, gate):
+  _, arguments = _reference_run(shell_setup)
+  shell_setup["env"][f"MOCK_INPUT_{gate}_AUDIT_EXIT"] = "1"
+  result = _batch(shell_setup, arguments)
+  assert result.returncode != 0
+  assert not _ppo_calls(shell_setup)
+  report = json.loads(
+    (Path(arguments[4]) / f"input_{gate.lower()}_audit.json").read_text()
+  )
+  assert report["metrics"]["combined_verdict"] == "FAIL"
+  assert not (Path(arguments[4]) / "train").exists()
+  status = json.loads((Path(arguments[4]) / "status.json").read_text())
+  assert status["reference_entry_audits_failed"] is True
+
+
+@pytest.mark.parametrize(
+  "invalid",
+  [
+    "missing_report",
+    "malformed",
+    "stage",
+    "task",
+    "policy",
+    "seed",
+    "criterion",
+    "num_trials",
+    "nominal",
+    "home_hold_seconds",
+    "home_hold_incomplete",
+    "home_hold_failed_trials",
+    "guard_verdict",
+    "combined_verdict",
+  ],
+)
+def test_mount_reference_rejects_invalid_entry_protocol_before_ppo(
+  shell_setup, invalid
+):
+  _, arguments = _reference_run(shell_setup)
+  if invalid == "missing_report":
+    shell_setup["env"]["MOCK_INPUT_NOMINAL_AUDIT_NO_REPORT"] = "1"
+  else:
+    shell_setup["env"]["MOCK_INPUT_NOMINAL_AUDIT_INVALID_REPORT"] = invalid
+  result = _batch(shell_setup, arguments)
+  assert result.returncode != 0
+  assert not _ppo_calls(shell_setup)
+  assert not (Path(arguments[4]) / "train").exists()
+
+
+@pytest.mark.parametrize("gate", ["NOMINAL", "HOME_HOLD"])
+def test_mount_reference_post_entry_failure_retains_all_audits(shell_setup, gate):
+  _, arguments = _reference_run(shell_setup)
+  shell_setup["env"][f"MOCK_{gate}_AUDIT_EXIT"] = "1"
+  result = _batch(shell_setup, arguments)
+  assert result.returncode != 0
+  assert len(_ppo_calls(shell_setup)) == 1
+  run, archive = Path(arguments[4]), Path(arguments[5])
+  for name in (
+    "input_policy.json",
+    "input_policy_provenance.json",
+    "policy.json",
+    "run.json",
+    "input_nominal_audit.json",
+    "input_home_hold_audit.json",
+    "input_audit.json",
+    "nominal_audit.json",
+    "home_hold_audit.json",
+    "audit.json",
+    "status.json",
+  ):
+    assert (archive / name).is_file(), name
+  assert (run / "train/model_100.pt").is_file()
+  report = json.loads((archive / f"{gate.lower()}_audit.json").read_text())
+  assert report["metrics"]["combined_verdict"] == "FAIL"
+  assert (
+    json.loads((archive / "audit.json").read_text())["metrics"]["physical_verdict"]
+    == "PASS"
+  )
+  status = json.loads((archive / "status.json").read_text())
+  assert status["status"] == "completed_audit_failed"
+  assert status["reference_entry_audits_failed"] is True
+  assert status["randomized_physical_audit_exit_code"] == 0
+  assert status["exit_code"] != 0
+  assert status["hardware_ready"] is False
+
+
+@pytest.mark.parametrize("artifact", ["checkpoint", "exported_json"])
+def test_mount_reference_rejects_changed_audited_input_before_ppo(
+  shell_setup, artifact
+):
+  _, arguments = _reference_run(shell_setup)
+  shell_setup["env"]["MOCK_INPUT_AUDIT_MUTATE_INPUT"] = artifact
+  result = _batch(shell_setup, arguments)
+  assert result.returncode != 0
+  assert "Audited input changed before training" in result.stderr
+  assert not _ppo_calls(shell_setup)
+
+
+@pytest.mark.parametrize("stage", ["settle", "one-foot", "mount"])
+def test_original_stages_are_not_rewritten_to_mount_reference(shell_setup, stage):
+  options = ["--stage", stage]
+  if stage != "settle":
+    checkpoint = shell_setup["scratch"] / "original checkpoint.pt"
+    checkpoint.write_bytes(b"mock original-stage checkpoint")
+    options.extend(["--checkpoint", str(checkpoint)])
+  result = _submit(shell_setup, *options)
+  assert result.returncode == 0, result.stderr
+  arguments = _batch_arguments(_calls(shell_setup, "sbatch")[-1])
+  batch = _batch(shell_setup, arguments)
+  assert batch.returncode == 0, (batch.stdout, batch.stderr)
+  calls = [call["python_args"] for call in _calls(shell_setup, "apptainer")]
+  assert not any(
+    args[:2] == ["-m", "mjlab.scripts.export_pupper_policy"] for args in calls
+  )
+  stages = [args for args in calls if "--stage" in args]
+  assert stages
+  assert all(args[args.index("--stage") + 1] == stage for args in stages)
+  assert "mount-reference" not in arguments
+  assert json.loads((Path(arguments[5]) / "status.json").read_text())["stage"] == stage
+
+
 def test_manual_resume_has_fresh_output_and_keeps_checkpoint(shell_setup):
   assert _submit(shell_setup).returncode == 0
   first = _batch_arguments(_calls(shell_setup, "sbatch")[-1])
@@ -461,7 +820,7 @@ def test_batch_initializes_training_only_and_archives_physical_audit(
   assert status["hardware_ready"] is False
 
 
-@pytest.mark.parametrize("argument_count", [7, 8, 9, 10, 11, 12, 13])
+@pytest.mark.parametrize("argument_count", range(7, 23))
 def test_batch_accepts_default_and_legacy_arguments(shell_setup, argument_count):
   assert _submit(shell_setup).returncode == 0
   arguments = _batch_arguments(_calls(shell_setup, "sbatch")[-1])[:argument_count]
@@ -473,12 +832,20 @@ def test_batch_accepts_default_and_legacy_arguments(shell_setup, argument_count)
   assert all("--freeze-actor-normalizer" not in args for args in calls)
   for option in ("--learning-rate", "--learning-rate-schedule", "--learning-epochs"):
     assert all(option not in args for args in calls)
+  for name, _, _ in PPO_CONTROLS:
+    option = "--" + name.replace("_", "-")
+    assert all(option not in args for args in calls)
+  assert all("--freeze-normalizers-after-warmup" not in args for args in calls)
+  assert all("--no-freeze-normalizers-after-warmup" not in args for args in calls)
   status = json.loads((Path(arguments[5]) / "status.json").read_text())
   assert status["action_std_override"] is None
   assert status["freeze_actor_normalizer"] is False
   assert status["learning_rate_override"] is None
   assert status["learning_rate_schedule_override"] is None
   assert status["learning_epochs_override"] is None
+  for name, _, _ in PPO_CONTROLS:
+    assert status[name + "_override"] is None
+  assert status["freeze_normalizers_after_warmup_override"] is None
 
 
 def test_freeze_actor_normalizer_requires_checkpoint_before_submission(shell_setup):
@@ -722,6 +1089,266 @@ def test_batch_rejects_invalid_optimizer_overrides_before_container(
   result = _batch(shell_setup, arguments)
   assert result.returncode == 2
   assert not _calls(shell_setup, "apptainer")
+
+
+def test_reference_ppo_controls_reach_training_only_with_typed_status(shell_setup):
+  checkpoint = shell_setup["scratch"] / "PPO input.pt"
+  checkpoint.write_bytes(b"preserve PPO input checkpoint")
+  options = [
+    "--stage",
+    "mount-reference",
+    "--checkpoint",
+    str(checkpoint),
+    "--iterations",
+    "160",
+  ]
+  for name, value, _ in PPO_CONTROLS:
+    options.extend(["--" + name.replace("_", "-"), value])
+  result = _submit(shell_setup, *options)
+  assert result.returncode == 0, result.stderr
+  arguments = _batch_arguments(_calls(shell_setup, "sbatch")[-1])
+  assert arguments[13:21] == [value for _, value, _ in PPO_CONTROLS]
+  batch = _batch(shell_setup, arguments)
+  assert batch.returncode == 0, (batch.stdout, batch.stderr)
+  (training,) = _ppo_calls(shell_setup)
+  calls = [call["python_args"] for call in _calls(shell_setup, "apptainer")]
+  status = json.loads((Path(arguments[5]) / "status.json").read_text())
+  for name, value, value_type in PPO_CONTROLS:
+    option = "--" + name.replace("_", "-")
+    assert training[training.index(option) + 1] == value
+    assert all(option not in args for args in calls if args != training)
+    recorded = status[name + "_override"]
+    assert type(recorded) is value_type
+    assert recorded == pytest.approx(value_type(value))
+  assert "--freeze-actor-normalizer" not in training
+  assert "--freeze-normalizers-after-warmup" not in training
+  assert "--no-freeze-normalizers-after-warmup" not in training
+  assert status["freeze_normalizers_after_warmup_override"] is None
+  assert checkpoint.read_bytes() == b"preserve PPO input checkpoint"
+
+
+@pytest.mark.parametrize(
+  "name,value",
+  [("num_steps_per_env", value) for value in ("", "0", "-1", "1.5")]
+  + [("discount_factor", value) for value in ("", "0", "1.001", "-0.1", "nan", "inf")]
+  + [("entropy_coefficient", value) for value in ("", "-0.01", "nan", "inf")]
+  + [("desired_kl", value) for value in ("", "0", "-0.01", "nan", "inf")]
+  + [("num_mini_batches", value) for value in ("", "0", "-1", "1.5")]
+  + [("save_interval", value) for value in ("", "0", "-1", "1.5")]
+  + [("nominal_anchor_fraction", value) for value in ("", "-0.01", "1", "nan", "inf")]
+  + [("reference_critic_warmup_iterations", value) for value in ("", "-1", "1.5")],
+)
+def test_invalid_ppo_controls_rejected_before_submission(shell_setup, name, value):
+  checkpoint = shell_setup["scratch"] / "PPO input.pt"
+  checkpoint.write_bytes(b"mock input checkpoint")
+  result = _submit(
+    shell_setup,
+    "--stage",
+    "mount-reference",
+    "--checkpoint",
+    str(checkpoint),
+    "--" + name.replace("_", "-"),
+    value,
+  )
+  assert result.returncode == 2
+  assert not _calls(shell_setup, "sbatch")
+
+
+@pytest.mark.parametrize(
+  "index,value",
+  [
+    (13, "0"),
+    (14, "0"),
+    (15, "-1"),
+    (16, "0"),
+    (17, "0"),
+    (18, "0"),
+    (19, "1"),
+    (20, "-1"),
+  ],
+)
+def test_batch_rejects_invalid_ppo_controls_before_container(shell_setup, index, value):
+  _, arguments = _reference_run(shell_setup)
+  arguments[index] = value
+  result = _batch(shell_setup, arguments)
+  assert result.returncode == 2
+  assert not _calls(shell_setup, "apptainer")
+
+
+@pytest.mark.parametrize("stage", ["settle", "one-foot", "mount"])
+@pytest.mark.parametrize(
+  "option,value",
+  [
+    ("--nominal-anchor-fraction", "0.25"),
+    ("--reference-critic-warmup-iterations", "32"),
+  ],
+)
+def test_nonzero_reference_training_controls_rejected_for_original_stages(
+  shell_setup, stage, option, value
+):
+  checkpoint = shell_setup["scratch"] / "original input.pt"
+  checkpoint.write_bytes(b"mock original checkpoint")
+  result = _submit(
+    shell_setup, "--stage", stage, "--checkpoint", str(checkpoint), option, value
+  )
+  assert result.returncode == 2
+  assert not _calls(shell_setup, "sbatch")
+
+
+@pytest.mark.parametrize("stage", ["settle", "one-foot", "mount"])
+def test_zero_reference_controls_and_numeric_endpoints_work_on_original_stages(
+  shell_setup, stage
+):
+  options = [
+    "--stage",
+    stage,
+    "--discount-factor",
+    "1",
+    "--entropy-coefficient",
+    "0",
+    "--nominal-anchor-fraction",
+    "0",
+    "--reference-critic-warmup-iterations",
+    "0",
+  ]
+  if stage != "settle":
+    checkpoint = shell_setup["scratch"] / "original input.pt"
+    checkpoint.write_bytes(b"mock original checkpoint")
+    options.extend(["--checkpoint", str(checkpoint)])
+  result = _submit(shell_setup, *options)
+  assert result.returncode == 0, result.stderr
+  arguments = _batch_arguments(_calls(shell_setup, "sbatch")[-1])
+  batch = _batch(shell_setup, arguments)
+  assert batch.returncode == 0, (batch.stdout, batch.stderr)
+  (training,) = _ppo_calls(shell_setup)
+  for option, value in (
+    ("--discount-factor", "1"),
+    ("--entropy-coefficient", "0"),
+    ("--nominal-anchor-fraction", "0"),
+    ("--reference-critic-warmup-iterations", "0"),
+  ):
+    assert training[training.index(option) + 1] == value
+  status = json.loads((Path(arguments[5]) / "status.json").read_text())
+  assert status["discount_factor_override"] == 1.0
+  assert status["entropy_coefficient_override"] == 0.0
+  assert status["nominal_anchor_fraction_override"] == 0.0
+  assert status["reference_critic_warmup_iterations_override"] == 0
+
+
+@pytest.mark.parametrize(
+  "option,expected,warmup",
+  [
+    ("--freeze-normalizers-after-warmup", True, "0"),
+    ("--no-freeze-normalizers-after-warmup", False, "32"),
+  ],
+)
+def test_reference_normalizer_freeze_override_is_tristate_and_training_only(
+  shell_setup, option, expected, warmup
+):
+  checkpoint = shell_setup["scratch"] / "calibrated reference.pt"
+  checkpoint.write_bytes(b"mock calibrated checkpoint")
+  result = _submit(
+    shell_setup,
+    "--stage",
+    "mount-reference",
+    "--checkpoint",
+    str(checkpoint),
+    "--reference-critic-warmup-iterations",
+    warmup,
+    option,
+  )
+  assert result.returncode == 0, result.stderr
+  arguments = _batch_arguments(_calls(shell_setup, "sbatch")[-1])
+  assert arguments[21] == ("1" if expected else "0")
+  batch = _batch(shell_setup, arguments)
+  assert batch.returncode == 0, (batch.stdout, batch.stderr)
+  (training,) = _ppo_calls(shell_setup)
+  assert option in training
+  opposite = (
+    "--no-freeze-normalizers-after-warmup"
+    if expected
+    else "--freeze-normalizers-after-warmup"
+  )
+  assert opposite not in training
+  calls = [call["python_args"] for call in _calls(shell_setup, "apptainer")]
+  assert all(option not in args for args in calls if args != training)
+  status = json.loads((Path(arguments[5]) / "status.json").read_text())
+  assert status["freeze_normalizers_after_warmup_override"] is expected
+
+
+@pytest.mark.parametrize("stage", ["settle", "one-foot", "mount"])
+@pytest.mark.parametrize(
+  "option",
+  ["--freeze-normalizers-after-warmup", "--no-freeze-normalizers-after-warmup"],
+)
+def test_after_warmup_freeze_overrides_rejected_for_original_stages(
+  shell_setup, stage, option
+):
+  checkpoint = shell_setup["scratch"] / "original input.pt"
+  checkpoint.write_bytes(b"mock original checkpoint")
+  result = _submit(
+    shell_setup, "--stage", stage, "--checkpoint", str(checkpoint), option
+  )
+  assert result.returncode == 2
+  assert not _calls(shell_setup, "sbatch")
+
+
+@pytest.mark.parametrize("value", ["0", "1", "invalid"])
+def test_batch_rejects_after_warmup_freeze_on_original_stage(shell_setup, value):
+  assert _submit(shell_setup).returncode == 0
+  arguments = _batch_arguments(_calls(shell_setup, "sbatch")[-1])
+  arguments[21] = value
+  result = _batch(shell_setup, arguments)
+  assert result.returncode == 2
+  assert not _calls(shell_setup, "apptainer")
+
+
+def test_nonzero_critic_warmup_rejects_frozen_actor_normalizer(shell_setup):
+  checkpoint = shell_setup["scratch"] / "reference input.pt"
+  checkpoint.write_bytes(b"mock reference checkpoint")
+  result = _submit(
+    shell_setup,
+    "--stage",
+    "mount-reference",
+    "--checkpoint",
+    str(checkpoint),
+    "--reference-critic-warmup-iterations",
+    "32",
+    "--freeze-actor-normalizer",
+  )
+  assert result.returncode == 2
+  assert not _calls(shell_setup, "sbatch")
+
+
+def test_batch_rejects_nonzero_warmup_with_frozen_actor_normalizer(shell_setup):
+  _, arguments = _reference_run(shell_setup)
+  arguments[9] = "1"
+  arguments[20] = "32"
+  result = _batch(shell_setup, arguments)
+  assert result.returncode == 2
+  assert not _calls(shell_setup, "apptainer")
+
+
+def test_zero_critic_warmup_preserves_existing_actor_freeze_option(shell_setup):
+  checkpoint = shell_setup["scratch"] / "calibrated reference.pt"
+  checkpoint.write_bytes(b"mock calibrated checkpoint")
+  result = _submit(
+    shell_setup,
+    "--stage",
+    "mount-reference",
+    "--checkpoint",
+    str(checkpoint),
+    "--reference-critic-warmup-iterations",
+    "0",
+    "--freeze-actor-normalizer",
+  )
+  assert result.returncode == 0, result.stderr
+  arguments = _batch_arguments(_calls(shell_setup, "sbatch")[-1])
+  batch = _batch(shell_setup, arguments)
+  assert batch.returncode == 0, (batch.stdout, batch.stderr)
+  (training,) = _ppo_calls(shell_setup)
+  assert "--freeze-actor-normalizer" in training
+  assert training[training.index("--reference-critic-warmup-iterations") + 1] == "0"
 
 
 @pytest.mark.parametrize("existing", ["status", "train", "slurm_restart"])

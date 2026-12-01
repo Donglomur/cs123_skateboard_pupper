@@ -63,6 +63,11 @@ def test_cli_accepts_explicit_zero_home_hold(cli_paths):
   assert args.home_hold_seconds == 0.0
 
 
+def test_cli_accepts_distinct_reference_stage(cli_paths):
+  args = rm.parse_args(cli_paths + ["--stage", "mount-reference"])
+  assert rm.mount_audit.TASKS[args.stage] == "Mjlab-SkateSplit-MountReference-Pupper-v3"
+
+
 def test_sidecar_may_not_overwrite_exported_policy(cli_paths, tmp_path):
   with pytest.raises(SystemExit) as error:
     rm.parse_args(cli_paths + ["--output", str(tmp_path / "policy.mp4")])
@@ -158,6 +163,16 @@ def test_callback_refuses_missing_initial_state(tmp_path, fake_rollout):
   with pytest.raises(ValueError, match="initial state"):
     recorder(fake_rollout.raw, fake_rollout.stats, 1)
   assert recorder.frame_count == 0
+
+
+def test_reference_phase_is_recorded_without_advancing_it(fake_rollout, monkeypatch):
+  f = fake_rollout
+  clock = {"reference_tick": [0, 751], "reference_index": [0, 750]}
+  monkeypatch.setattr(rm.mount_audit, "reference_clock_state", lambda _: clock)
+  state = rm._selected_state(f.raw, f.stats, 1, 0)
+  assert state["reference_tick"] == 751 and state["reference_index"] == 750
+  assert any("Reference tick 751" in line for line in rm._annotation_lines(state, 1))
+  assert clock == {"reference_tick": [0, 751], "reference_index": [0, 750]}
 
 
 def test_sidecar_keeps_failed_selected_outcome_and_partial_batch_scope(

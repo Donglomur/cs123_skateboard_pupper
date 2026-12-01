@@ -431,7 +431,7 @@ def run_export(task_id: str, cfg: ExportConfig) -> Path:
   wrapped = RslRlVecEnvWrapper(env, clip_actions=agent_cfg.clip_actions)
   runner_cls = load_runner_cls(task_id) or MjlabOnPolicyRunner
   runner = runner_cls(wrapped, asdict(agent_cfg), device=device)
-  runner.load(
+  checkpoint_infos = runner.load(
     str(resume_path), load_cfg={"actor": True}, strict=True, map_location=device
   )
   actor = runner.get_inference_policy(device=device).eval()
@@ -454,6 +454,16 @@ def run_export(task_id: str, cfg: ExportConfig) -> Path:
     obs_components=GAIT_OBS_COMPONENTS if is_gait else None,
     command_clip=command_clip,
   )
+  if "mount_reference" in policy:
+    from mjlab.tasks.pupper_skate.rl import reference_training_metadata
+
+    training = reference_training_metadata(checkpoint_infos)
+    weights, bias = policy["layers"][-1]["weights"]
+    if not training["ppo_updates"] and (np.any(weights) or np.any(bias)):
+      raise ValueError(
+        "Checkpoint claims no residual actor updates but has nonzero output"
+      )
+    policy["mount_training"] = training
   if command_clip is not None:
     print(f"[INFO]: Stamping command_clip: {command_clip}")
   if kind == "jump":

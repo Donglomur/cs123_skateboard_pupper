@@ -32,6 +32,8 @@ import torch.nn as nn
 # controller keeps reading version-1 JSONs (no ``contract_version`` key) via its
 # legacy implicit 36/48-dim layouts.
 CONTRACT_VERSION = 2
+# Reference-residual semantics are opt-in; never relabel legacy gait/zero slots.
+MOUNT_REFERENCE_CONTRACT_VERSION = 3
 
 # The base (velocity-task) frame layout, in order. These names are the fixed
 # vocabulary the robot-side observation assembler understands; adding a new
@@ -45,6 +47,56 @@ BASE_OBS_COMPONENTS: tuple[tuple[str, int], ...] = (
   ("joint_pos_rel", 12),
   ("last_action", 12),
 )
+
+MOUNT_REFERENCE_OBS_COMPONENTS: tuple[tuple[str, int], ...] = BASE_OBS_COMPONENTS + (
+  ("mount_reference", 12),
+)
+
+
+def mount_reference_export_metadata(env) -> dict[str, Any] | None:
+  """Recognize only the concrete new action and observation implementation."""
+  term = env.observation_manager.get_term_cfg("actor", "policy")
+  from mjlab.asset_zoo.robots.pupper_v3.pupper_constants import (
+    DEFAULT_POSE,
+    JOINT_NAMES,
+  )
+  from mjlab.tasks.pupper_skate.mdp.mount_reference import (
+    MountReferenceAction,
+    mount_reference_actor_obs,
+    mount_reference_metadata,
+  )
+
+  manager = getattr(env, "action_manager", None)
+  action = (
+    manager.get_term("joint_pos")
+    if manager is not None and "joint_pos" in manager.active_terms
+    else None
+  )
+  marked = term.params.get("mount_reference") is True
+  residual = isinstance(action, MountReferenceAction)
+  if not marked and not residual:
+    return None
+  if not marked or not residual:
+    raise ValueError("Mount reference action and observation marker must match")
+  if term.func is not mount_reference_actor_obs:
+    raise ValueError(
+      "Mount reference export requires its registered observation provider"
+    )
+  if env.action_manager.active_terms != ["joint_pos"]:
+    raise ValueError("Mount reference export requires one joint-position action")
+  assert isinstance(action, MountReferenceAction)
+  robot = env.scene["robot"]
+  if (
+    tuple(robot.joint_names) != JOINT_NAMES or tuple(action.target_names) != JOINT_NAMES
+  ):
+    raise ValueError("Mount reference export requires the canonical Pupper joint order")
+  default = robot.data.default_joint_pos.detach().cpu().numpy()
+  scale = torch.as_tensor(action.scale).detach().cpu().numpy()
+  if not np.allclose(default, DEFAULT_POSE, rtol=0, atol=1e-7):
+    raise ValueError("Mount reference export requires HOME joint defaults")
+  if not np.isfinite(scale).all() or not np.all(scale == 0.75):
+    raise ValueError("Mount reference contract requires residual action scale 0.75")
+  return mount_reference_metadata(env)
 
 
 def _linear_layers(mlp: nn.Module) -> list[nn.Linear]:
@@ -251,6 +303,19 @@ def export_pupper_policy_from_env(
     SINGLE_OBS_DIM,
   )
 
+  mount_reference = mount_reference_export_metadata(env)
+  if mount_reference is not None:
+    if not use_imu:
+      raise ValueError("Mount reference policy requires IMU observations")
+    if single_obs_dim not in (None, 48):
+      raise ValueError("Mount reference policy requires 48-value observation frames")
+    if (
+      obs_components is not None
+      and tuple(obs_components) != MOUNT_REFERENCE_OBS_COMPONENTS
+    ):
+      raise ValueError("Mount reference observation components do not match contract 3")
+    single_obs_dim = 48
+    obs_components = MOUNT_REFERENCE_OBS_COMPONENTS
   if single_obs_dim is None:
     single_obs_dim = SINGLE_OBS_DIM
   if obs_components is None:
@@ -283,7 +348,7 @@ def export_pupper_policy_from_env(
   in_dim = _linear_layers(cast(nn.Module, actor.mlp))[0].in_features
   history = in_dim // single_obs_dim
 
-  return convert_pupper_policy(
+  policy = convert_pupper_policy(
     actor,
     action_scale=PUPPER_ACTION_SCALE,
     kp=float(kps[0]),
@@ -297,6 +362,29 @@ def export_pupper_policy_from_env(
     obs_components=obs_components,
     command_clip=command_clip,
   )
+  if mount_reference is not None:
+    if history != 20:
+      raise ValueError("Mount reference contract requires 20 observation frames")
+    if (
+      command_clip is None
+      or set(command_clip) != {"vx", "vy", "wz"}
+      or any(tuple(bounds) != (0.0, 0.0) for bounds in command_clip.values())
+    ):
+      raise ValueError("Mount reference commands must remain zero")
+    policy.update(
+      contract_version=MOUNT_REFERENCE_CONTRACT_VERSION,
+      mount_reference=mount_reference,
+      heading_hold={"kp": 0.0},
+      mount_skill={
+        "schema_version": 2,
+        "stage": "mount",
+        "entry": "manually_aligned_floor_stand",
+        "hardware_qualified": False,
+        "board_center_offset_m": [-0.01, 0.23],
+        "deck_top_m": 0.103,
+      },
+    )
+  return policy
 
 
 def json_forward(policy: dict[str, Any], x: np.ndarray) -> np.ndarray:

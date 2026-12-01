@@ -154,6 +154,7 @@ def _selected_state(raw: Any, stats: Any, env_index: int, step: int) -> dict[str
   entry = getattr(stats, "entry_protocol", {})
   hold = entry.get("home_hold", {})
   entry_aborted = hold.get("status") == "aborted"
+  reference = mount_audit.reference_clock_state(raw)
   terminations = [
     name
     for name in raw.termination_manager.active_terms
@@ -170,6 +171,12 @@ def _selected_state(raw: Any, stats: Any, env_index: int, step: int) -> dict[str
     "video_clock_origin": entry.get("video_clock_origin", "policy_activation"),
     "nominal": bool(entry.get("nominal", False)),
     "home_hold_seconds": float(entry.get("home_hold_seconds", 0.0)),
+    "reference_tick": reference["reference_tick"][env_index]
+    if reference is not None
+    else None,
+    "reference_index": reference["reference_index"][env_index]
+    if reference is not None
+    else None,
     "goal_completed": math.isfinite(completion),
     "goal_completion_time_s": completion if math.isfinite(completion) else None,
     "stable_now": bool(_array(metrics["stable"])[env_index]),
@@ -227,6 +234,11 @@ def _annotation_lines(state: dict[str, Any], env_index: int) -> tuple[str, ...]:
       else "policy activation"
     )
     lines += (f"Clock: {clock}; HOME hold omitted; not controller fade",)
+  if state.get("reference_tick") is not None:
+    lines += (
+      f"Reference tick {state['reference_tick']} | table index {state['reference_index']} | "
+      "clock begins at policy activation",
+    )
   return lines
 
 
@@ -384,6 +396,7 @@ def main(argv: list[str] | None = None) -> int:
     "final_still": str(recorder.final_still.resolve()),
     "selected_outcome": recorder.last_state,
     "entry_protocol": entry_protocol,
+    "mount_reference": entry_protocol.get("mount_reference"),
     "entry_diagnostic": bool(args.nominal or args.home_hold_seconds > 0),
     "policy_activated": not entry_aborted,
     "video_clock_origin": entry_protocol.get("video_clock_origin", "policy_activation"),
