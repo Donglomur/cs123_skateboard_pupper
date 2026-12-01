@@ -193,6 +193,22 @@ DECK_FEET_SLIDE_WEIGHT = -20.0
 # the stricter check and the sim tools read it.
 STEER_DECK_FEET_SLIDE_WEIGHT = -2.0
 
+# Steer Long: steer for long rides. Steer v10 rode 60 s at 0.3 m/s (x3 wheel
+# drag, 16 envs) with no resets, but the deck feet crept toward the nose at up
+# to 0.12 cm/s: the worst board was at 7.19 of the 8 cm board_slid limit at
+# 60 s and would cross it near 66 s. A 20 s episode at 0.1 cm/s builds about
+# 2 cm, inside board_fore_aft's 3 cm std, so the state the robot falls from is
+# never trained. Hence 40 s episodes.
+COURSE_EPISODE_LENGTH_S = 40.0
+# board_creep pays its full cost from 2 cm/s, so 0.1 cm/s costs about 0.05 a
+# step and the slow creep is all but free. From 0.5 cm/s, 0.1 cm/s costs 0.2.
+# deck_feet_slide stays at steer's -2 (v7 tried -20 and lost right carves).
+COURSE_BOARD_CREEP_CAP = 0.005
+# The robot creeps faster than sim, and lower grip tape friction is the
+# simplest cause. This widens DECK_FOOT_FRICTION_RANGE's low end; it does not
+# tune to one value.
+COURSE_DECK_FOOT_FRICTION_RANGE: tuple[float, float] = (0.3, 1.4)
+
 # Split tasks: strict friction on the contacts. MuJoCo's soft contacts let a
 # loaded foot slip slowly under a steady sideways load; real grip tape holds.
 # The a9x8z66m steer policy over 30 s at 0.3 m/s (16 envs): with the shared
@@ -923,4 +939,18 @@ def pupper_skate_split_steer_env_cfg(play: bool = False) -> ManagerBasedRlEnvCfg
     weight=BOARD_SIDE_CREEP_WEIGHT,
     params={"tau": BOARD_CREEP_TAU, "rate_cap": BOARD_CREEP_CAP},
   )
+  return cfg
+
+
+def pupper_skate_split_course_env_cfg(
+  play: bool = False, slope: bool = False
+) -> ManagerBasedRlEnvCfg:
+  """The steer task for long rides, and with ``slope`` for ramps."""
+  cfg = pupper_skate_split_steer_env_cfg(play=play)
+  if not play:
+    cfg.episode_length_s = COURSE_EPISODE_LENGTH_S
+  creep = cfg.rewards["board_creep"]
+  creep.params = {**creep.params, "rate_cap": COURSE_BOARD_CREEP_CAP}
+  grip = cfg.events["deck_foot_friction"]
+  grip.params = {**grip.params, "ranges": COURSE_DECK_FOOT_FRICTION_RANGE}
   return cfg

@@ -82,6 +82,7 @@ from mjlab.tasks.pupper_skate.pupper_skate_split_env_cfg import (
   STEER_YAW_MIN_SPEED,
   WHEEL_DRAG_SCALE_RANGE,
   pupper_skate_split_balance_env_cfg,
+  pupper_skate_split_course_env_cfg,
   pupper_skate_split_ride_env_cfg,
   pupper_skate_split_steer_env_cfg,
 )
@@ -2722,3 +2723,30 @@ def test_steer_emits_the_hold_correction_when_quiet_and_the_carve_raw(steer_hold
   assert command[0, 2].item() == pytest.approx(STEER_HEADING_HOLD_CLIP)
   assert command[1, 2].item() == pytest.approx(-0.5)
   torch.testing.assert_close(command[:, 0], torch.full_like(zeros, 0.3))
+
+
+def test_course_long_changes_only_the_creep_settings():
+  for play in (False, True):
+    steer = pupper_skate_split_steer_env_cfg(play=play)
+    long = pupper_skate_split_course_env_cfg(play=play)
+    assert long.rewards["board_creep"].params["rate_cap"] == 0.005
+    assert steer.rewards["board_creep"].params["rate_cap"] == BOARD_CREEP_CAP
+    grip = long.events["deck_foot_friction"].params["ranges"]
+    assert grip == (0.3, 1.4)
+    assert steer.events["deck_foot_friction"].params["ranges"] == (0.5, 1.4)
+    assert "slope_gravity" not in long.events
+    assert set(long.rewards) == set(steer.rewards)
+    for name, term in steer.rewards.items():
+      assert long.rewards[name].weight == term.weight
+    assert set(long.terminations) == set(steer.terminations)
+  assert pupper_skate_split_course_env_cfg().episode_length_s == 40.0
+  assert pupper_skate_split_steer_env_cfg().episode_length_s == 20.0
+  # Play keeps the base play config's unlimited episodes.
+  assert (
+    pupper_skate_split_course_env_cfg(play=True).episode_length_s
+    == pupper_skate_split_steer_env_cfg(play=True).episode_length_s
+  )
+
+
+def test_course_tasks_are_registered():
+  assert "Mjlab-SkateSplit-Steer-Long-Pupper-v3" in list_tasks()

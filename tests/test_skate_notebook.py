@@ -14,6 +14,7 @@ from mjlab.tasks.pupper_skate.pupper_skate_env_cfg import (
 )
 from mjlab.tasks.pupper_skate.pupper_skate_split_env_cfg import (
   pupper_skate_split_balance_env_cfg,
+  pupper_skate_split_course_env_cfg,
   pupper_skate_split_ride_env_cfg,
   pupper_skate_split_steer_env_cfg,
 )
@@ -202,3 +203,18 @@ def test_notebook_is_the_tools_output(tmp_path):
     capture_output=True,
   )
   assert out.read_bytes() == NOTEBOOK.read_bytes()
+
+
+def test_notebook_offers_the_long_task():
+  long = "Mjlab-SkateSplit-Steer-Long-Pupper-v3"
+  settings = [c for c in _code_cells() if "NUM_ENVS = " in c]
+  assert len(settings) == 1
+  assert f"#   {long}" in settings[0]
+  assert f"| `{long}` |" in NOTEBOOK.read_text()
+  # The long task trains on the steer table, and the table covers every term.
+  scope: dict = {"TASK": long}
+  exec(_reward_weights_cell(), scope)
+  assert set(scope["REWARD_WEIGHTS"]) == set(
+    pupper_skate_split_course_env_cfg().rewards
+  )
+  assert scope["REWARD_WEIGHTS"]["deck_feet_slide"] == -2.0
