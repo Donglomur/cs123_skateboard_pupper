@@ -159,20 +159,14 @@ uv run --frozen --extra cpu python skateboard/tools/replay_button_mount.py \
 ```
 
 The offline command verifies saved artifact hashes and the report's recording
-and manifest bindings before opening graphics. It requires the recorded MuJoCo
-version and an available offscreen graphics/FFmpeg setup. It loads a private model and displays the
+and manifest bindings before opening graphics. It requires the recorded MuJoCo version and an available
+offscreen graphics/FFmpeg setup. It loads a private model and displays the
 recorded poses; it does not create an environment, run an actor, reset a trial,
 or step physics. Captions show the recorded controller phase, training metadata,
 selected rider and trial result. A recorded failed trial remains labeled failed.
 The video is a pose replay, not a continuation checkpoint or new success audit.
 
 Older traces lack full board articulation and cannot be reconstructed by this
-command. Incomplete or mismatched recordings are refused. A failure within a
-control step, nonfinite state, or unexpected reset can leave an incomplete
-recording, so every failed trial is not necessarily renderable. The current
-audit disables automatic resets.
-
-A static toy fixture exercised the actual MuJoCo offscreen renderer and H.264
-encoder without stepping physics. No complete native board-aware replay bundle
-or successful learned mount-to-rider video has been validated yet; the earlier
-scripted-mount video is a different experiment.
+command. Incomplete or mismatched recordings are refused. No complete native
+board-aware replay bundle or successful learned mount-to-rider video has been
+validated yet; the earlier scripted-mount video is a different experiment.
