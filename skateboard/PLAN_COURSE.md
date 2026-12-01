@@ -1070,6 +1070,66 @@ Checks at 10, 20 and 30 minutes; checkpoint rides at 500 and 1000 iterations:
 20 s straight (resets, heading change) and sticks of +0.5 and -0.5 (the board
 should turn the asked way at 0.4 or more of 0.25 rad/s).
 
+## Task 16: backward and ramp tasks on the front-caster board
+
+Ethan, 2026-12-01: the team built the board with two swivel casters at the
+front and the stock rear truck, and every policy they will use (forward,
+backward, ramp, steering) is to be retrained on it. The forward ride with
+steering is Task 15's `Mjlab-SkateSplit-Steer-CasterFront-Pupper-v3` (training
+as W&B run `wckra62q` from v10). This task adds the other two.
+
+**Files:**
+- Modify: `src/mjlab/tasks/pupper_skate/pupper_skate_split_env_cfg.py`,
+  `src/mjlab/tasks/pupper_skate/config/__init__.py`,
+  `skateboard/tools/make_notebook.py` and the regenerated notebook
+- Test: `tests/test_pupper_skate_split.py`, `tests/test_skate_notebook.py`
+
+**Interfaces, produces:**
+- One helper that turns any split steer-family config into its front-caster
+  version, holding everything `pupper_skate_split_caster_env_cfg(layout="front")`
+  does on top of steer today (board entity from `CASTER_FRONT_WIDE_PARAMS`,
+  `truck_stiffness` dropped, `swivel_drag`, `reset_caster_swivel`, the carve
+  gain `CASTER_CARVE_GAIN` wherever the config passes a carve gain,
+  `CASTER_BOARD_YAW_STD`, `CASTER_BOARD_HEADING_HOLD_WEIGHT`). The existing
+  caster config must come out of it unchanged (pin it with a test written
+  before the refactor).
+- `pupper_skate_split_caster_back_carve_env_cfg(play=False)`: the Back-Carve
+  config (`pupper_skate_split_back_carve_env_cfg`) through that helper. Task id
+  `Mjlab-SkateSplit-Steer-Back-Carve-CasterFront-Pupper-v3`.
+- `pupper_skate_split_caster_ramp_env_cfg(play=False)`: the steer config plus
+  the slope (the Ramp task's `_add_slope` with `RAMP_SLOPE_PITCH_RANGE_DEG`)
+  plus the unloaded-foot charge (the Hold task's helper), through the caster
+  helper. None of Long's three changes. Task id
+  `Mjlab-SkateSplit-Steer-Hold-Ramp-CasterFront-Pupper-v3`.
+- Notebook: the caster branch of the reward table must apply to every caster
+  task id. Change its condition from `"-Steer-Caster" in TASK` to
+  `"Caster" in TASK`. The new ids then pick up, by their names, the Back
+  branch (`-Steer-Back-`: `board_progress` 4.0) and the Hold branch
+  (`-Steer-Hold-`: `deck_foot_unloaded` -2.0) as well. Add a table row and a
+  pick line for each new id.
+
+- [ ] **Step 1: failing tests.** The pin test for the existing caster config;
+  each new config equals its trucks-board parent (Back-Carve; steer + slope +
+  unloaded-foot charge) in commands, terminations, rewards and weights except
+  exactly the caster helper's changes, in training and play; the board entity
+  is the front-caster preset; every other task is unchanged; registration;
+  for each new id, running the notebook's weight loop on its config ends with
+  `board_heading_hold` 1.0 plus its parent's extra term (`board_progress` 4.0,
+  or `deck_foot_unloaded` -2.0) and steer's weights for the rest; the export
+  clips of the caster Back-Carve task are `vx [-0.3, 0.0]`, `wz [-0.6, 0.6]`.
+- [ ] **Step 2:** run them; they fail on the missing names.
+- [ ] **Step 3:** implement; register; notebook; regenerate.
+- [ ] **Step 4:** one-env build check for each new task (play env builds,
+  resets, 100 zero-action steps, no NaN); for the ramp task also with the
+  slope pinned at +4 and -4 degrees.
+- [ ] **Step 5:** run `FORCE_CPU=1 uv run pytest tests/test_pupper_skate_split.py tests/test_skate_notebook.py`; all pass.
+- [ ] **Step 6:** commit: `feat: add backward and ramp tasks on the front-caster board`
+
+**Training (controller):** caster Back-Carve resumes from the trucks-board
+Back-Carve run (`87l787d6`); caster ramp resumes from the forward caster run
+(`wckra62q`) once that has finished. 2500 iterations each, usual early checks
+and checkpoint rides.
+
 ## Accounting
 
 - **Skipped:** tight turns (board limit); ramp transitions in sim (gravity
