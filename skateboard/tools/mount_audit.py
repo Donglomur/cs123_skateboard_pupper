@@ -130,6 +130,220 @@ def _nullable(values: np.ndarray) -> list[float | None]:
   return [float(x) if np.isfinite(x) else None for x in values]
 
 
+class ReadinessDiagnostics:
+  """Read-only attribution of the existing first-episode readiness proxy.
+
+  Inputs are already-computed true simulator measurements, not actor features.
+  This collector never decides acceptance, samples sensors, or resets a world.
+  ``physical_stable`` is the audit's failure/finite-qualified stable predicate.
+  """
+
+  def __init__(
+    self,
+    num_envs: int,
+    step_dt: float,
+    require_support: bool,
+    joint_names: tuple[str, ...] | None = None,
+  ):
+    self.num_envs, self.step_dt = num_envs, step_dt
+    self.require_support = require_support
+    self.joint_names = list(joint_names) if joint_names is not None else None
+    self.scalar_names = (
+      "body_tilt",
+      "angular_speed",
+      "joint_speed",
+      "rider_pose_error",
+    )
+    self.names = (*self.scalar_names, "all_supports", "guard_intersection")
+    shape = (num_envs, len(self.names))
+    self.samples = np.zeros(num_envs, dtype=int)
+    self.stable_samples = np.zeros(num_envs, dtype=int)
+    self.passes = np.zeros(shape, dtype=int)
+    self.stable_passes = np.zeros(shape, dtype=int)
+    self.nonfinite = np.zeros(shape, dtype=int)
+    self.dwell = np.zeros(shape)
+    self.max_dwell = np.zeros(shape)
+    self.stable_dwell = np.zeros(shape)
+    self.max_stable_dwell = np.zeros(shape)
+    self.minimum_margin = np.full(shape, np.inf)
+    self.maximum_margin = np.full(shape, -np.inf)
+    self.stable_minimum_margin = np.full(shape, np.inf)
+    self.stable_maximum_margin = np.full(shape, -np.inf)
+    self.pose_joint_failures = np.zeros((num_envs, 12), dtype=int)
+    self.speed_joint_failures = np.zeros((num_envs, 12), dtype=int)
+    self.stable_pose_joint_failures = np.zeros((num_envs, 12), dtype=int)
+    self.stable_speed_joint_failures = np.zeros((num_envs, 12), dtype=int)
+    self.support_failures = np.zeros((num_envs, 4), dtype=int)
+    self.reconstruction_mismatches = np.zeros(num_envs, dtype=int)
+
+  def update(
+    self,
+    *,
+    active: np.ndarray,
+    physical_stable: np.ndarray,
+    audit_finite: np.ndarray,
+    body_tilt: np.ndarray,
+    angular_speed: np.ndarray,
+    joint_velocity: np.ndarray,
+    joint_position: np.ndarray,
+    rider_default: np.ndarray,
+    deck_contacts: np.ndarray,
+    ground_contacts: np.ndarray,
+    proxy: np.ndarray,
+  ) -> None:
+    active = np.asarray(active, dtype=bool)
+    stable = np.asarray(physical_stable, dtype=bool)
+    pose_error = np.abs(joint_position - rider_default)
+    speed = np.abs(joint_velocity)
+    scalars = np.column_stack(
+      (
+        body_tilt,
+        angular_speed,
+        np.max(speed, axis=1),
+        np.max(pose_error, axis=1),
+      )
+    )
+    limits = np.asarray([GUARD_LIMITS[name] for name in self.scalar_names])
+    finite = np.isfinite(scalars)
+    scalar_pass = finite & (np.abs(scalars) <= limits)
+    supports = np.column_stack((deck_contacts, ground_contacts))
+    support_pass = np.all(supports == 1, axis=1)
+    support_finite = np.isfinite(supports).all(axis=1)
+    reconstructed = scalar_pass.all(axis=1)
+    if self.require_support:
+      reconstructed &= support_pass
+    # The actual preexisting proxy remains authoritative, including legacy
+    # audits whose readiness does not require board support.
+    self.reconstruction_mismatches += active & (reconstructed != proxy)
+    passed = np.column_stack((scalar_pass, support_pass, proxy & audit_finite))
+    finite = np.column_stack(
+      (
+        finite,
+        support_finite,
+        finite.all(axis=1)
+        & (support_finite if self.require_support else True)
+        & audit_finite,
+      )
+    )
+    # Scalar margins are limit - abs(value); support margin counts missing
+    # supports negatively. A heterogeneous conjunction has no scalar margin.
+    margins = np.column_stack(
+      (
+        limits - np.abs(scalars),
+        (supports == 1).sum(axis=1) - 4,
+        np.full(self.num_envs, np.nan),
+      )
+    )
+    ids = np.flatnonzero(active)
+    self.samples[ids] += 1
+    self.stable_samples[ids] += stable[ids]
+    self.passes[ids] += passed[ids]
+    stable_pass = passed & stable[:, None]
+    self.stable_passes[ids] += stable_pass[ids]
+    self.nonfinite[ids] += ~finite[ids]
+    self.dwell[ids] = np.where(passed[ids], self.dwell[ids] + self.step_dt, 0)
+    self.max_dwell[ids] = np.maximum(self.max_dwell[ids], self.dwell[ids])
+    self.stable_dwell[ids] = np.where(
+      stable_pass[ids], self.stable_dwell[ids] + self.step_dt, 0
+    )
+    self.max_stable_dwell[ids] = np.maximum(
+      self.max_stable_dwell[ids], self.stable_dwell[ids]
+    )
+    valid_margin = finite & np.isfinite(margins)
+    self.minimum_margin[ids] = np.minimum(
+      self.minimum_margin[ids], np.where(valid_margin[ids], margins[ids], np.inf)
+    )
+    self.maximum_margin[ids] = np.maximum(
+      self.maximum_margin[ids], np.where(valid_margin[ids], margins[ids], -np.inf)
+    )
+    stable_margin = valid_margin & stable[:, None]
+    self.stable_minimum_margin[ids] = np.minimum(
+      self.stable_minimum_margin[ids],
+      np.where(stable_margin[ids], margins[ids], np.inf),
+    )
+    self.stable_maximum_margin[ids] = np.maximum(
+      self.stable_maximum_margin[ids],
+      np.where(stable_margin[ids], margins[ids], -np.inf),
+    )
+    pose_fail = ~np.isfinite(pose_error) | (
+      pose_error > GUARD_LIMITS["rider_pose_error"]
+    )
+    speed_fail = ~np.isfinite(speed) | (speed > GUARD_LIMITS["joint_speed"])
+    self.pose_joint_failures[ids] += pose_fail[ids]
+    self.speed_joint_failures[ids] += speed_fail[ids]
+    self.stable_pose_joint_failures[ids] += (pose_fail & stable[:, None])[ids]
+    self.stable_speed_joint_failures[ids] += (speed_fail & stable[:, None])[ids]
+    self.support_failures[ids] += supports[ids] != 1
+
+  def summary(self) -> dict[str, Any]:
+    def number(value):
+      return float(value) if np.isfinite(value) else None
+
+    trials = []
+    for i in range(self.num_envs):
+      predicates = {}
+      for j, name in enumerate(self.names):
+        predicates[name] = {
+          "pass_samples": int(self.passes[i, j]),
+          "fail_samples": int(self.samples[i] - self.passes[i, j]),
+          "nonfinite_samples": int(self.nonfinite[i, j]),
+          "longest_pass_dwell_s": float(self.max_dwell[i, j]),
+          "pass_samples_while_physically_stable": int(self.stable_passes[i, j]),
+          "fail_samples_while_physically_stable": int(
+            self.stable_samples[i] - self.stable_passes[i, j]
+          ),
+          "longest_physically_stable_pass_dwell_s": float(self.max_stable_dwell[i, j]),
+          "minimum_margin": number(self.minimum_margin[i, j]),
+          "maximum_margin": number(self.maximum_margin[i, j]),
+          "minimum_margin_while_physically_stable": number(
+            self.stable_minimum_margin[i, j]
+          ),
+          "maximum_margin_while_physically_stable": number(
+            self.stable_maximum_margin[i, j]
+          ),
+        }
+      trials.append(
+        {
+          "samples": int(self.samples[i]),
+          "physically_stable_samples": int(self.stable_samples[i]),
+          "predicates": predicates,
+          "pose_failure_samples_by_joint": self.pose_joint_failures[i].tolist(),
+          "speed_failure_samples_by_joint": self.speed_joint_failures[i].tolist(),
+          "physically_stable_pose_failure_samples_by_joint": self.stable_pose_joint_failures[
+            i
+          ].tolist(),
+          "physically_stable_speed_failure_samples_by_joint": self.stable_speed_joint_failures[
+            i
+          ].tolist(),
+          "support_failure_samples": self.support_failures[i].tolist(),
+          "proxy_reconstruction_mismatch_samples": int(
+            self.reconstruction_mismatches[i]
+          ),
+        }
+      )
+    return {
+      "schema_version": 1,
+      "measurement_source": "true simulator state; independent of noisy actor features",
+      "scope": "first-episode post-step proxy diagnostics only; no controller transfer or freshness test",
+      "physical_stable_basis": "existing audit stable predicate after failure and finite checks",
+      "guard_intersection_basis": "existing readiness proxy AND finite joint-speed, torque-use and board-travel telemetry; same eligibility as audit guard_dwell",
+      "step_dt_s": self.step_dt,
+      "thresholds_inclusive": GUARD_LIMITS.copy(),
+      "threshold_units": {
+        "body_tilt": "rad",
+        "angular_speed": "rad/s",
+        "joint_speed": "rad/s",
+        "rider_pose_error": "rad",
+      },
+      "supports_required_for_proxy": self.require_support,
+      "support_order": ["FL_deck", "BL_deck", "FR_floor", "BR_floor"],
+      "joint_order": "same canonical order as audit robot joint positions and rider default",
+      "joint_names": self.joint_names,
+      "margin_convention": "limit - abs(value), positive is inside; support margin is qualified count minus four; conjunction has no scalar margin",
+      "per_trial": trials,
+    }
+
+
 @dataclass
 class FirstEpisodeAudit:
   """Accumulate terminal-state samples; each env contributes exactly one trial."""
@@ -1185,6 +1399,12 @@ def run_audit(
       protocol["mount_reference"] = reference
     start_board = snapshot(board.data.root_link_pos_w[:, :2])
     stats = FirstEpisodeAudit(num_envs, raw.step_dt, goal_dwell)
+    readiness_diagnostics = ReadinessDiagnostics(
+      num_envs,
+      raw.step_dt,
+      require_support=board_context is not None,
+      joint_names=tuple(robot.joint_names),
+    )
     stats.entry_protocol = protocol
     stats.failed |= warm_failed
     stats.finished |= warm_failed
@@ -1206,6 +1426,9 @@ def run_audit(
         obs, _, done, _ = env.step(action)
         metrics = mount_metrics(raw)
         q, dq = snapshot(robot.data.joint_pos), snapshot(robot.data.joint_vel)
+        stable = snapshot(metrics["stable"]).astype(bool)
+        deck_contacts = snapshot(metrics["deck_contacts"]).astype(bool)
+        ground_contacts = snapshot(metrics["ground_contacts"]).astype(bool)
         limits = snapshot(robot.data.joint_pos_limits)
         joint_limit = np.any(
           (q < limits[..., 0] - 1e-4) | (q > limits[..., 1] + 1e-4), axis=1
@@ -1228,8 +1451,8 @@ def run_audit(
         if board_context is not None:
           proxy = board_readiness_proxy(
             proxy,
-            snapshot(metrics["deck_contacts"]),
-            snapshot(metrics["ground_contacts"]),
+            deck_contacts,
+            ground_contacts,
           )
         done_np = snapshot(done).astype(bool)
         # Preserve failures even if a timeout occurs on the same step.
@@ -1240,19 +1463,36 @@ def run_audit(
         }
         if step == max_steps - 1:
           done_np[:] = True
-        stats.update(
-          stable=snapshot(metrics["stable"]).astype(bool),
+        board_travel = np.linalg.norm(
+          snapshot(board.data.root_link_pos_w[:, :2]) - start_board, axis=1
+        )
+        audit_finite = (
+          np.isfinite(joint_speed) & np.isfinite(torque_use) & np.isfinite(board_travel)
+        )
+        readiness_diagnostics.update(
+          active=~stats.finished,
+          physical_stable=stable & ~failure & audit_finite,
+          audit_finite=audit_finite,
+          body_tilt=tilt,
+          angular_speed=angular_speed,
+          joint_velocity=dq,
+          joint_position=q,
+          rider_default=rider_default,
+          deck_contacts=deck_contacts,
+          ground_contacts=ground_contacts,
           proxy=proxy,
-          deck_contacts=snapshot(metrics["deck_contacts"]).astype(bool),
-          ground_contacts=snapshot(metrics["ground_contacts"]).astype(bool),
+        )
+        stats.update(
+          stable=stable,
+          proxy=proxy,
+          deck_contacts=deck_contacts,
+          ground_contacts=ground_contacts,
           done=done_np,
           failure=failure,
           joint_limit=joint_limit,
           joint_speed=joint_speed,
           torque_use=torque_use,
-          board_travel=np.linalg.norm(
-            snapshot(board.data.root_link_pos_w[:, :2]) - start_board, axis=1
-          ),
+          board_travel=board_travel,
           terminations=terms,
         )
         if on_frame is not None:
@@ -1266,6 +1506,7 @@ def run_audit(
           # The accumulator has latched these first-episode outcomes already.
           reset_finished_envs(raw, reset_ids)
     result = stats.summary(criterion)
+    result["readiness_diagnostics"] = readiness_diagnostics.summary()
     result["entry_protocol"] = protocol
     result["readiness_guard_profile"] = (
       BOARD_GUARD_PROFILE if board_context is not None else LEGACY_GUARD_PROFILE
