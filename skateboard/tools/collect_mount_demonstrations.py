@@ -85,6 +85,15 @@ def declared_cohorts():
         str(i): "train" if i < 24 else "heldout" for i in range(32)
       },
     },
+    "randomized_seed21": {
+      "id": "randomized_seed21",
+      "seed": 21,
+      "nominal": False,
+      "num_worlds": 256,
+      "split_by_world_id": {
+        str(i): "train" if i < 192 else "heldout" for i in range(256)
+      },
+    },
   }
 
 
@@ -95,7 +104,13 @@ def resolve_input(registration_path, item):
 
 def validate_registration(reg, registration_path, *, selected=False):
   require(reg["schema_version"] == 1, "Unsupported registration")
-  require(reg["cohorts"] == declared_cohorts(), "Cohort IDs/splits changed")
+  cohorts = declared_cohorts()
+  historical = {key: cohorts[key] for key in ("nominal_seed10", "randomized_seed20")}
+  require(
+    json.dumps(reg["cohorts"], sort_keys=True, allow_nan=False)
+    in tuple(json.dumps(item, sort_keys=True) for item in (historical, cohorts)),
+    "Cohort IDs/splits changed",
+  )
   require(
     reg["protocol"]
     == {
@@ -163,7 +178,7 @@ def validate_registration(reg, registration_path, *, selected=False):
       execution["authorized"] is True and execution["state"] == "ROOT_SELECTED",
       "Collection not selected",
     )
-    require(execution["selected_cohort"] in declared_cohorts(), "No selected cohort")
+    require(execution["selected_cohort"] in reg["cohorts"], "No selected cohort")
     require(
       execution["attempts"] == 1 and execution["automatic_retry"] is False,
       "One attempt only",
@@ -211,7 +226,7 @@ def validate_registration(reg, registration_path, *, selected=False):
       isinstance(execution["device"], str) and execution["device"].startswith("cuda:"),
       "This collector is a CUDA-physics study, not a Mac qualification",
     )
-    if execution["selected_cohort"] == "randomized_seed20":
+    if not reg["cohorts"][execution["selected_cohort"]]["nominal"]:
       require(
         "positive_control_manifest" in paths,
         "GPU nominal positive control must be bound first",

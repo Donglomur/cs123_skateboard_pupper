@@ -465,10 +465,36 @@ def test_predeclared_split_does_not_reassign_after_outcomes():
   assert [
     i for i in range(32) if randomized["split_by_world_id"][str(i)] == "heldout"
   ] == list(range(24, 32))
-  assert cohorts["nominal_seed10"]["split_by_world_id"] == {"0": "positive_control"}
+  assert cohorts["nominal_seed10"] == {
+    "id": "nominal_seed10",
+    "seed": 10,
+    "nominal": True,
+    "num_worlds": 1,
+    "split_by_world_id": {"0": "positive_control"},
+  }
   randomized["split_by_world_id"]["0"] = "heldout"
   assert (
     collector.declared_cohorts()["randomized_seed20"]["split_by_world_id"]["0"]
+    == "train"
+  )
+
+
+def test_expanded_cohort_has_exact_seed_cardinality_and_predeclared_split():
+  cohorts = collector.declared_cohorts()
+  assert set(cohorts) == {"nominal_seed10", "randomized_seed20", "randomized_seed21"}
+  assert cohorts["randomized_seed21"] == {
+    "id": "randomized_seed21",
+    "seed": 21,
+    "nominal": False,
+    "num_worlds": 256,
+    "split_by_world_id": {
+      **dict.fromkeys(map(str, range(192)), "train"),
+      **dict.fromkeys(map(str, range(192, 256)), "heldout"),
+    },
+  }
+  cohorts["randomized_seed21"]["split_by_world_id"]["191"] = "heldout"
+  assert (
+    collector.declared_cohorts()["randomized_seed21"]["split_by_world_id"]["191"]
     == "train"
   )
 
@@ -718,8 +744,9 @@ def test_inactive_post_reset_data_cannot_rescue_or_poison_original_episode():
   assert checks[1]["active_transitions"] == 750
 
 
-def passing_classification_inputs(n=32):
-  cohort = collector.declared_cohorts()["randomized_seed20"]
+def passing_classification_inputs(cohort_id="randomized_seed20"):
+  cohort = collector.declared_cohorts()[cohort_id]
+  n = cohort["num_worlds"]
   stats = SimpleNamespace(
     ready_ever=np.ones(n, dtype=bool),
     false_ready_ever=np.zeros(n, dtype=bool),
@@ -767,6 +794,33 @@ def test_whole_world_eligibility_preserves_declared_split_and_late_guard_failure
     not row["eligible"]
     for row in collector.classify_worlds(cohort, audit, stats, checks, False)
   )
+
+
+def test_expanded_admission_keeps_whole_worlds_and_split_boundary_on_failure():
+  # Only O(256) metadata: no trajectory arrays, policy calls or physics.
+  cohort, audit, stats, checks = passing_classification_inputs("randomized_seed21")
+  assert all(
+    row["eligible"]
+    for row in collector.classify_worlds(cohort, audit, stats, checks, True)
+  )
+  audit["strict_physical_accepted_per_trial"][0] = False
+  checks[191]["issued_feedback_valid"] = False
+  checks[192]["active_transitions"] = 749
+  checks[255]["history_continuity"] = False
+  outcomes = collector.classify_worlds(cohort, audit, stats, checks, True)
+  assert len(outcomes) == 256
+  assert [row["world_id"] for row in outcomes] == list(range(256))
+  assert [row["world_id"] for row in outcomes if not row["eligible"]] == [
+    0,
+    191,
+    192,
+    255,
+  ]
+  assert outcomes[191]["rejection_reasons"] == ["issued_feedback_valid"]
+  assert outcomes[192]["rejection_reasons"] == ["not_750_first_episode_controls"]
+  assert outcomes[255]["rejection_reasons"] == ["history_continuity"]
+  assert [row["split"] for row in outcomes] == ["train"] * 192 + ["heldout"] * 64
+  assert outcomes[255]["trajectory_id"] == "randomized_seed21_world255"
 
 
 def test_archives_keep_rejected_worlds_and_do_not_crop_or_renumber(tmp_path):
@@ -891,6 +945,69 @@ def test_synthetic_registration_validates_without_native_import_or_execution(
 
 
 @pytest.mark.parametrize(
+  "mutation",
+  [
+    "seed",
+    "cardinality",
+    "nominal",
+    "id",
+    "split_boundary",
+    "missing_world",
+    "extra_world",
+    "extra_field",
+    "missing_nominal",
+    "missing_legacy_randomized",
+  ],
+)
+def test_changed_or_partial_expanded_cohort_map_is_rejected(registration, mutation):
+  path, reg = registration
+  cohorts = reg["cohorts"]
+  expanded = cohorts["randomized_seed21"]
+  if mutation == "seed":
+    expanded["seed"] = 22
+  elif mutation == "cardinality":
+    expanded["num_worlds"] = 255
+  elif mutation == "nominal":
+    expanded["nominal"] = True
+  elif mutation == "id":
+    expanded["id"] = "randomized_seed22"
+  elif mutation == "split_boundary":
+    expanded["split_by_world_id"]["192"] = "train"
+  elif mutation == "missing_world":
+    del expanded["split_by_world_id"]["255"]
+  elif mutation == "extra_world":
+    expanded["split_by_world_id"]["256"] = "heldout"
+  elif mutation == "extra_field":
+    expanded["replenish_failures"] = True
+  elif mutation == "missing_nominal":
+    del cohorts["nominal_seed10"]
+  else:
+    del cohorts["randomized_seed20"]
+  with pytest.raises(ValueError, match="Cohort IDs/splits changed"):
+    collector.validate_registration(reg, path)
+
+
+@pytest.mark.parametrize(
+  "cohort_id,field,alias",
+  [
+    ("randomized_seed21", "nominal", 0),
+    ("nominal_seed10", "nominal", 1),
+    ("randomized_seed21", "seed", 21.0),
+    ("randomized_seed21", "num_worlds", 256.0),
+  ],
+)
+def test_cohort_map_rejects_python_equal_json_type_aliases(
+  registration, cohort_id, field, alias
+):
+  path, reg = registration
+  expected = reg["cohorts"][cohort_id][field]
+  assert alias == expected and type(alias) is not type(expected)
+  reg["cohorts"][cohort_id][field] = alias
+  with pytest.raises(ValueError, match="Cohort IDs/splits changed"):
+    collector.validate_registration(reg, path)
+
+
+@pytest.mark.parametrize(
   "artifact", ["trajectory", "policy", "native_checkpoint", "verification"]
 )
 def test_rehashed_replacement_cannot_launder_frozen_teacher_identity(
@@ -981,13 +1098,35 @@ def rebind_unit_supervisor(case):
   case.path.write_text(json.dumps(case.reg, indent=2) + "\n")
 
 
-def test_matching_external_supervisor_validates_without_native_import(
-  synthetic_selected_declaration,
+@pytest.mark.parametrize("expanded", [False, True])
+def test_matching_external_supervisor_validates_old_and_expanded_maps(
+  synthetic_selected_declaration, expanded
 ):
   case = synthetic_selected_declaration
+  if not expanded:
+    del case.reg["cohorts"]["randomized_seed21"]
+  assert set(case.reg["cohorts"]) == (
+    {"nominal_seed10", "randomized_seed20", "randomized_seed21"}
+    if expanded
+    else {"nominal_seed10", "randomized_seed20"}
+  )
+  rebind_unit_supervisor(case)
   paths, _ = collector.validate_registration(case.reg, case.path, selected=True)
   assert paths["external_supervisor_registration"] == case.declaration_path
   assert case.reg["execution"]["device"] == "cuda:0"
+  assert not case.output.exists()
+
+
+def test_expanded_selection_must_be_declared_in_historical_registration(
+  synthetic_selected_declaration,
+):
+  case = synthetic_selected_declaration
+  del case.reg["cohorts"]["randomized_seed21"]
+  case.reg["execution"]["selected_cohort"] = "randomized_seed21"
+  case.declaration["cohort_id"] = "randomized_seed21"
+  rebind_unit_supervisor(case)
+  with pytest.raises(ValueError, match="No selected cohort"):
+    collector.validate_registration(case.reg, case.path, selected=True)
   assert not case.output.exists()
 
 
@@ -1045,16 +1184,62 @@ def test_rehashed_supervisor_cannot_change_selected_command_or_caps(
   assert not case.output.exists()
 
 
+@pytest.mark.parametrize("cohort_id", ["randomized_seed20", "randomized_seed21"])
 def test_randomized_selection_requires_bound_positive_control(
-  synthetic_selected_declaration,
+  synthetic_selected_declaration, cohort_id
 ):
   case = synthetic_selected_declaration
-  case.reg["execution"]["selected_cohort"] = "randomized_seed20"
-  case.declaration["cohort_id"] = "randomized_seed20"
+  case.reg["execution"]["selected_cohort"] = cohort_id
+  case.declaration["cohort_id"] = cohort_id
   rebind_unit_supervisor(case)
   assert "positive_control_manifest" not in case.reg["inputs"]
   with pytest.raises(
     ValueError, match="GPU nominal positive control must be bound first"
   ):
     collector.validate_registration(case.reg, case.path, selected=True)
+  assert not case.output.exists()
+
+
+@pytest.mark.parametrize("wrong_cohort", [False, True])
+def test_expanded_selection_requires_matching_bound_nominal_metadata(
+  synthetic_selected_declaration, tmp_path, wrong_cohort
+):
+  case = synthetic_selected_declaration
+  case.reg["execution"]["selected_cohort"] = "randomized_seed21"
+  case.declaration["cohort_id"] = "randomized_seed21"
+  positive = {
+    "unit_fixture": "Synthetic admission metadata only; no GPU run or data exists",
+    "format": "board_mount_demonstrations_v1",
+    "cohort": collector.declared_cohorts()[
+      "randomized_seed20" if wrong_cohort else "nominal_seed10"
+    ],
+    "capture_complete": True,
+    "error": None,
+    "input_and_source_hashes_unchanged": True,
+    "source_policy_sha256": collector.POLICY_SHA,
+    "source_checkpoint_sha256": collector.NATIVE_SHA,
+    "source_manifest_sha256": case.reg["inputs"]["source_manifest"]["sha256"],
+    "source_bindings": {"collector": case.reg["inputs"]["collector"].copy()},
+    "clock": {"prefix_controls": 328},
+    "backend": {"physics_device_actual": "cuda:0"},
+    "archives": {"eligible": {"world_ids": [0]}},
+    "outcomes": [
+      {"eligible": True, "strict_physical_accepted": True, "guard_pass": True}
+    ],
+  }
+  positive_path = tmp_path / "synthetic-not-an-executed-positive-control.json"
+  positive_path.write_text(json.dumps(positive, indent=2) + "\n")
+  case.reg["inputs"]["positive_control_manifest"] = {
+    "path": positive_path.name,
+    "sha256": collector.digest(positive_path),
+  }
+  rebind_unit_supervisor(case)
+  if wrong_cohort:
+    with pytest.raises(
+      ValueError, match="Bound nominal GPU positive control did not pass"
+    ):
+      collector.validate_registration(case.reg, case.path, selected=True)
+  else:
+    paths, _ = collector.validate_registration(case.reg, case.path, selected=True)
+    assert paths["positive_control_manifest"] == positive_path
   assert not case.output.exists()
