@@ -389,6 +389,10 @@ class AttemptTests(unittest.TestCase):
       compiler="compiler-must-never-run",
       seed=10,
       button_mode="auto",
+      startup_profile="standard_2s_v1",
+      mount_fade_s=2.0,
+      rider_control_profile="nominal_neutral",
+      board_relative_yaw_hold=False,
       events=(),
       events_path=None,
       max_wall_seconds=300.0,
@@ -427,6 +431,23 @@ class AttemptTests(unittest.TestCase):
 
   def report(self):
     return json.loads((self.config.output_dir / "report.json").read_text())
+
+  def test_feedback_profile_is_reported_as_its_own_protocol(self):
+    self.config.rider_control_profile = "board_relative_yaw_hold_v1"
+    self.config.board_relative_yaw_hold = True
+    self.data["manifest"].update(
+      protocol="board_aware_cpp_board_relative_yaw_hold_v1",
+      scope="neutral operator input with explicit yaw feedback; separate qualification",
+      yaw_hold={"enabled": True, "filter_tau_s": 0.1},
+    )
+    with self.mocks():
+      self.assertEqual(runtime.execute(self.config, self.data), 0)
+    report = self.report()
+    self.assertEqual(report["protocol"], self.data["manifest"]["protocol"])
+    self.assertEqual(report["rider_control_profile"], self.config.rider_control_profile)
+    self.assertTrue(report["board_relative_yaw_hold"])
+    self.assertEqual(report["scope"], self.data["manifest"]["scope"])
+    self.assertEqual(report["yaw_hold"], self.data["manifest"]["yaw_hold"])
 
   def test_existing_output_directory_is_refused_without_writes(self):
     self.config.output_dir.mkdir()

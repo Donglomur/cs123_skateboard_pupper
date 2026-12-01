@@ -4,6 +4,7 @@
 #include <algorithm>
 #include <array>
 #include <cstddef>
+#include <cstdint>
 #include <exception>
 #include <stdexcept>
 #include <string>
@@ -80,8 +81,21 @@ struct BoardBridgeSnapshot {
   double blend_fraction;
   double first_inference_time;
   const char *fault_reason;
+  int yaw_hold_enabled;
+  int yaw_hold_active;
+  int yaw_source_valid;
+  int yaw_diagnostics_committed;
+  double yaw_error_rad;
+  double yaw_filtered_error_rad;
+  double yaw_preslew_command_rad_s;
+  double yaw_command_rad_s;
+  double yaw_source_age_s;
+  double yaw_committed_filtered_error_rad;
+  double yaw_committed_command_rad_s;
+  float effective_commands[3];
 };
 
+std::uint32_t ba_abi_version() noexcept { return 3; }
 std::size_t ba_snapshot_size() noexcept { return sizeof(BoardBridgeSnapshot); }
 std::size_t ba_input_size() noexcept { return sizeof(BoardBridgeInput); }
 const char *ba_last_error() noexcept { return last_error.c_str(); }
@@ -143,7 +157,7 @@ int ba_effective_action(const float *target, const double *home, float *output) 
 
 void *ba_create(const double *home, const double *lower, const double *upper,
                 const double *rider_default, const double *rider_scale,
-                double hold_s, double fade_s, int automatic) noexcept {
+                double hold_s, double fade_s, int automatic, int board_relative_yaw_hold) noexcept {
   return protect([&]() -> void * {
     neural_controller::BoardAwareMapping mapping;
     mapping.home = array_from<double, 12>(home);
@@ -155,6 +169,7 @@ void *ba_create(const double *home, const double *lower, const double *upper,
     config.hold_s = hold_s;
     config.fade_s = fade_s;
     config.handoff.auto_handoff = automatic != 0;
+    config.board_relative_yaw_hold = board_relative_yaw_hold != 0;
     return new BoardAwareControl(mapping, config);
   }, static_cast<void *>(nullptr));
 }
@@ -252,6 +267,19 @@ int ba_snapshot(void *handle, BoardBridgeSnapshot *output) noexcept {
     output->blend_fraction = value.blend_fraction();
     output->first_inference_time = value.first_inference_time();
     output->fault_reason = value.fault_reason().c_str();
+    output->yaw_hold_enabled = value.yaw_hold_enabled();
+    output->yaw_hold_active = value.yaw_hold_active();
+    output->yaw_source_valid = value.yaw_source_valid();
+    output->yaw_diagnostics_committed = value.yaw_diagnostics_committed();
+    output->yaw_error_rad = value.yaw_error_rad();
+    output->yaw_filtered_error_rad = value.yaw_filtered_error_rad();
+    output->yaw_preslew_command_rad_s = value.yaw_preslew_command_rad_s();
+    output->yaw_command_rad_s = value.yaw_command_rad_s();
+    output->yaw_source_age_s = value.yaw_source_age_s();
+    output->yaw_committed_filtered_error_rad = value.yaw_committed_filtered_error_rad();
+    output->yaw_committed_command_rad_s = value.yaw_committed_command_rad_s();
+    std::copy(value.effective_commands().begin(), value.effective_commands().end(),
+              output->effective_commands);
     return 1;
   }, 0);
 }

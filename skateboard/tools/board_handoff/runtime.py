@@ -347,6 +347,8 @@ def execute(config, preflight_data):
     "trial": {"seed": config.seed, "nominal": True, "task": TASK, "num_envs": 1},
     "button_mode": config.button_mode,
     "startup_profile": config.startup_profile,
+    "rider_control_profile": config.rider_control_profile,
+    "board_relative_yaw_hold": config.board_relative_yaw_hold,
     "rider_label": preflight_data["rider_label"],
     "scope": "One nominal simulator diagnostic; no randomized, learned-skill, ROS or hardware qualification.",
     "limits": [
@@ -367,6 +369,9 @@ def execute(config, preflight_data):
     "source_hashes": tracked,
     "source_hashes_unchanged": False,
   }
+  if config.board_relative_yaw_hold:
+    report["scope"] = preflight_data["manifest"]["scope"]
+    report["yaw_hold"] = preflight_data["manifest"]["yaw_hold"]
   if entry_mode != "nominal":
     report["scope"] = preflight_data["manifest"]["scope"]
     report["protocol_seconds"]["home_settle"] = 0.0
@@ -1077,6 +1082,7 @@ def run_trial(config, loaded, budget, report, bridge, buttons):
             rider,
             json_forward,
             fade_s=config.mount_fade_s,
+            board_relative_yaw_hold=config.board_relative_yaw_hold,
             bridge=bridge,
             validator=validator.validate_mount_pair,
           )
@@ -1319,7 +1325,11 @@ def run_trial(config, loaded, budget, report, bridge, buttons):
                 else "Waiting for a steady position"
               ),
               "BLENDING": "Starting the rider",
-              "RIDING": "Riding: keep the sticks centered",
+              "RIDING": (
+                "Riding with board-relative yaw hold: keep the sticks centered"
+                if config.board_relative_yaw_hold
+                else "Riding: keep the sticks centered"
+              ),
             }.get(transition["stage"], "Holding the starting pose")
             if transition["policy"] != "HOLD"
             else "Holding the starting pose"

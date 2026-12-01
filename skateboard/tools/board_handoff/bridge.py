@@ -35,6 +35,7 @@ class _LazyNumpy:
 np = _LazyNumpy()
 SOURCE = Path(__file__).resolve().with_name("bridge.cpp")
 PACKAGE_ROOT = Path(__file__).resolve().parents[3]
+ABI_VERSION = 3
 
 
 class Policy(IntEnum):
@@ -157,6 +158,18 @@ class _Snapshot(ct.Structure):
     ("blend_fraction", ct.c_double),
     ("first_inference_time", ct.c_double),
     ("fault_reason", ct.c_char_p),
+    ("yaw_hold_enabled", ct.c_int),
+    ("yaw_hold_active", ct.c_int),
+    ("yaw_source_valid", ct.c_int),
+    ("yaw_diagnostics_committed", ct.c_int),
+    ("yaw_error_rad", ct.c_double),
+    ("yaw_filtered_error_rad", ct.c_double),
+    ("yaw_preslew_command_rad_s", ct.c_double),
+    ("yaw_command_rad_s", ct.c_double),
+    ("yaw_source_age_s", ct.c_double),
+    ("yaw_committed_filtered_error_rad", ct.c_double),
+    ("yaw_committed_command_rad_s", ct.c_double),
+    ("effective_commands", ct.c_float * 3),
   ]
 
 
@@ -201,6 +214,7 @@ class BoardAwareControl:
     hold_s=2.0,
     fade_s=2.0,
     auto_handoff=False,
+    board_relative_yaw_hold=False,
   ):
     self._handle = None
     self._library = bridge._lib()
@@ -209,7 +223,11 @@ class BoardAwareControl:
       for value in (home, lower, upper, rider_default, rider_scale)
     ]
     self._handle = self._library.ba_create(
-      *[_dp(value) for value in arrays], hold_s, fade_s, bool(auto_handoff)
+      *[_dp(value) for value in arrays],
+      hold_s,
+      fade_s,
+      bool(auto_handoff),
+      bool(board_relative_yaw_hold),
     )
     if not self._handle:
       _error(self._library)
@@ -298,6 +316,24 @@ class BoardAwareControl:
       if math.isfinite(value.first_inference_time)
       else None,
       "fault_reason": value.fault_reason.decode() if value.fault_reason else "",
+      "yaw_hold_enabled": bool(value.yaw_hold_enabled),
+      "yaw_hold_active": bool(value.yaw_hold_active),
+      "yaw_source_valid": bool(value.yaw_source_valid),
+      "yaw_diagnostics_committed": bool(value.yaw_diagnostics_committed),
+      "yaw_error_rad": value.yaw_error_rad
+      if math.isfinite(value.yaw_error_rad)
+      else None,
+      "yaw_filtered_error_rad": value.yaw_filtered_error_rad,
+      "yaw_preslew_command_rad_s": value.yaw_preslew_command_rad_s,
+      "yaw_command_rad_s": value.yaw_command_rad_s,
+      "yaw_source_age_s": value.yaw_source_age_s
+      if math.isfinite(value.yaw_source_age_s)
+      else None,
+      "yaw_committed_filtered_error_rad": value.yaw_committed_filtered_error_rad,
+      "yaw_committed_command_rad_s": value.yaw_committed_command_rad_s,
+      "effective_commands": np.asarray(
+        value.effective_commands, dtype=np.float32
+      ).copy(),
     }
 
   def _history(self, rider):
@@ -475,6 +511,7 @@ class Bridge:
     ]
     identity = {
       "format_version": 1,
+      "abi_version": ABI_VERSION,
       "source_hashes": {name: _hash(path) for name, path in paths.items()},
       "compiler": self._compiler_identity(),
       "flags": flags,
@@ -502,7 +539,8 @@ class Bridge:
     try:
       metadata = json.loads((directory / "manifest.json").read_text())
       return (
-        metadata["identity"] == identity
+        metadata["abi_version"] == ABI_VERSION
+        and metadata["identity"] == identity
         and library.is_file()
         and not library.is_symlink()
         and metadata["library_sha256"] == _hash(library)
@@ -522,6 +560,7 @@ class Bridge:
     library = directory / name
     valid = self._cache_valid(directory, identity, library)
     return {
+      "abi_version": ABI_VERSION,
       "deploy_repo": str(self.deploy_repo),
       "cache_dir": str(cache),
       "cache_key": key,
@@ -626,6 +665,7 @@ class Bridge:
           )
         remaining("compiled artifact verification")
         metadata = {
+          "abi_version": ABI_VERSION,
           "identity": current["identity"],
           "source_paths": current["source_paths"],
           "deploy_repo": str(self.deploy_repo),
@@ -675,6 +715,19 @@ class Bridge:
       if self._built_sha256 is not None and loaded_sha256 != self._built_sha256:
         raise BoardBridgeError("cache artifact changed before loading")
       lib = ct.CDLL(str(path))
+      # Reject old or unrelated native contracts before looking up any symbol
+      # whose argument or result layout changed. ABI 2 was a separate rejected
+      # alignment experiment and is not a yaw-hold controller.
+      try:
+        abi_version = lib.ba_abi_version
+      except AttributeError as error:
+        raise BoardBridgeError("board bridge is missing its ABI version") from error
+      abi_version.argtypes, abi_version.restype = [], ct.c_uint32
+      actual_version = abi_version()
+      if actual_version != ABI_VERSION:
+        raise BoardBridgeError(
+          f"board bridge ABI mismatch: expected {ABI_VERSION}, got {actual_version}"
+        )
       pointer, integer, double = ct.c_void_p, ct.c_int, ct.c_double
       fp, dp, ip = ct.POINTER(ct.c_float), ct.POINTER(double), ct.POINTER(_Input)
       signatures = {
@@ -684,7 +737,7 @@ class Bridge:
         "ba_make_frame": ([ip, fp, fp], integer),
         "ba_compose_target": ([fp, dp, dp, dp, fp], integer),
         "ba_effective_action": ([fp, dp, fp], integer),
-        "ba_create": ([dp] * 5 + [double, double, integer], pointer),
+        "ba_create": ([dp] * 5 + [double, double, integer, integer], pointer),
         "ba_destroy": ([pointer], None),
         "ba_deactivate": ([pointer], integer),
         "ba_activate": ([pointer, double, fp, ip], integer),
@@ -727,6 +780,7 @@ class Bridge:
     hold_s=2.0,
     fade_s=2.0,
     auto_handoff=False,
+    board_relative_yaw_hold=False,
   ):
     return BoardAwareControl(
       self,
@@ -738,6 +792,7 @@ class Bridge:
       hold_s=hold_s,
       fade_s=fade_s,
       auto_handoff=auto_handoff,
+      board_relative_yaw_hold=board_relative_yaw_hold,
     )
 
   def make_board_aware_frame(self, sample, previous_action):

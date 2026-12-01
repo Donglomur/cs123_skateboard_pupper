@@ -649,7 +649,7 @@ index 064a394..84c91ae 100755
    # Fail with something readable if this is not a policy at all. Downloading the
    # wrong file used to surface as a KeyError from the middle of validation, which
 diff --git a/install.py b/install.py
-index 841fb09..691e53d 100755
+index 841fb09..f800153 100755
 --- a/install.py
 +++ b/install.py
 @@ -57,6 +57,26 @@ def file_mappings(monorepo: Path) -> list[tuple[Path, Path, str]]:
@@ -679,7 +679,7 @@ index 841fb09..691e53d 100755
      (
        REPO / "src" / "neural_controller.hpp",
        pkg / "include" / "neural_controller" / "neural_controller.hpp",
-@@ -87,6 +107,36 @@ def file_mappings(monorepo: Path) -> list[tuple[Path, Path, str]]:
+@@ -87,6 +107,41 @@ def file_mappings(monorepo: Path) -> list[tuple[Path, Path, str]]:
        pkg / "test" / "test_command_filter.cpp",
        "Command filter / heading hold / obs_spec test",
      ),
@@ -704,6 +704,11 @@ index 841fb09..691e53d 100755
 +      "Board-aware frame, freshness, button state and target/history host tests",
 +    ),
 +    (
++      REPO / "test" / "test_board_relative_yaw_hold.cpp",
++      pkg / "test" / "test_board_relative_yaw_hold.cpp",
++      "Board-relative yaw-hold geometry, gating and acknowledged-state host tests",
++    ),
++    (
 +      REPO / "test" / "test_board_aware_policy_contract.cpp",
 +      pkg / "test" / "test_board_aware_policy_contract.cpp",
 +      "Strict board-aware mount and legacy rider policy-pair tests",
@@ -716,7 +721,7 @@ index 841fb09..691e53d 100755
      (
        REPO / "test" / "gait_golden.json",
        pkg / "test" / "gait_golden.json",
-@@ -127,6 +177,11 @@ def file_mappings(monorepo: Path) -> list[tuple[Path, Path, str]]:
+@@ -127,6 +182,11 @@ def file_mappings(monorepo: Path) -> list[tuple[Path, Path, str]]:
        launch / "test_policy.json",
        "The deployed student policy loaded by neural_controller_student (square)",
      ),
@@ -728,7 +733,7 @@ index 841fb09..691e53d 100755
    ]
  
  
-@@ -147,9 +202,10 @@ def install(monorepo: Path, dry_run: bool) -> bool:
+@@ -147,9 +207,10 @@ def install(monorepo: Path, dry_run: bool) -> bool:
        if source.name in (
          "default_policy.json",
          "test_policy.json",
@@ -1585,7 +1590,7 @@ index 0000000..941c270
 +    except (KeyError, IndexError, TypeError, ValueError, OverflowError, RecursionError) as error:
 +        raise ValueError(f"invalid mount/rider policy pair: {error}") from error
 diff --git a/src/CMakeLists.txt b/src/CMakeLists.txt
-index bb7794a..0f21c85 100644
+index bb7794a..b89e258 100644
 --- a/src/CMakeLists.txt
 +++ b/src/CMakeLists.txt
 @@ -6,6 +6,10 @@ if(CMAKE_COMPILER_IS_GNUCXX OR CMAKE_CXX_COMPILER_ID MATCHES "Clang")
@@ -1599,7 +1604,7 @@ index bb7794a..0f21c85 100644
  
  # find dependencies
  find_package(ament_cmake REQUIRED)
-@@ -111,6 +115,23 @@ if(BUILD_TESTING)
+@@ -111,6 +115,26 @@ if(BUILD_TESTING)
        modules/RTNeural/modules/json)
      add_test(NAME command_filter COMMAND test_command_filter)
    endif()
@@ -1608,6 +1613,9 @@ index bb7794a..0f21c85 100644
 +  foreach(mount_test mount_handoff mount_policy_contract mount_reference mount_board_aware board_aware_policy_contract)
 +    if(EXISTS ${CMAKE_CURRENT_SOURCE_DIR}/test/test_${mount_test}.cpp)
 +      add_executable(test_${mount_test} test/test_${mount_test}.cpp)
++      if(mount_test STREQUAL "mount_board_aware")
++        target_sources(test_${mount_test} PRIVATE test/test_board_relative_yaw_hold.cpp)
++      endif()
 +      set_target_properties(test_${mount_test} PROPERTIES
 +        CXX_STANDARD 17 CXX_STANDARD_REQUIRED ON)
 +      target_include_directories(test_${mount_test} PRIVATE
@@ -1625,10 +1633,10 @@ index bb7794a..0f21c85 100644
  ament_package()
 diff --git a/src/mount_board_aware.hpp b/src/mount_board_aware.hpp
 new file mode 100644
-index 0000000..b3795d5
+index 0000000..2571245
 --- /dev/null
 +++ b/src/mount_board_aware.hpp
-@@ -0,0 +1,439 @@
+@@ -0,0 +1,559 @@
 +#pragma once
 +
 +#include "mount_handoff.hpp"
@@ -1732,6 +1740,44 @@ index 0000000..b3795d5
 +         board_aware_detail::geometry_valid(input);
 +}
 +
++// Signed board heading minus robot heading about measured world-up, expressed
++// in robot BODY coordinates. Project both forward axes onto the gravity-
++// horizontal plane: articulated deck roll about its forward axis is not yaw.
++// This helper consumes the existing sample only; it never samples a sensor.
++inline double board_relative_yaw_error(const BoardAwareInput &input) {
++  using namespace board_aware_detail;
++  if (!finite(input.projected_gravity_body) || !rotation_valid(input.deck_rotation_columns))
++    throw std::invalid_argument("invalid board-relative yaw geometry");
++  std::array<double, 3> up{}, robot{}, deck{};
++  double gravity_squared = 0.0;
++  for (float value : input.projected_gravity_body)
++    gravity_squared += static_cast<double>(value) * value;
++  if (gravity_squared < .81 || gravity_squared > 1.21)
++    throw std::invalid_argument("invalid board-relative yaw gravity");
++  const double gravity_norm = std::sqrt(gravity_squared);
++  double deck_up = 0.0;
++  for (std::size_t i = 0; i < 3; ++i) {
++    up[i] = -static_cast<double>(input.projected_gravity_body[i]) / gravity_norm;
++    deck_up += up[i] * input.deck_rotation_columns[i];
++  }
++  double robot_squared = 0.0, deck_squared = 0.0, dot = 0.0;
++  for (std::size_t i = 0; i < 3; ++i) {
++    robot[i] = (i == 0 ? 1.0 : 0.0) - up[i] * up[0];
++    deck[i] = static_cast<double>(input.deck_rotation_columns[i]) - up[i] * deck_up;
++    robot_squared += robot[i] * robot[i];
++    deck_squared += deck[i] * deck[i];
++    dot += robot[i] * deck[i];
++  }
++  if (robot_squared <= 1e-12 || deck_squared <= 1e-12)
++    throw std::invalid_argument("degenerate board-relative yaw horizontal projection");
++  const std::array<double, 3> cross{{robot[1] * deck[2] - robot[2] * deck[1],
++                                   robot[2] * deck[0] - robot[0] * deck[2],
++                                   robot[0] * deck[1] - robot[1] * deck[0]}};
++  double signed_cross = 0.0;
++  for (std::size_t i = 0; i < 3; ++i) signed_cross += up[i] * cross[i];
++  return std::atan2(signed_cross, dot);
++}
++
 +inline bool board_aware_all_supports(const BoardAwareInput &input) {
 +  return std::all_of(input.support_flags.begin(), input.support_flags.end(),
 +                     [](float value) { return value == 1.0f; });
@@ -1799,6 +1845,8 @@ index 0000000..b3795d5
 +  double hold_s = 2.0;
 +  double fade_s = 2.0;
 +  MountHandoffConfig handoff;
++  // Explicit simulation profile; the default still emits neutral rider commands.
++  bool board_relative_yaw_hold = false;
 +  void validate() const {
 +    handoff.validate();
 +    if (!std::isfinite(hold_s) || hold_s <= 0 || !std::isfinite(fade_s) || fade_s <= 0 ||
@@ -1810,8 +1858,9 @@ index 0000000..b3795d5
 +enum class BoardAwarePolicy { HOLD = 0, MOUNT = 1, RIDER = 2, FAULT = 3 };
 +
 +// Host control state only: no ROS transport, motor writes, estimator, or damping.
-+// This profile is NEUTRAL ONLY: it rejects nonzero requested motion rather than
-+// impersonating the legacy command clipping/heading filter. prepare() must run
++// External requests remain NEUTRAL ONLY. The optional board-relative yaw-hold
++// profile supplies its own bounded command only after RIDING is armed; it does
++// not impersonate the legacy walking heading filter. prepare() must run
 +// at 50 Hz (+/-1 microsecond numerical tolerance), beginning at activation.
 +// prepare -> complete(output) -> write ALL commands -> commit_applied(). Faults
 +// revoke target/command authority; the caller owns its separate stop/damping path.
@@ -1855,6 +1904,11 @@ index 0000000..b3795d5
 +        (std::isfinite(last_prepare_time_) && now <= last_prepare_time_)) abort("invalid or reversed clock");
 +    const double expected = std::isfinite(last_prepare_time_) ? last_prepare_time_ + kBoardAwareSamplePeriod : square_time_;
 +    if (std::abs(now - expected) > kBoardAwareSampleTolerance) abort("board-aware control requires continuous 50 Hz samples");
++    yaw_telemetry_ = YawTelemetry{};
++    prepared_yaw_filter_ = 0.0;
++    prepared_yaw_command_ = 0.0f;
++    if (config_.board_relative_yaw_hold && rider_active_ && guard_.stage() == MountStage::RIDING)
++      yaw_telemetry_.source_age = now - input.board_stamp_s;
 +    if (!board_aware_detail::proprio_valid(input)) abort("invalid or stale proprioception/joystick");
 +    if (std::any_of(input.requested_commands.begin(), input.requested_commands.end(),
 +                    [](float value) { return value != 0.0f; })) abort("board-aware host profile permits neutral commands only");
@@ -1886,6 +1940,8 @@ index 0000000..b3795d5
 +      policy_ = rider_active_ || switched_ ? BoardAwarePolicy::RIDER : BoardAwarePolicy::MOUNT;
 +      blend_ = policy_ == BoardAwarePolicy::RIDER ? guard_.blend_fraction(now) : static_cast<double>(fade_);
 +    }
++
++    prepare_yaw_hold(now, input, sticks_neutral);
 +
 +    // Stage observations until command acknowledgment. Neither histories nor
 +    // previous target are committed if inference or issuing the command fails.
@@ -1971,6 +2027,12 @@ index 0000000..b3795d5
 +      mount_history_ = prepared_mount_;
 +      mount_initialized_ = true;
 +    }
++    if (config_.board_relative_yaw_hold) {
++      yaw_filter_ = prepared_yaw_filter_;
++      yaw_command_ = prepared_yaw_command_;
++      yaw_active_ = yaw_telemetry_.active;
++    }
++    yaw_telemetry_.committed = true;
 +    prepared_ = completed_ = false;
 +  }
 +
@@ -1998,8 +2060,63 @@ index 0000000..b3795d5
 +  double blend_fraction() const { return blend_; }
 +  bool switched_this_step() const { return switched_; }
 +  double first_inference_time() const { return inference_time_; }
++  // Per-attempt diagnostics describe the command actually staged into the
++  // current rider frame. The explicit committed fields remain unchanged until
++  // acknowledgement; a fault revokes authority without rewriting this evidence.
++  bool yaw_hold_enabled() const { return config_.board_relative_yaw_hold; }
++  bool yaw_hold_active() const { return active_ && fault_.empty() && yaw_telemetry_.active; }
++  bool yaw_source_valid() const { return yaw_telemetry_.source_valid; }
++  bool yaw_diagnostics_committed() const { return yaw_telemetry_.committed; }
++  double yaw_error_rad() const { return yaw_telemetry_.error; }
++  double yaw_filtered_error_rad() const { return yaw_telemetry_.filtered_error; }
++  double yaw_preslew_command_rad_s() const { return yaw_telemetry_.preslew_command; }
++  double yaw_command_rad_s() const { return yaw_telemetry_.effective_commands[2]; }
++  double yaw_source_age_s() const { return yaw_telemetry_.source_age; }
++  double yaw_committed_filtered_error_rad() const { return yaw_filter_; }
++  double yaw_committed_command_rad_s() const { return yaw_command_; }
++  const std::array<float, 3> &effective_commands() const { return yaw_telemetry_.effective_commands; }
 +
 + private:
++  struct YawTelemetry {
++    bool active = false, source_valid = false, committed = false;
++    double error = std::numeric_limits<double>::quiet_NaN();
++    double filtered_error = 0.0, preslew_command = 0.0;
++    double source_age = std::numeric_limits<double>::quiet_NaN();
++    std::array<float, 3> effective_commands{};
++  };
++
++  void prepare_yaw_hold(double now, const BoardAwareInput &input, bool sticks_neutral) {
++    // Raw sticks, not this automatic output, feed the existing neutral-arming
++    // dwell. Before arming and whenever inhibited, the staged state/command are
++    // zero. ACK commits this reset, without touching physical or input histories.
++    if (!config_.board_relative_yaw_hold || stage() != MountStage::RIDING ||
++        !commands_armed() || !sticks_neutral) return;
++    yaw_telemetry_.source_age = now - input.board_stamp_s;
++    if (!input.board_valid || !board_aware_detail::timestamp_fresh(now, input.board_stamp_s) ||
++        !board_aware_detail::rotation_valid(input.deck_rotation_columns))
++      abort("invalid or stale board source for board-relative yaw hold");
++    yaw_telemetry_.error = board_relative_yaw_error(input);
++    yaw_telemetry_.source_valid = true;
++    yaw_telemetry_.active = true;
++    // Literal activation edge: validate and observe the error but emit zero.
++    // Only a successfully acknowledged active frame enables the first filter
++    // update on the next continuous 50 Hz tick. No state/history is reset.
++    if (!yaw_active_) return;
++    const double alpha = 1.0 - std::exp(-kBoardAwareSamplePeriod / .1);
++    prepared_yaw_filter_ = yaw_filter_ + alpha * (yaw_telemetry_.error - yaw_filter_);
++    yaw_telemetry_.filtered_error = prepared_yaw_filter_;
++    yaw_telemetry_.preslew_command = std::clamp(prepared_yaw_filter_, -.08, .08);
++    const double limited = std::clamp(yaw_telemetry_.preslew_command,
++        static_cast<double>(yaw_command_) - .004, static_cast<double>(yaw_command_) + .004);
++    prepared_yaw_command_ = static_cast<float>(limited);
++    // The issued observation is float32. Round toward the previous command if
++    // nearest rounding would violate the exact real-valued slew/clip envelope.
++    if (std::abs(static_cast<double>(prepared_yaw_command_) - yaw_command_) > .004 ||
++        std::abs(static_cast<double>(prepared_yaw_command_)) > .08)
++      prepared_yaw_command_ = std::nextafter(prepared_yaw_command_, yaw_command_);
++    yaw_telemetry_.effective_commands[2] = prepared_yaw_command_;
++  }
++
 +  void activate_impl(double now, const BoardAwareJoints &measured_target,
 +                     const BoardAwareJoints &previous_issued_target,
 +                     const BoardAwareInput &input) {
@@ -2028,6 +2145,10 @@ index 0000000..b3795d5
 +    prepared_mount_.fill(0);
 +    fade_ = blend_ = 0;
 +    switched_ = false;
++    yaw_filter_ = prepared_yaw_filter_ = 0.0;
++    yaw_command_ = prepared_yaw_command_ = 0.0f;
++    yaw_active_ = false;
++    yaw_telemetry_ = YawTelemetry{};
 +  }
 +
 +  [[noreturn]] void abort(const std::string &reason) {
@@ -2038,7 +2159,10 @@ index 0000000..b3795d5
 +    std::array<float, 48> frame{};
 +    std::copy(input.angular_velocity_body.begin(), input.angular_velocity_body.end(), frame.begin());
 +    std::copy(input.projected_gravity_body.begin(), input.projected_gravity_body.end(), frame.begin() + 3);
-+    if (commands_armed()) std::copy(input.requested_commands.begin(), input.requested_commands.end(), frame.begin() + 6);
++    if (commands_armed()) {
++      const auto &commands = config_.board_relative_yaw_hold ? yaw_telemetry_.effective_commands : input.requested_commands;
++      std::copy(commands.begin(), commands.end(), frame.begin() + 6);
++    }
 +    frame[11] = 1.0f;
 +    const auto previous = board_aware_effective_action(applied_, mapping_.home);
 +    for (std::size_t j = 0; j < 12; ++j) {
@@ -2065,6 +2189,10 @@ index 0000000..b3795d5
 +  BoardAwareJoints held_{}, applied_{}, pending_{}, latched_{};
 +  BoardAwareHistory mount_history_{}, prepared_mount_{};
 +  std::vector<float> shadow_, prepared_shadow_;
++  bool yaw_active_ = false;
++  double yaw_filter_ = 0.0, prepared_yaw_filter_ = 0.0;
++  float yaw_command_ = 0.0f, prepared_yaw_command_ = 0.0f;
++  YawTelemetry yaw_telemetry_;
 +};
 +
 +}  // namespace neural_controller
@@ -15320,7 +15448,7 @@ index 0000000..c97a5e8
 +  ]
 +}
 diff --git a/test/run_host_test.sh b/test/run_host_test.sh
-index 8d0ea3b..c94ef58 100755
+index 8d0ea3b..b3ed69d 100755
 --- a/test/run_host_test.sh
 +++ b/test/run_host_test.sh
 @@ -22,6 +22,8 @@ trap 'rm -rf "$BUILD"' EXIT
@@ -15332,15 +15460,19 @@ index 8d0ea3b..c94ef58 100755
    "$BUILD/include/neural_controller/"
  
  g++ -std=c++17 -O2 -Wall -Wextra \
-@@ -38,6 +40,18 @@ g++ -std=c++17 -O2 -Wall -Wextra \
+@@ -38,6 +40,22 @@ g++ -std=c++17 -O2 -Wall -Wextra \
    -DTRICK_GOLDEN_JSON="\"$HERE/trick_golden.json\"" \
    -o "$BUILD/test_trick_motion" "$HERE/test_trick_motion.cpp"
  
 +for mount_test in mount_handoff mount_policy_contract mount_reference mount_board_aware board_aware_policy_contract; do
++  mount_test_sources=("$HERE/test_${mount_test}.cpp")
++  if [[ "$mount_test" == "mount_board_aware" ]]; then
++    mount_test_sources+=("$HERE/test_board_relative_yaw_hold.cpp")
++  fi
 +  g++ -std=c++17 -O2 -Wall -Wextra \
 +    -I "$BUILD/include" -I "$JSON_INCLUDE_DIR" \
 +    -DMOUNT_REFERENCE_GOLDEN_JSON="\"$HERE/mount_reference_golden.json\"" \
-+    -o "$BUILD/test_${mount_test}" "$HERE/test_${mount_test}.cpp"
++    -o "$BUILD/test_${mount_test}" "${mount_test_sources[@]}"
 +done
 +
  "$BUILD/test_gait_reference" "$@"
@@ -15583,6 +15715,391 @@ index 0000000..e5ae2cc
 +  }
 +  std::printf("Board-aware policy contract: %d checks, %d failures\n", checks, failures);
 +  return failures ? 1 : 0;
++}
+diff --git a/test/test_board_relative_yaw_hold.cpp b/test/test_board_relative_yaw_hold.cpp
+new file mode 100644
+index 0000000..9f2e976
+--- /dev/null
++++ b/test/test_board_relative_yaw_hold.cpp
+@@ -0,0 +1,379 @@
++// Synthetic native-controller tests only: no model, inference or physics.
++#ifdef NDEBUG
++#undef NDEBUG
++#endif
++#include "neural_controller/mount_board_aware.hpp"
++
++#include <array>
++#include <cassert>
++#include <cmath>
++#include <cstring>
++#include <functional>
++#include <iostream>
++#include <limits>
++
++using namespace neural_controller;
++namespace {
++constexpr double kPi = 3.14159265358979323846;
++constexpr double kDt = .02;
++using V = std::array<double, 3>;
++using M = std::array<V, 3>;
++
++M multiply(const M &a, const M &b) {
++  M c{};
++  for (int i = 0; i < 3; ++i)
++    for (int j = 0; j < 3; ++j)
++      for (int k = 0; k < 3; ++k) c[i][j] += a[i][k] * b[k][j];
++  return c;
++}
++M transpose(const M &a) {
++  M b{};
++  for (int i = 0; i < 3; ++i) for (int j = 0; j < 3; ++j) b[i][j] = a[j][i];
++  return b;
++}
++M rotation(double yaw, double pitch, double roll) {
++  const double cy = std::cos(yaw), sy = std::sin(yaw);
++  const double cp = std::cos(pitch), sp = std::sin(pitch);
++  const double cr = std::cos(roll), sr = std::sin(roll);
++  const M z{{{{cy, -sy, 0}}, {{sy, cy, 0}}, {{0, 0, 1}}}};
++  const M y{{{{cp, 0, sp}}, {{0, 1, 0}}, {{-sp, 0, cp}}}};
++  const M x{{{{1, 0, 0}}, {{0, cr, -sr}}, {{0, sr, cr}}}};
++  return multiply(multiply(z, y), x);
++}
++void orientation(BoardAwareInput &s, const M &body, const M &deck) {
++  const auto relative = multiply(transpose(body), deck);
++  for (int i = 0; i < 3; ++i) {
++    s.projected_gravity_body[i] = static_cast<float>(-body[2][i]);
++    s.deck_rotation_columns[i] = static_cast<float>(relative[i][0]);
++    s.deck_rotation_columns[i + 3] = static_cast<float>(relative[i][1]);
++  }
++}
++void near(double actual, double expected, double tolerance = 2e-7) {
++  assert(std::isfinite(actual));
++  assert(std::abs(actual - expected) <= tolerance);
++}
++template <typename F> void rejects(F fn) {
++  bool rejected = false;
++  try { fn(); } catch (const std::exception &) { rejected = true; }
++  assert(rejected);
++}
++template <std::size_t N>
++void bits(const std::array<float, N> &a, const std::array<float, N> &b) {
++  assert(std::memcmp(a.data(), b.data(), N * sizeof(float)) == 0);
++}
++void bits(const std::vector<float> &a, const std::vector<float> &b) {
++  assert(a.size() == b.size());
++  assert(a.empty() || std::memcmp(a.data(), b.data(), a.size() * sizeof(float)) == 0);
++}
++BoardAwareMapping mapping() {
++  BoardAwareMapping m;
++  for (int j = 0; j < 12; ++j) {
++    m.home[j] = (j - 6) / 32.;
++    m.rider_default[j] = m.home[j] + .1;
++    m.lower[j] = -2.; m.upper[j] = 2.; m.rider_scale[j] = .75;
++  }
++  return m;
++}
++BoardAwareJoints held() {
++  BoardAwareJoints q{};
++  auto m = mapping();
++  for (int j = 0; j < 12; ++j) q[j] = static_cast<float>(m.home[j]);
++  return q;
++}
++BoardAwareInput sample(double now, double error = 0.) {
++  BoardAwareInput s;
++  s.projected_gravity_body = {0, 0, -1};
++  s.joint_position_relative_home.fill(.1f);
++  s.deck_position_body = {0, .23f, .1f};
++  orientation(s, rotation(0, 0, 0), rotation(error, 0, 0));
++  s.support_flags.fill(1.f);
++  s.board_stamp_s = s.contact_stamp_s = now;
++  s.board_valid = s.contact_valid = true;
++  s.proprio = {.01, .01, .01, .01, 0, 0};
++  return s;
++}
++BoardAwareControlConfig config(bool enabled) {
++  BoardAwareControlConfig c;
++  c.fade_s = .02;
++  c.board_relative_yaw_hold = enabled;
++  return c;
++}
++struct Fixture {
++  BoardAwareControl control;
++  int tick = 0;
++  explicit Fixture(bool enabled = true) : control(mapping(), config(enabled)) {
++    control.activate(0, held(), sample(0));
++  }
++  double now() const { return tick * kDt; }
++  void prepare(const BoardAwareInput &s, bool neutral = true) {
++    control.prepare(now(), s, tick == 155, neutral);
++  }
++  void finish() {
++    control.complete({});
++    control.commit_applied();
++    ++tick;
++  }
++  void step(double error = 0., bool neutral = true) {
++    prepare(sample(now(), error), neutral);
++    finish();
++  }
++  void riding_unarmed() {
++    while (tick <= 186) step(.2, tick < 180);
++    assert(control.stage() == MountStage::RIDING);
++    assert(!control.commands_armed());
++  }
++  void armed_zero() {
++    riding_unarmed();
++    for (int guard = 0; !control.commands_armed() && guard < 50; ++guard) step(0.);
++    assert(control.commands_armed());
++    near(control.yaw_committed_filtered_error_rad(), 0, 0);
++    near(control.yaw_committed_command_rad_s(), 0, 0);
++  }
++};
++
++void test_heading_sign_and_wrap() {
++  for (double angle : {-3.0, -.2, -.01, 0., .01, .2, 3.0})
++    near(board_relative_yaw_error(sample(0, angle)), angle);
++  auto s = sample(0);
++  orientation(s, rotation(kPi - .01, 0, 0), rotation(-kPi + .02, 0, 0));
++  near(board_relative_yaw_error(s), .03);
++  orientation(s, rotation(-kPi + .01, 0, 0), rotation(kPi - .02, 0, 0));
++  near(board_relative_yaw_error(s), -.03);
++}
++
++void test_heading_is_gravity_horizontal_and_roll_invariant() {
++  auto s = sample(0);
++  for (double body_roll : {-.8, 0., .7}) {
++    for (double body_pitch : {-.6, 0., .5}) {
++      for (double deck_roll : {-.9, 0., .8}) {
++        orientation(s, rotation(.5, body_pitch, body_roll), rotation(.7, -.3, deck_roll));
++        near(board_relative_yaw_error(s), .2, 3e-7);
++      }
++      // Pure deck roll around the common chassis-forward axis cannot turn it.
++      const auto body = rotation(-.4, body_pitch, body_roll);
++      orientation(s, body, multiply(body, rotation(0, 0, .9)));
++      near(board_relative_yaw_error(s), 0., 3e-7);
++    }
++  }
++  // Gravity direction matters, but small allowed norm perturbations do not.
++  orientation(s, rotation(.3, -.4, .5), rotation(.1, .2, -.6));
++  for (auto &v : s.projected_gravity_body) v *= 1.03f;
++  near(board_relative_yaw_error(s), -.2, 3e-7);
++}
++
++void test_heading_rejects_invalid_and_degenerate_geometry() {
++  for (int variant = 0; variant < 6; ++variant) {
++    auto s = sample(0);
++    if (variant == 0) s.projected_gravity_body = {0, 0, 0};
++    if (variant == 1) s.projected_gravity_body[1] = std::numeric_limits<float>::quiet_NaN();
++    if (variant == 2) s.deck_rotation_columns[0] = 2.f;
++    if (variant == 3) s.deck_rotation_columns[3] = std::numeric_limits<float>::infinity();
++    if (variant == 4) s.deck_rotation_columns = {0, 0, 1, 0, 1, 0};
++    if (variant == 5) s.projected_gravity_body = {-1, 0, 0};
++    rejects([&] { (void)board_relative_yaw_error(s); });
++  }
++}
++
++void test_prearm_prefix_and_neutral_arming_are_unchanged() {
++  Fixture active(true), standard(false);
++  bool saw_armed = false;
++  for (int i = 0; i < 450; ++i) {
++    const auto s = sample(active.now(), .2);
++    // Nonneutral raw sticks prevent arming despite neutral clipped commands.
++    const bool neutral = i < 180 || i >= 230;
++    active.prepare(s, neutral); standard.prepare(s, neutral);
++    assert(active.control.stage() == standard.control.stage());
++    assert(active.control.commands_armed() == standard.control.commands_armed());
++    if (!active.control.commands_armed()) {
++      assert(!active.control.yaw_hold_active());
++      near(active.control.yaw_command_rad_s(), 0, 0);
++      bits(active.control.mount_history(), standard.control.mount_history());
++      bits(active.control.rider_history(), standard.control.rider_history());
++    } else {
++      assert(neutral);
++      assert(active.control.yaw_hold_active());
++      // Activation validates and records the error but starts with an exact
++      // neutral frame. Only the next acknowledged active tick filters it.
++      near(active.control.yaw_error_rad(), .2);
++      near(active.control.yaw_filtered_error_rad(), 0, 0);
++      near(active.control.yaw_preslew_command_rad_s(), 0, 0);
++      near(active.control.yaw_command_rad_s(), 0, 0);
++      bits(active.control.mount_history(), standard.control.mount_history());
++      bits(active.control.rider_history(), standard.control.rider_history());
++      saw_armed = true;
++    }
++    bits(active.control.complete({}), standard.control.complete({}));
++    active.control.commit_applied(); standard.control.commit_applied();
++    ++active.tick; ++standard.tick;
++    if (saw_armed) break;
++  }
++  assert(saw_armed);
++}
++
++void test_filter_slew_bounds_and_actual_history_commands() {
++  Fixture f; f.armed_zero();
++  const double alpha = 1. - std::exp(-kDt / .1);
++  f.prepare(sample(f.now(), .01));
++  near(f.control.yaw_error_rad(), .01);
++  near(f.control.yaw_filtered_error_rad(), alpha * .01, 1e-9);
++  near(f.control.yaw_preslew_command_rad_s(), alpha * .01, 1e-9);
++  near(f.control.yaw_command_rad_s(), alpha * .01, 1e-9);
++  assert(!f.control.yaw_diagnostics_committed());
++  near(f.control.yaw_committed_filtered_error_rad(), 0, 0);
++  near(f.control.yaw_committed_command_rad_s(), 0, 0);
++  f.finish();
++  assert(f.control.yaw_diagnostics_committed());
++  double previous = f.control.yaw_committed_command_rad_s();
++  for (int i = 0; i < 160; ++i) {
++    const double error = i < 60 ? .5 : -.5;
++    f.prepare(sample(f.now(), error));
++    const auto cmd = f.control.effective_commands();
++    near(cmd[0], 0, 0); near(cmd[1], 0, 0);
++    near(cmd[2], f.control.yaw_command_rad_s(), 0);
++    assert(std::abs(cmd[2]) <= .08 + 1e-8);
++    assert(std::abs(cmd[2] - previous) <= .004 + 1e-8);
++    const auto &history = f.control.rider_history();
++    assert(history.size() == 960);
++    assert(history[6] == 0 && history[7] == 0 && history[8] == cmd[2]);
++    near(history[48 + 8], previous, 0);
++    for (std::size_t row = 0; row < 20; ++row)
++      for (std::size_t col = 36; col < 48; ++col) assert(history[row * 48 + col] == 0);
++    previous = cmd[2];
++    f.finish();
++    near(f.control.yaw_committed_command_rad_s(), previous, 0);
++    if (i == 59) near(previous, .08, 1e-8);
++  }
++  near(previous, -.08, 1e-8);
++}
++
++void test_failed_write_does_not_commit_filter_or_output() {
++  Fixture f; f.armed_zero();
++  for (int i = 0; i < 10; ++i) f.step(.05);
++  const auto target = f.control.applied_target();
++  const auto mount_history = f.control.mount_history();
++  const auto rider_history = f.control.rider_history();
++  const double committed_filter = f.control.yaw_committed_filtered_error_rad();
++  const double committed_command = f.control.yaw_committed_command_rad_s();
++  assert(committed_filter > 0. && committed_command > 0.);
++  f.prepare(sample(f.now(), -.5));
++  const double attempted_filter = f.control.yaw_filtered_error_rad();
++  const double attempted_command = f.control.yaw_command_rad_s();
++  assert(attempted_filter != committed_filter && attempted_command != committed_command);
++  BoardAwareJoints output;
++  output.fill(.125f);
++  const auto pending = f.control.complete(output);
++  assert(pending != target);
++  near(f.control.yaw_committed_filtered_error_rad(), committed_filter, 0);
++  near(f.control.yaw_committed_command_rad_s(), committed_command, 0);
++  assert(!f.control.yaw_diagnostics_committed());
++  f.control.fail("synthetic target write failure");
++  assert(f.control.stage() == MountStage::FAULT);
++  assert(!f.control.target_ready());
++  bits(target, f.control.applied_target());
++  bits(mount_history, f.control.mount_history());
++  bits(rider_history, f.control.rider_history());
++  near(f.control.yaw_committed_filtered_error_rad(), committed_filter, 0);
++  near(f.control.yaw_committed_command_rad_s(), committed_command, 0);
++  near(f.control.yaw_filtered_error_rad(), attempted_filter, 0);
++  near(f.control.yaw_command_rad_s(), attempted_command, 0);
++  assert(!f.control.yaw_diagnostics_committed());
++  rejects([&] { f.control.commit_applied(); });
++}
++
++void test_inactive_reset_is_staged_and_reactivation_slew_starts_at_zero() {
++  Fixture f; f.armed_zero();
++  for (int i = 0; i < 50; ++i) f.step(.5);
++  near(f.control.yaw_committed_command_rad_s(), .08, 1e-8);
++  auto s = sample(f.now(), .5); s.board_valid = false;
++  f.prepare(s, false);  // inactive feedback does not require a board observation
++  assert(!f.control.yaw_hold_active());
++  near(f.control.yaw_filtered_error_rad(), 0, 0);
++  near(f.control.yaw_command_rad_s(), 0, 0);
++  near(f.control.yaw_committed_command_rad_s(), .08, 1e-8);
++  f.finish();
++  near(f.control.yaw_committed_filtered_error_rad(), 0, 0);
++  near(f.control.yaw_committed_command_rad_s(), 0, 0);
++  f.prepare(sample(f.now(), .5), true);
++  assert(f.control.yaw_hold_active() && f.control.yaw_source_valid());
++  near(f.control.yaw_error_rad(), .5);
++  near(f.control.yaw_filtered_error_rad(), 0, 0);
++  near(f.control.yaw_preslew_command_rad_s(), 0, 0);
++  near(f.control.yaw_command_rad_s(), 0, 0);
++  f.finish();
++  f.prepare(sample(f.now(), .5), true);
++  near(f.control.yaw_command_rad_s(), .004, 1e-8);
++  f.finish();
++}
++
++void test_active_sources_fail_closed_without_changing_ordinary_profile() {
++  for (int variant = 0; variant < 9; ++variant) {
++    Fixture f; f.armed_zero();
++    for (int i = 0; i < 5; ++i) f.step(.2);
++    assert(f.control.yaw_source_valid() && f.control.yaw_diagnostics_committed());
++    const auto target = f.control.applied_target();
++    const auto rider_history = f.control.rider_history();
++    const double committed_filter = f.control.yaw_committed_filtered_error_rad();
++    const double committed_command = f.control.yaw_committed_command_rad_s();
++    assert(committed_filter > 0. && committed_command > 0.);
++    auto s = sample(f.now(), .2);
++    if (variant == 0) s.board_valid = false;
++    if (variant == 1) s.board_stamp_s = f.now() - .10001;
++    if (variant == 2) s.board_stamp_s = f.now() + .0001;
++    if (variant == 3) s.deck_rotation_columns[1] = std::numeric_limits<float>::quiet_NaN();
++    if (variant == 4) s.deck_rotation_columns = {0, 0, 1, 0, 1, 0};
++    if (variant == 5) s.projected_gravity_body = {-1, 0, 0};
++    if (variant == 6) s.deck_rotation_columns[0] = 1.1f;
++    if (variant == 7) s.board_stamp_s = std::numeric_limits<double>::quiet_NaN();
++    if (variant == 8) s.projected_gravity_body[1] = std::numeric_limits<float>::quiet_NaN();
++    const double attempted_age = f.now() - s.board_stamp_s;
++    rejects([&] { f.prepare(s); });
++    assert(f.control.stage() == MountStage::FAULT);
++    assert(!f.control.target_ready() && !f.control.fault_reason().empty());
++    assert(!f.control.yaw_source_valid() && !f.control.yaw_diagnostics_committed());
++    if (std::isnan(attempted_age)) assert(std::isnan(f.control.yaw_source_age_s()));
++    else near(f.control.yaw_source_age_s(), attempted_age, 0);
++    near(f.control.yaw_committed_filtered_error_rad(), committed_filter, 0);
++    near(f.control.yaw_committed_command_rad_s(), committed_command, 0);
++    bits(target, f.control.applied_target());
++    bits(rider_history, f.control.rider_history());
++  }
++  Fixture ordinary(false); ordinary.armed_zero();
++  auto lost = sample(ordinary.now());
++  lost.board_valid = lost.contact_valid = false;
++  lost.board_stamp_s = lost.contact_stamp_s = std::numeric_limits<double>::quiet_NaN();
++  lost.deck_rotation_columns.fill(std::numeric_limits<float>::quiet_NaN());
++  ordinary.prepare(lost); ordinary.finish();
++  assert(ordinary.control.stage() == MountStage::RIDING);
++  assert(!ordinary.control.yaw_hold_enabled());
++  Fixture enabled; enabled.armed_zero();
++  auto no_contacts = sample(enabled.now(), .2);
++  no_contacts.contact_valid = false;
++  no_contacts.contact_stamp_s = std::numeric_limits<double>::quiet_NaN();
++  no_contacts.support_flags.fill(0);
++  no_contacts.foot_positions_body.fill(std::numeric_limits<float>::quiet_NaN());
++  enabled.prepare(no_contacts); enabled.finish();
++  assert(enabled.control.yaw_hold_active() && enabled.control.yaw_source_valid());
++}
++
++void test_raw_motion_requests_are_still_rejected_in_both_profiles() {
++  for (bool enabled : {false, true}) {
++    Fixture f(enabled); f.armed_zero();
++    auto s = sample(f.now()); s.requested_commands[2] = .001f;
++    rejects([&] { f.prepare(s); });
++    assert(f.control.stage() == MountStage::FAULT);
++  }
++}
++}  // namespace
++
++void run_board_relative_yaw_hold_tests() {
++  test_heading_sign_and_wrap();
++  test_heading_is_gravity_horizontal_and_roll_invariant();
++  test_heading_rejects_invalid_and_degenerate_geometry();
++  test_prearm_prefix_and_neutral_arming_are_unchanged();
++  test_filter_slew_bounds_and_actual_history_commands();
++  test_failed_write_does_not_commit_filter_or_output();
++  test_inactive_reset_is_staged_and_reactivation_slew_starts_at_zero();
++  test_active_sources_fail_closed_without_changing_ordinary_profile();
++  test_raw_motion_requests_are_still_rejected_in_both_profiles();
++  std::cout << "Board-relative yaw hold: 9 test groups passed\n";
 +}
 diff --git a/test/test_launch_mount.py b/test/test_launch_mount.py
 new file mode 100644
@@ -15904,10 +16421,10 @@ index 0000000..2db2575
 +  unittest.main()
 diff --git a/test/test_mount_board_aware.cpp b/test/test_mount_board_aware.cpp
 new file mode 100644
-index 0000000..80abce8
+index 0000000..b9fe1fb
 --- /dev/null
 +++ b/test/test_mount_board_aware.cpp
-@@ -0,0 +1,584 @@
+@@ -0,0 +1,588 @@
 +// Keep executable test checks active in Release builds.
 +#ifdef NDEBUG
 +#undef NDEBUG
@@ -16473,6 +16990,9 @@ index 0000000..80abce8
 +}
 +}  // namespace
 +
++// Kept in a second translation unit so the focused fixtures remain isolated.
++void run_board_relative_yaw_hold_tests();
++
 +int main() {
 +  test_frame_layout_and_clipping();
 +  test_float32_direct_targets_and_feedback();
@@ -16491,6 +17011,7 @@ index 0000000..80abce8
 +  test_support_loss_restarts_ready_dwell();
 +  test_each_support_loss_during_blend_faults();
 +  std::cout << "Board-aware helper: 16 test groups passed\n";
++  run_board_relative_yaw_hold_tests();
 +}
 diff --git a/test/test_mount_handoff.cpp b/test/test_mount_handoff.cpp
 new file mode 100644

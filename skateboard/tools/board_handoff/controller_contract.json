@@ -1,8 +1,8 @@
 {
   "version": 1,
-  "controller": "board_aware_host_contract4_support_v1",
+  "controller": "board_aware_host_contract4_optional_board_relative_yaw_hold_v1",
   "files": {
-    "src/mount_board_aware.hpp": "3358d183b5bf526a58944c3e8fe80dd8812d8b7b1a7007f0853b062800de5294",
+    "src/mount_board_aware.hpp": "4e425da1ba2547d078745bd42ebae818e4f3cbac9e6aba7909aea476dbcb1ae1",
     "src/mount_handoff.hpp": "81f053196684108eadfa36945b775bda27ae8cdecbfabd7edf170a0e292c8460",
     "src/mount_reference.hpp": "458d4368799939828cc2a6bb6f6fa6f248776853606b97a56036fdee764ecd79",
     "mount_policy_validation.py": "47fec4fbf5e13bda05053d7faac8e5f79a9f9642f8014b545d1c24e8abc6ef4d"
@@ -10,5 +10,6 @@
   "rider_sha256": {
     "v6": "d7164e00aeb5bfb67e7744c45ad149698af89ce21866f337a9e82c874c0d09d1",
     "v13": "578da7ab20babf954f22545f914e1412768ba203578db89d673a9a790435d016"
-  }
+  },
+  "abi_version": 3
 }

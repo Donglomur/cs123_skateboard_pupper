@@ -8,6 +8,9 @@ from pathlib import Path
 DEFAULT_STARTUP_PROFILE = "standard_2s_v1"
 FADE_20MS_PROFILE = "board_mount_fade_20ms_sim_v1"
 STARTUP_PROFILES = (DEFAULT_STARTUP_PROFILE, FADE_20MS_PROFILE)
+DEFAULT_RIDER_CONTROL_PROFILE = "nominal_neutral"
+YAW_HOLD_PROFILE = "board_relative_yaw_hold_v1"
+RIDER_CONTROL_PROFILES = (DEFAULT_RIDER_CONTROL_PROFILE, YAW_HOLD_PROFILE)
 
 
 @dataclass(frozen=True)
@@ -32,6 +35,7 @@ class RunConfig:
   gamepad_id: int | None = None
   entry_mode: str = "nominal"
   startup_profile: str = DEFAULT_STARTUP_PROFILE
+  rider_control_profile: str = DEFAULT_RIDER_CONTROL_PROFILE
   walk_policy_path: Path | None = None
   walk_library_path: Path | None = None
   walk_manifest_path: Path | None = None
@@ -40,6 +44,47 @@ class RunConfig:
   def mount_fade_s(self) -> float:
     if self.startup_profile == DEFAULT_STARTUP_PROFILE:
       return 2.0
-    if self.startup_profile == FADE_20MS_PROFILE and self.entry_mode in ("nominal", "walking"):
+    if self.startup_profile == FADE_20MS_PROFILE and self.entry_mode in (
+      "nominal",
+      "walking",
+    ):
       return 0.02
     raise ValueError("unknown startup profile or 20ms profile outside full mount entry")
+
+  @property
+  def board_relative_yaw_hold(self) -> bool:
+    if self.rider_control_profile == DEFAULT_RIDER_CONTROL_PROFILE:
+      return False
+    if self.rider_control_profile == YAW_HOLD_PROFILE and self.entry_mode in (
+      "nominal",
+      "walking",
+    ):
+      return True
+    raise ValueError(
+      "unknown rider control profile or yaw hold outside full mount entry"
+    )
+
+
+def controller_protocol(config: RunConfig) -> str:
+  """Closed protocol names distinguish feedback from the original neutral test."""
+  if config.board_relative_yaw_hold:
+    return (
+      "board_aware_cpp_walking_board_relative_yaw_hold_v1"
+      if config.entry_mode == "walking"
+      else "board_aware_cpp_board_relative_yaw_hold_v1"
+    )
+  if config.entry_mode == "walking-preparation":
+    return "board_aware_cpp_walking_preparation_v2"
+  if config.entry_mode == "walking":
+    return (
+      "board_aware_cpp_walking_fade20ms_handoff_v1"
+      if config.startup_profile == FADE_20MS_PROFILE
+      else "board_aware_cpp_walking_neutral_handoff_v2"
+    )
+  return (
+    "board_aware_cpp_fade20ms_sim_handoff_v1"
+    if config.startup_profile == FADE_20MS_PROFILE
+    else "board_aware_cpp_live_neutral_handoff_v1"
+    if config.button_mode == "live"
+    else "board_aware_cpp_nominal_neutral_handoff_v1"
+  )

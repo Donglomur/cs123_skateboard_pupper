@@ -200,6 +200,7 @@ class NativeEntryMeasurements:
   def __init__(self, raw, rider_default, *, plant_epoch):
     # Import native tensor helpers only when the runtime already owns a plant.
     import torch
+
     from mjlab.asset_zoo.robots.pupper_v3.pupper_constants import (
       PUPPER_EFFORT_LIMIT,
     )
@@ -405,6 +406,7 @@ class NativeWalkingEntry:
           bridge=bridge,
           validator=validate_pair,
           fade_s=config.mount_fade_s,
+          board_relative_yaw_hold=config.board_relative_yaw_hold,
         )
 
       def factory():

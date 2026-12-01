@@ -1,4 +1,4 @@
-"""Neutral board-aware mount/rider adapter using the actual C++ host controller.
+"""Board-aware mount/rider adapter using the actual C++ host controller.
 
 Import and construction perform no simulation. The caller owns physical entry,
 gain changes, button evidence, plant writes, audits and the registered budget.
@@ -52,11 +52,22 @@ class BoardAwareHandoffActor:
   """
 
   def __init__(
-    self, mount: dict, rider: dict, forward, *, bridge, validator, fade_s=2.0
+    self,
+    mount: dict,
+    rider: dict,
+    forward,
+    *,
+    bridge,
+    validator,
+    fade_s=2.0,
+    board_relative_yaw_hold=False,
   ):
     validator(mount, rider, mount["board_aware_mount"]["joint_names"])
     if mount.get("contract_version") != 4:
       raise ValueError("board-aware adapter requires contract 4")
+    if type(board_relative_yaw_hold) is not bool:
+      raise ValueError("board-relative yaw hold must be an explicit boolean")
+    self.board_relative_yaw_hold = board_relative_yaw_hold
     self.mount, self.rider, self.forward = mount, rider, forward
     self.home = vector12(mount["default_joint_pos"], np.float32)
     self.control = bridge.create_control(
@@ -68,6 +79,7 @@ class BoardAwareHandoffActor:
       hold_s=2.0,
       fade_s=fade_s,
       auto_handoff=False,
+      board_relative_yaw_hold=board_relative_yaw_hold,
     )
     self.last_input = None
     self.latest = None
@@ -135,6 +147,8 @@ class BoardAwareHandoffActor:
           )
           if not np.array_equal(history[-1], expected):
             raise RuntimeError("C++ frame differs from canonical sampled actor frame")
+        elif self.board_relative_yaw_hold:
+          self._check_yaw_hold_history(history, self.control.snapshot())
         elif np.any(history[:, 6:9]) or np.any(history[:, 36:48]):
           raise RuntimeError("neutral rider history has commands or reference offsets")
         policy = self.mount if selected == Policy.MOUNT else self.rider
@@ -169,6 +183,15 @@ class BoardAwareHandoffActor:
         "source": "canonical_simulator_actor_measurement",
         "snapshot": _json_snapshot(snapshot),
       }
+      if self.board_relative_yaw_hold:
+        # These are the actual current C++ history inputs, not requested sticks.
+        effective = (
+          history[0, 6:9].copy()
+          if selected == Policy.RIDER
+          else np.zeros(3, np.float32)
+        )
+        self.latest["effective_commands"] = effective.tolist()
+        self.latest["yaw_hold"] = _yaw_diagnostics(snapshot)
       self._last_sequence = measured.sequence
       self._pending = True
       return plant_action, target, self.latest
@@ -176,12 +199,43 @@ class BoardAwareHandoffActor:
       self.fail(str(error))
       raise
 
+  def _check_yaw_hold_history(self, history, snapshot):
+    """Check transport without recomputing, replacing or clearing C++ commands."""
+    if (
+      history.shape != (20, 48)
+      or not np.isfinite(history).all()
+      or np.any(history[:, 6:8])
+      or np.any(np.abs(history[:, 8]) > np.float32(0.08))
+      or np.any(history[:, 36:48])
+    ):
+      raise RuntimeError("yaw-hold rider history violates its closed command profile")
+    effective = np.asarray(snapshot.get("effective_commands"), dtype=np.float32)
+    if effective.shape != (3,) or not np.array_equal(history[0, 6:9], effective):
+      raise RuntimeError("rider input differs from the actual C++ yaw-hold command")
+    if not snapshot.get("yaw_hold_enabled"):
+      raise RuntimeError("selected yaw-hold profile is absent from native controller")
+    if snapshot.get("yaw_hold_active"):
+      if snapshot["stage"] != Stage.RIDING or not snapshot["commands_armed"]:
+        raise RuntimeError("yaw feedback activated before rider neutral arming")
+    elif np.any(effective):
+      raise RuntimeError("inactive yaw feedback emitted a nonzero current command")
+
   def commit_applied(self):
     self.control.commit_applied()
     self._pending = False
     self.steps += 1
     if self.latest is not None:
       self.latest["committed"] = True
+      if self.board_relative_yaw_hold:
+        snapshot = self.control.snapshot()
+        self.latest["yaw_hold"] = _yaw_diagnostics(snapshot)
+        self.latest["snapshot"].update(
+          {
+            key: value
+            for key, value in _json_snapshot(snapshot).items()
+            if key.startswith("yaw_")
+          }
+        )
 
   def fail(self, reason):
     self.control.fail(reason)
@@ -207,4 +261,13 @@ def _json_snapshot(snapshot):
       else value
     )
     for key, value in snapshot.items()
+  }
+
+
+def _yaw_diagnostics(snapshot):
+  """Keep current-frame measurements and explicit acknowledgement state intact."""
+  return {
+    key: value
+    for key, value in _json_snapshot(snapshot).items()
+    if key.startswith("yaw_")
   }

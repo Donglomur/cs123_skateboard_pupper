@@ -13,7 +13,14 @@ import types
 from pathlib import Path
 from typing import Any
 
-from .settings import DEFAULT_STARTUP_PROFILE, FADE_20MS_PROFILE, STARTUP_PROFILES, RunConfig
+from .settings import (
+  DEFAULT_RIDER_CONTROL_PROFILE,
+  DEFAULT_STARTUP_PROFILE,
+  RIDER_CONTROL_PROFILES,
+  STARTUP_PROFILES,
+  RunConfig,
+  controller_protocol,
+)
 
 PACKAGE_DIR = Path(__file__).resolve().parent
 DEFAULT_SIM_REPO = PACKAGE_DIR.parents[2]
@@ -186,6 +193,12 @@ def parse_config(argv=None):
     choices=STARTUP_PROFILES,
     default=DEFAULT_STARTUP_PROFILE,
     help="explicit simulator startup profile; 20ms applies to nominal or full walking mount, not a qualified default",
+  )
+  parser.add_argument(
+    "--rider-control-profile",
+    choices=RIDER_CONTROL_PROFILES,
+    default=DEFAULT_RIDER_CONTROL_PROFILE,
+    help="explicit rider feedback profile; board-relative yaw hold is distinct from the original zero-command test",
   )
   parser.add_argument(
     "--walk-library", type=Path, help="existing reviewed native walking shared library"
@@ -371,11 +384,15 @@ def parse_config(argv=None):
     gamepad_id=args.gamepad_id,
     entry_mode=args.entry_mode,
     startup_profile=args.startup_profile,
+    rider_control_profile=args.rider_control_profile,
     walk_policy_path=resolved(args.walk_policy) if walking else None,
     walk_library_path=resolved(args.walk_library) if walking else None,
     walk_manifest_path=resolved(args.walk_manifest) if walking else None,
   )
-  _ = config.mount_fade_s  # Validate closed profile, including direct mode compatibility.
+  _ = (
+    config.mount_fade_s
+  )  # Validate closed profile, including direct mode compatibility.
+  _ = config.board_relative_yaw_hold
   return config, args.check
 
 
@@ -465,6 +482,7 @@ def walking_preflight(config):
 def preflight(config):
   """Check paths, immutable controller interface and policy pair without writes."""
   fade_s = config.mount_fade_s
+  yaw_hold = config.board_relative_yaw_hold
   require(config.entry_mode in ENTRY_MODES, "unknown entry mode")
   preparation = config.entry_mode == "walking-preparation"
   require(
@@ -585,17 +603,13 @@ def preflight(config):
   )
   manifest: dict[str, Any] = {
     "format_version": 1,
-    "protocol": (
-      "board_aware_cpp_fade20ms_sim_handoff_v1"
-      if config.startup_profile == FADE_20MS_PROFILE
-      else "board_aware_cpp_live_neutral_handoff_v1"
-      if config.button_mode == "live"
-      else "board_aware_cpp_nominal_neutral_handoff_v1"
-    ),
+    "protocol": controller_protocol(config),
     "task": TASK,
     "seed": config.seed,
     "nominal": True,
     "startup_profile": config.startup_profile,
+    "rider_control_profile": config.rider_control_profile,
+    "board_relative_yaw_hold": yaw_hold,
     "mount_fade_s": fade_s,
     "sim_repo": str(config.sim_repo),
     "deploy_repo": str(config.deploy_repo),
@@ -637,13 +651,7 @@ def preflight(config):
     )
   if config.entry_mode != "nominal":
     manifest.update(
-      protocol=(
-        "board_aware_cpp_walking_preparation_v2"
-        if preparation
-        else "board_aware_cpp_walking_fade20ms_handoff_v1"
-        if config.startup_profile == FADE_20MS_PROFILE
-        else "board_aware_cpp_walking_neutral_handoff_v2"
-      ),
+      protocol=controller_protocol(config),
       entry_mode=config.entry_mode,
       walking=walking,
       entry={
@@ -698,6 +706,27 @@ def preflight(config):
         walking_enable="keyboard Space / gamepad RB",
         walking_axes="keyboard W/S forward, A/D left, Q/E yaw; gamepad (-leftY,-leftX,-rightX)",
       )
+  if yaw_hold:
+    manifest["scope"] += (
+      "; explicit board-relative yaw feedback with neutral operator input, "
+      "not the original zero-command rider qualification"
+    )
+    manifest["yaw_hold"] = {
+      "enabled": True,
+      "execution": "shared C++ controller, RIDING and armed with neutral raw sticks",
+      "error": "gravity-horizontal signed board-forward minus body-forward heading",
+      "kp": 1.0,
+      "filter_tau_s": 0.1,
+      "control_period_s": DT,
+      "command_clip_rad_s": 0.08,
+      "slew_rate_rad_s2": 0.2,
+      "required_board_freshness_s": 0.1,
+      "activation": "first active acknowledged frame validates source with zero filter and command",
+      "state_commit": "filter and output commit only after all-joint target acknowledgement",
+      "invalid_source": "latched FAULT; no silent neutral fallback",
+      "raw_requested_commands": [0.0, 0.0, 0.0],
+      "policy_weights_and_gait_reference_unchanged": True,
+    }
   result = {
     "mount": mount,
     "rider": rider,
