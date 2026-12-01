@@ -214,12 +214,21 @@ PY
 }
 board_finish() {
   local board_code=$?
+  local board_cache_release_reason=
   trap - EXIT TERM INT
   if [[ "$board_state" == running ]]; then board_state=failed; fi
-  # Successful execution (including a completed physical FAIL) has no remaining
-  # cache writers. Interrupted/failed jobs retain ownership for operator review.
-  if [[ "$board_state" == trained_audited && -n "$board_cache_namespace" ]]; then
-    if ! python3 - "$board_run/warp-cache.json" <<'PY'
+  # Completed audits and a proved terminal collection eligibility failure have
+  # no cache writers. Interruptions and unproved failures still retain ownership.
+  if [[ "$board_state" == trained_audited ]]; then
+    board_cache_release_reason=completed_training_and_audits
+  elif [[ "$board_state" == failed && "$board_step" == bootstrap_prepare && "$board_bootstrap" == 1 && -n "$board_cache_namespace" ]] &&
+      python3 "$board_source/skateboard/tools/board_bootstrap_pipeline.py" cache-release-check \
+        --run-dir "$board_run" --durable-dir "$board_durable" \
+        --config-sha256 "$board_bootstrap_sha" --source-archive-sha256 "$board_sha"; then
+    board_cache_release_reason=completed_bootstrap_eligibility_failure
+  fi
+  if [[ -n "$board_cache_release_reason" && -n "$board_cache_namespace" ]]; then
+    if ! python3 - "$board_run/warp-cache.json" "$board_cache_release_reason" <<'PY'
 import json, pathlib, sys
 path = pathlib.Path(sys.argv[1])
 record = json.loads(path.read_text())
@@ -228,6 +237,7 @@ if lock.is_symlink() or json.loads(lock.read_text()) != record["owner"]:
     raise RuntimeError("Warp cache ownership changed; refusing to release another owner")
 lock.unlink()
 record["ownership_released"] = True
+record["release_reason"] = sys.argv[2]
 temporary = path.with_suffix(".tmp")
 temporary.write_text(json.dumps(record, indent=2) + "\n")
 temporary.replace(path)

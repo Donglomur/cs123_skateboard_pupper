@@ -33,6 +33,10 @@ GPU_FEATURES = (
 )
 
 
+class BootstrapEligibilityFailure(ValueError):
+  """A completed, valid collection missed a predeclared scientific gate."""
+
+
 def require(condition, message):
   if not condition:
     raise ValueError(message)
@@ -121,19 +125,30 @@ def validate_config(config):
     dict(gpus=1, cpus=4, memory_gb=16, wall_seconds=3600, gpu_constraint=GPU_FEATURES),
     "Resource selection differs from the reviewed 60-minute study",
   )
+  collection = config["collection"]
+  require(
+    type(collection.get("random_seed")) is int
+    and type(collection.get("random_worlds")) is int,
+    "Collection seed/size must be explicit integers",
+  )
+  profiles = {(20, 32): 24, (21, 256): 192}
+  profile = (collection["random_seed"], collection["random_worlds"])
+  require(
+    profile in profiles, "Unsupported collection profile; only32/seed20 or256/seed21"
+  )
+  split = profiles[profile]
   fixed = dict(
     nominal_seed=10,
     nominal_worlds=1,
-    random_seed=20,
-    random_worlds=32,
-    train_world_ids=list(range(24)),
-    heldout_world_ids=list(range(24, 32)),
+    random_seed=profile[0],
+    random_worlds=profile[1],
+    train_world_ids=list(range(split)),
+    heldout_world_ids=list(range(split, profile[1])),
     controls=750,
     physics_steps=3750,
     prefix_controls=328,
     device="cuda:0",
   )
-  collection = config["collection"]
   variable = (
     "nominal_wall_seconds",
     "random_wall_seconds",
@@ -152,8 +167,8 @@ def validate_config(config):
   for key in variable:
     positive(collection[key], key)
   require(
-    collection["min_eligible_train"] <= 24
-    and collection["min_eligible_heldout"] <= 8
+    collection["min_eligible_train"] <= split
+    and collection["min_eligible_heldout"] <= profile[1] - split
     and collection["cpu_threads"] <= 4,
     "Eligibility/thread selection exceeds the cohort/allocation",
   )
@@ -290,6 +305,14 @@ def check(args):
     checked(path, manifest["sha256"][name])
   checked(source / config["assets"]["trajectory"], PREFIX_SHA)
   checked(source / config["assets"]["verification"], PROOF_SHA)
+  template = read_json(source / config["assets"]["collection_template"])
+  for nominal in (True, False):
+    cohort = declared_cohort(nominal, config["collection"])
+    same(
+      template["cohorts"].get(cohort["id"]),
+      cohort,
+      "Packaged collector template lacks selected profile",
+    )
   require(
     sha256(Path(__file__))
     == manifest["sha256"]["skateboard/tools/board_bootstrap_pipeline.py"],
@@ -477,7 +500,9 @@ def run_child(command, seconds, phase, run, log_bytes):
       failure = RuntimeError("Complete child exceeded its selected wall cap")
       record.update(status="failed", error=repr(failure))
     try:
-      if process is not None and _group_exists(process.pid):
+      group_stopped = process is not None and not _group_exists(process.pid)
+      record["owned_process_group_stopped"] = group_stopped
+      if process is not None and not group_stopped:
         record["log_snapshot_skipped"] = (
           "Owned process group remains; raw log may still change"
         )
@@ -509,7 +534,7 @@ def run_child(command, seconds, phase, run, log_bytes):
   return record
 
 
-def declared_cohort(nominal) -> Dict[str, Any]:
+def declared_cohort(nominal, collection) -> Dict[str, Any]:
   return (
     dict(
       id="nominal_seed10",
@@ -520,18 +545,23 @@ def declared_cohort(nominal) -> Dict[str, Any]:
     )
     if nominal
     else dict(
-      id="randomized_seed20",
-      seed=20,
+      id={(20, 32): "randomized_seed20", (21, 256): "randomized_seed21"}[
+        (collection["random_seed"], collection["random_worlds"])
+      ],
+      seed=collection["random_seed"],
       nominal=False,
-      num_worlds=32,
-      split_by_world_id={str(i): "train" if i < 24 else "heldout" for i in range(32)},
+      num_worlds=collection["random_worlds"],
+      split_by_world_id={
+        str(i): "train" if i in collection["train_world_ids"] else "heldout"
+        for i in range(collection["random_worlds"])
+      },
     )
   )
 
 
 def validate_collection(path, nominal, config):
   record = read_json(path)
-  cohort = declared_cohort(nominal)
+  cohort = declared_cohort(nominal, config["collection"])
   same(record["cohort"], cohort, "Collector cohort/split mismatch")
   require(
     record.get("capture_complete") is True
@@ -593,18 +623,20 @@ def validate_collection(path, nominal, config):
     same(item["path"], key + ".npz", "Dataset archives must be portable sibling files")
     checked(Path(path).parent / item["path"], item["sha256"])
   if nominal:
-    same(
-      eligible,
-      [0],
-      "GPU nominal hybrid positive control failed strict physical/guard retention",
-    )
+    if eligible != [0]:
+      raise BootstrapEligibilityFailure(
+        "GPU nominal hybrid positive control failed strict physical/guard retention"
+      )
   else:
-    require(
-      sum(i < 24 for i in eligible) >= config["collection"]["min_eligible_train"]
-      and sum(i >= 24 for i in eligible)
-      >= config["collection"]["min_eligible_heldout"],
-      "Too few eligible predeclared train/held-out trajectories",
-    )
+    if (
+      sum(i in config["collection"]["train_world_ids"] for i in eligible)
+      < config["collection"]["min_eligible_train"]
+      or sum(i in config["collection"]["heldout_world_ids"] for i in eligible)
+      < config["collection"]["min_eligible_heldout"]
+    ):
+      raise BootstrapEligibilityFailure(
+        "Too few eligible predeclared train/held-out trajectories"
+      )
   return record
 
 
@@ -614,7 +646,7 @@ def make_registration(context, nominal):
   root = run / "bootstrap"
   assets = config["assets"]
   template = read_json(source / assets["collection_template"])
-  cohort = declared_cohort(nominal)
+  cohort = declared_cohort(nominal, config["collection"])
   phase = "nominal" if nominal else "randomized"
   seconds = config["collection"][
     "nominal_wall_seconds" if nominal else "random_wall_seconds"
@@ -737,7 +769,24 @@ def validate_bc(root, config):
   checked(root / "bc/model_bc.pt", report["checkpoint_sha256"])
   checked(root / "bc/policy.json", report["policy_sha256"])
   checked(root / "randomized/manifest.json", report["dataset_manifest_sha256"])
-  checked(root / "randomized/eligible.npz", report["dataset_sha256"])
+  dataset = read_json(root / "randomized/manifest.json")
+  dataset_sha = hashlib.sha256(
+    json.dumps(dataset, sort_keys=True, separators=(",", ":"), allow_nan=False).encode()
+  ).hexdigest()
+  same(
+    report["dataset_sha256"],
+    dataset_sha,
+    "BC canonical dataset-manifest identity changed",
+  )
+  same(
+    dataset["dataset_sha256"],
+    dataset["archives"]["eligible"]["sha256"],
+    "Producer eligible archive identity disagrees with its manifest",
+  )
+  for name in ("eligible", "rejected"):
+    item = dataset["archives"][name]
+    same(item["path"], name + ".npz", "Dataset archive must be a portable sibling")
+    checked(root / "randomized" / item["path"], item["sha256"])
   state = report["training_state"]
   require(
     state["actor_updates_completed"] == 500
@@ -748,6 +797,93 @@ def validate_bc(root, config):
     "BC incorrectly promoted PPO counts/stage",
   )
   return report
+
+
+def completed_collection_receipts(run, phase):
+  """Fail closed unless every expected collection child finished without writers."""
+  run = Path(run)
+  expected = {"nominal"} if phase == "nominal" else {"nominal", "randomized"}
+  if phase not in ("nominal", "randomized"):
+    return False
+  try:
+    if any(
+      path.exists() or path.is_symlink()
+      for path in (run / "bootstrap/bc", run / "train", run / "bootstrap-logs/bc.log")
+    ):
+      return False
+    folder = run / "bootstrap/supervision"
+    if {path.stem for path in folder.glob("*.json")} != expected:
+      return False
+    config = validate_config(read_json(run / "bootstrap/config.json"))
+    for name in expected:
+      path = folder / (name + ".json")
+      if path.is_symlink():
+        return False
+      receipt = read_json(path)
+      if not isinstance(receipt, dict):
+        return False
+      cap = config["collection"][
+        "nominal_wall_seconds" if name == "nominal" else "random_wall_seconds"
+      ]
+      if not (
+        receipt.get("phase") == name
+        and receipt.get("status") == "completed"
+        and receipt.get("complete") is True
+        and receipt.get("owned_process_group_stopped") is True
+        and type(receipt.get("returncode")) is int
+        and receipt["returncode"] == 0
+        and type(receipt.get("attempts")) is int
+        and receipt["attempts"] == 1
+        and receipt.get("automatic_retry") is False
+        and receipt.get("wall_cap_exceeded") is False
+        and type(receipt.get("cap_seconds")) is int
+        and receipt["cap_seconds"] == cap
+        and type(receipt.get("full_child_wall_seconds")) in (int, float)
+        and 0 <= receipt["full_child_wall_seconds"] <= cap
+        and math.isfinite(receipt["full_child_wall_seconds"])
+        and not any(
+          key in receipt
+          for key in (
+            "error",
+            "cleanup_error",
+            "log_archive_error",
+            "log_snapshot_skipped",
+          )
+        )
+      ):
+        return False
+    return True
+  except (OSError, ValueError, TypeError, KeyError, AttributeError, OverflowError):
+    return False
+
+
+def cache_release_ready(run, config_sha, archive_sha):
+  """Only a typed, fully supervised eligibility stop can release this run's lock."""
+  try:
+    if any(
+      type(value) is not str or not re.fullmatch(r"[0-9a-f]{64}", value)
+      for value in (config_sha, archive_sha)
+    ):
+      return False
+    run = Path(run)
+    checked(run / "bootstrap/config.json", config_sha)
+    status = read_json(run / "bootstrap-status.json")
+    if not isinstance(status, dict):
+      return False
+    if not (
+      status.get("state") == "eligibility_failed"
+      and status.get("failure_kind") == "eligibility_gate"
+      and status.get("cache_writers_stopped") is True
+      and status.get("config_sha256") == config_sha
+      and status.get("source_archive_sha256") == archive_sha
+      and status.get("canonical_checkpoint_sha256") == NATIVE_SHA
+      and status.get("canonical_policy_sha256") == POLICY_SHA
+      and "archive_error" not in status
+    ):
+      return False
+    return completed_collection_receipts(run, status.get("phase"))
+  except (OSError, ValueError, TypeError, KeyError, AttributeError, OverflowError):
+    return False
 
 
 def prepare(args):
@@ -864,6 +1000,15 @@ def prepare(args):
     )
     write_json(run / "bootstrap-result.json", result)
     status.update(state="bc_ready_for_audits", phase="complete")
+  except BootstrapEligibilityFailure as error:
+    stopped = completed_collection_receipts(run, status["phase"])
+    status.update(
+      state="eligibility_failed" if stopped else "failed",
+      failure_kind="eligibility_gate",
+      cache_writers_stopped=stopped,
+      error=repr(error),
+    )
+    raise
   except BaseException as error:
     status.update(state="failed", error=repr(error))
     raise
@@ -972,7 +1117,9 @@ def verify_ppo(args):
 
 def main(argv=None):
   parser = argparse.ArgumentParser(description=__doc__)
-  parser.add_argument("mode", choices=("check", "prepare", "verify-ppo"))
+  parser.add_argument(
+    "mode", choices=("check", "prepare", "verify-ppo", "cache-release-check")
+  )
   for flag in (
     "config",
     "config-sha256",
@@ -987,6 +1134,14 @@ def main(argv=None):
   parser.add_argument("--run-dir", required=True)
   parser.add_argument("--durable-dir", required=True)
   args = parser.parse_args(argv)
+  if args.mode == "cache-release-check":
+    return (
+      0
+      if cache_release_ready(
+        args.run_dir, args.config_sha256, args.source_archive_sha256
+      )
+      else 1
+    )
   if args.mode == "verify-ppo":
     verify_ppo(args)
   else:

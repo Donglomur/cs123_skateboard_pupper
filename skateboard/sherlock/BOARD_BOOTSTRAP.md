@@ -5,8 +5,12 @@ remains available. Bootstrap adds four explicit arguments: configuration path an
 SHA-256, then canonical policy path and SHA-256. Supplying only some is an error.
 No work starts merely because a dataset or policy is present in the environment.
 
-The selected configuration is `board_bootstrap.study.json`: one GPU, four CPUs,
-16 GB RAM and 60 minutes on the declared 24 GB-or-larger Ampere/Lovelace/Hopper
+The original `board_bootstrap.study.json` retains the 32-world seed-20 study.
+The selected follow-up is `board_bootstrap_expanded.study.json`: 256 worlds at
+seed 21, with train IDs 0–191 and held-out IDs 192–255 assigned before collection.
+It does not pool the earlier 32 trajectories. Only these two explicit profiles
+are accepted. Both request one GPU, four CPUs, 16 GB RAM and 60 minutes on the
+declared 24 GB-or-larger Ampere/Lovelace/Hopper
 GPU classes. The earlier 45-minute proposal was increased because new phase caps
 sum to 20 minutes, prior 500-update PPO took about 23 minutes, and audit pairs and
 startup need additional time. No padding or automatic retries are performed.
@@ -29,8 +33,9 @@ inside PPO or the BC-only/final learned-policy audits.
    cap. It must pass strict physical retention and the readiness guard. Failure
    stops the study before randomized collection. This positive control replaces
    the baseline wrapper's extra smoke episode in bootstrap mode.
-3. Collect one 32-world fixed-floor cohort, seed 20, under a 600-second cap.
-   IDs 0–23 are training and 24–31 held out, fixed before outcomes. Each first
+3. Collect the configured fixed-floor cohort under a 600-second cap: original
+   32/seed-20 with IDs 0–23 training and 24–31 held out, or expanded 256/seed-21
+   with IDs 0–191 training and 192–255 held out. These splits precede outcomes. Each first
    episode has at most 750 controls / 3750 physics steps. Only entire eligible
    trajectories enter BC; all rejected trajectories remain recorded. Require at
    least eight eligible training and two eligible held-out trajectories.
@@ -46,6 +51,9 @@ inside PPO or the BC-only/final learned-policy audits.
    scientific result and permits the registered PPO phase. Missing reports,
    nonfinite data, failed hashes, export/admission errors or state-preservation
    failures stop dependent work.
+   The BC report's `dataset_sha256` is the canonical full-manifest JSON digest;
+   it is distinct from the raw manifest-file digest and each NPZ file digest.
+   All three identities are checked, including both eligible and rejected NPZs.
 6. Train 500 **additional actual PPO updates**, with 2048 environments, 32-step
    rollouts, seed 10, 20% easier starts, and durable checkpoints every 10 updates.
    Validate native counters and unchanged BC ancestry before final 64+1 audits.
@@ -69,7 +77,7 @@ MOUNT_SOURCE_NAME=source-board-bootstrap-EXPLICIT
 MOUNT_INPUT="$GROUP_HOME/$USER/pupper_board_mount/code/$MOUNT_SOURCE_NAME"
 MOUNT_SOURCE_ARCHIVE="$SCRATCH/pupper_board_mount/sources/$MOUNT_SOURCE_NAME.tar.gz"
 MOUNT_SOURCE_SHA=EXACT_ARCHIVE_SHA256
-MOUNT_CONFIG="$MOUNT_INPUT/board_bootstrap.study.json"
+MOUNT_CONFIG="$MOUNT_INPUT/board_bootstrap_expanded.study.json"
 MOUNT_CONFIG_SHA=$(python3 -c 'import hashlib,sys; print(hashlib.sha256(open(sys.argv[1],"rb").read()).hexdigest())' "$MOUNT_CONFIG")
 MOUNT_CANONICAL="$GROUP_HOME/$USER/pupper_board_mount/results/20261201T070848Z-one_foot_public_resume-93909"
 bash "$MOUNT_INPUT/submit_board_mount.sh" \
@@ -114,3 +122,10 @@ completed PPO checkpoints remain. The owner reviews terminal state, hashes and
 native counters before deciding on a fresh run. A manually selected ordinary PPO
 resume uses the existing 12-argument path and does not silently recollect or refit.
 The closed-loop trajectory and simulator RNG state are not resumed exactly.
+
+A completed scientific eligibility failure remains a failed study and starts no
+BC/PPO. It can release its own exact cache-owner token only when typed terminal
+status and every expected collection supervisor receipt prove all owned process
+groups stopped, no BC/PPO started, and phase archival succeeded. Missing or
+malformed receipts, runtime failures and interruptions retain the lock for owner
+review. This does not clear a previous job's lock or release other owners.

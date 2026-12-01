@@ -6,19 +6,25 @@ exercise admission and orchestration, not dataset semantics or policy quality.
 
 from __future__ import annotations
 
+import ast
 import hashlib
 import importlib.util
 import json
+import os
 import signal
 import subprocess
 from pathlib import Path
 from types import SimpleNamespace
+from typing import Any
 
 import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
 HELPER = ROOT / "skateboard/tools/board_bootstrap_pipeline.py"
 CONFIG = ROOT / "skateboard/sherlock/board_bootstrap.study.json"
+EXPANDED_CONFIG = ROOT / "skateboard/sherlock/board_bootstrap_expanded.study.json"
+BC_DATA = ROOT / "skateboard/tools/board_mount_bc_data.py"
+BC_INITIALIZER = ROOT / "skateboard/tools/initialize_board_mount_bc.py"
 
 
 def _sha(path):
@@ -45,6 +51,20 @@ def _set(record, dotted, value):
   for part in parts[:-1]:
     target = target[part]
   target[parts[-1]] = value
+
+
+def _producer_canonical_sha(value):
+  """Execute only the producer's actual stdlib hashing function, never imports."""
+  parsed = ast.parse(BC_DATA.read_text(), filename=str(BC_DATA))
+  definition = next(
+    node
+    for node in parsed.body
+    if isinstance(node, ast.FunctionDef) and node.name == "_canonical_sha"
+  )
+  namespace: dict[str, Any] = {"hashlib": hashlib, "json": json}
+  code = compile(ast.Module(body=[definition], type_ignores=[]), str(BC_DATA), "exec")
+  exec(code, namespace)
+  return namespace["_canonical_sha"](value)
 
 
 @pytest.fixture
@@ -141,24 +161,51 @@ def setup(tmp_path, monkeypatch, pipeline, config):
   )
 
 
-def _cohort(nominal):
+def _cohort(nominal, collection: dict[str, Any] | None = None):
+  if collection is None:
+    collection = {
+      "random_seed": 20,
+      "random_worlds": 32,
+      "train_world_ids": list(range(24)),
+      "heldout_world_ids": list(range(24, 32)),
+    }
   return {
-    "id": "nominal_seed10" if nominal else "randomized_seed20",
-    "seed": 10 if nominal else 20,
+    "id": "nominal_seed10"
+    if nominal
+    else "randomized_seed" + str(collection["random_seed"]),
+    "seed": 10 if nominal else collection["random_seed"],
     "nominal": nominal,
-    "num_worlds": 1 if nominal else 32,
+    "num_worlds": 1 if nominal else collection["random_worlds"],
     "split_by_world_id": (
       {"0": "positive_control"}
       if nominal
-      else {str(i): "train" if i < 24 else "heldout" for i in range(32)}
+      else {
+        str(i): "train" if i in collection["train_world_ids"] else "heldout"
+        for i in range(collection["random_worlds"])
+      }
     ),
   }
 
 
-def _collection(folder, pipeline, *, nominal, eligible=None):
-  cohort = _cohort(nominal)
+def _collection(folder, pipeline, *, nominal, eligible=None, collection=None):
+  cohort = _cohort(nominal, collection)
   if eligible is None:
-    eligible = [0] if nominal else list(range(8)) + [24, 25]
+    eligible = (
+      [0]
+      if nominal
+      else (
+        [
+          i
+          for i in range(cohort["num_worlds"])
+          if cohort["split_by_world_id"][str(i)] == "train"
+        ][:8]
+        + [
+          i
+          for i in range(cohort["num_worlds"])
+          if cohort["split_by_world_id"][str(i)] == "heldout"
+        ][:2]
+      )
+    )
   records = []
   for index in range(cohort["num_worlds"]):
     included = index in eligible
@@ -193,6 +240,7 @@ def _collection(folder, pipeline, *, nominal, eligible=None):
     "backend": {"physics_device_actual": "cuda:0"},
     "outcomes": records,
     "archives": archives,
+    "dataset_sha256": archives["eligible"]["sha256"],
     "accounting": {
       "batch_controls": 750,
       "batch_physics_steps": 3750,
@@ -208,11 +256,25 @@ def _bc_report(root, pipeline, config):
   native = _put(root / "bc/model_bc.pt", b"actor-only fitted native fixture")
   policy = _put(root / "bc/policy.json", b"actor-only fitted JSON fixture")
   dataset = root / "randomized/eligible.npz"
+  rejected = root / "randomized/rejected.npz"
   manifest = root / "randomized/manifest.json"
   if not dataset.exists():
     _put(dataset, b"dataset fixture")
+  if not rejected.exists():
+    _put(rejected, b"rejected dataset fixture")
   if not manifest.exists():
-    _json(manifest, {"fixture": True})
+    _json(
+      manifest,
+      {
+        "fixture": True,
+        "dataset_sha256": _sha(dataset),
+        "archives": {
+          "eligible": {"path": dataset.name, "sha256": _sha(dataset)},
+          "rejected": {"path": rejected.name, "sha256": _sha(rejected)},
+        },
+      },
+    )
+  dataset_identity = _producer_canonical_sha(json.loads(manifest.read_text()))
   bc = config["bc"]
   configuration = {
     "steps": bc["steps"],
@@ -245,7 +307,7 @@ def _bc_report(root, pipeline, config):
         "source_checkpoint_sha256": pipeline.NATIVE_SHA,
         "source_policy_stage": "one_foot_fixed",
         "source_actor_updates_completed": 500,
-        "dataset_sha256": _sha(dataset),
+        "dataset_sha256": dataset_identity,
         "dataset_manifest_sha256": _sha(manifest),
         "configuration_sha256": "b" * 64,
         "initializer_source_sha256": "c" * 64,
@@ -273,7 +335,7 @@ def _bc_report(root, pipeline, config):
     "checkpoint_sha256": _sha(native),
     "policy_sha256": _sha(policy),
     "dataset_manifest_sha256": _sha(manifest),
-    "dataset_sha256": _sha(dataset),
+    "dataset_sha256": dataset_identity,
     "training_state": state,
     "offline_reconstruction": {"fixture": True},
   }
@@ -693,6 +755,9 @@ def test_supervisor_records_one_bounded_child_and_restores_signals(
   assert state.calls == [["fake-child"]]
   record = json.loads((tmp_path / "bootstrap/supervision/nominal.json").read_text())
   assert record["complete"] is (case == "success")
+  assert record["owned_process_group_stopped"] is (
+    case not in ("cleanup_failure", "launch_error")
+  )
   assert record["attempts"] == 1 and record["automatic_retry"] is False
   assert record["full_child_wall_seconds"] == state.now
   for signum in (signal.SIGTERM, signal.SIGINT):
@@ -735,7 +800,12 @@ def _fake_phase_outputs(monkeypatch, pipeline, setup, failure):
       assert registration["execution"]["automatic_retry"] is False
       assert registration["inputs"]["policy"]["sha256"] == pipeline.POLICY_SHA
       assert seconds == (300 if phase == "nominal" else 600)
-      path, record = _collection(root / phase, pipeline, nominal=phase == "nominal")
+      eligible = None
+      if failure == phase + "_eligibility":
+        eligible = [] if phase == "nominal" else list(range(7)) + [24, 25]
+      path, record = _collection(
+        root / phase, pipeline, nominal=phase == "nominal", eligible=eligible
+      )
       if failure == phase + "_gate":
         record["outcomes"][0]["guard_pass"] = False
         _json(path, record)
@@ -754,9 +824,24 @@ def _fake_phase_outputs(monkeypatch, pipeline, setup, failure):
       ):
         assert command[command.index(flag) + 1] == value
       _bc_report(root, pipeline, setup.config)
+    receipt = {
+      "phase": phase,
+      "command": command,
+      "cap_seconds": seconds,
+      "attempts": 1,
+      "automatic_retry": False,
+      "returncode": 0,
+      "status": "completed",
+      "pid": 987654,
+      "full_child_wall_seconds": 1.0,
+      "wall_cap_exceeded": False,
+      "complete": True,
+      "owned_process_group_stopped": True,
+    }
+    _json(root / "supervision" / (phase + ".json"), receipt)
     if failure == phase + "_runtime":
       raise RuntimeError("selected child failure: " + phase)
-    return {"complete": True}
+    return receipt
 
   monkeypatch.setattr(pipeline, "archive_bulk", archive)
   monkeypatch.setattr(pipeline, "run_child", child)
@@ -810,6 +895,9 @@ def test_prepare_stops_dependent_work_and_archives_completed_failure_artifacts(
   assert not (setup.run / "bootstrap-result.json").exists()
   status = json.loads((setup.run / "bootstrap-status.json").read_text())
   assert status["state"] == "failed"
+  assert not pipeline.cache_release_ready(
+    setup.run, setup.args.config_sha256, setup.args.source_archive_sha256
+  )
   if expected[-1] == "bc":
     assert (setup.durable / "bootstrap/bc/report.json").is_file()
   else:
@@ -899,3 +987,440 @@ def test_archival_failure_blocks_all_dependent_children(setup, pipeline, monkeyp
   status = json.loads((setup.run / "bootstrap-status.json").read_text())
   assert status["state"] == "artifact_archive_failed"
   assert "durable storage unavailable" in status["archive_error"]
+
+
+@pytest.mark.parametrize(
+  "nominal,eligible",
+  [(True, []), (False, list(range(7)) + [24, 25]), (False, list(range(8)) + [24])],
+)
+def test_only_completed_scientific_gates_raise_typed_eligibility_failure(
+  tmp_path, pipeline, config, nominal, eligible
+):
+  path, _ = _collection(tmp_path, pipeline, nominal=nominal, eligible=eligible)
+  with pytest.raises(pipeline.BootstrapEligibilityFailure) as captured:
+    pipeline.validate_collection(path, nominal, config)
+  assert type(captured.value) is pipeline.BootstrapEligibilityFailure
+
+
+@pytest.mark.parametrize(
+  "kind", ["incomplete", "nonfinite", "wrong_archive", "malformed_eligibility"]
+)
+def test_collection_admission_errors_never_claim_scientific_eligibility_failure(
+  tmp_path, pipeline, config, kind
+):
+  path, record = _collection(tmp_path, pipeline, nominal=True)
+  if kind == "incomplete":
+    record["capture_complete"] = False
+  elif kind == "nonfinite":
+    record["outcomes"][0]["finite"] = False
+  elif kind == "wrong_archive":
+    (tmp_path / "eligible.npz").write_bytes(b"changed after collector")
+  else:
+    record["outcomes"][0]["guard_pass"] = False
+  _json(path, record)
+  with pytest.raises(ValueError) as captured:
+    pipeline.validate_collection(path, True, config)
+  assert not isinstance(captured.value, pipeline.BootstrapEligibilityFailure)
+
+
+def _completed_eligibility_stop(setup, pipeline, monkeypatch, phase):
+  events = _fake_phase_outputs(monkeypatch, pipeline, setup, phase + "_eligibility")
+  with pytest.raises(pipeline.BootstrapEligibilityFailure):
+    pipeline.prepare(setup.args)
+  return events
+
+
+@pytest.mark.parametrize("phase", ["nominal", "randomized"])
+def test_completed_eligibility_failure_proves_cache_writers_stopped(
+  setup, pipeline, monkeypatch, phase
+):
+  events = _completed_eligibility_stop(setup, pipeline, monkeypatch, phase)
+  expected = ["nominal"] if phase == "nominal" else ["nominal", "randomized"]
+  assert [entry for entry in events if entry != "archive"] == expected
+  status = json.loads((setup.run / "bootstrap-status.json").read_text())
+  assert status["state"] == "eligibility_failed"
+  assert status["phase"] == phase
+  assert status["failure_kind"] == "eligibility_gate"
+  assert status["cache_writers_stopped"] is True
+  assert not (setup.run / "bootstrap/bc").exists()
+  assert not (setup.run / "train").exists()
+  assert pipeline.cache_release_ready(
+    setup.run, setup.args.config_sha256, setup.args.source_archive_sha256
+  )
+  assert (setup.durable / "bootstrap" / phase / "manifest.json").is_file()
+
+
+@pytest.mark.parametrize(
+  "kind",
+  [
+    "missing_status",
+    "malformed_status",
+    "nondict_status",
+    "wrong_state",
+    "wrong_phase",
+    "wrong_failure_kind",
+    "writers_not_stopped",
+    "wrong_config",
+    "wrong_archive",
+    "wrong_native",
+    "wrong_policy",
+    "argument_config",
+    "argument_archive",
+    "changed_config_bytes",
+    "missing_receipt",
+    "malformed_receipt",
+    "nondict_receipt",
+    "nonterminal_receipt",
+    "receipt_wrong_phase",
+    "nonzero_receipt",
+    "boolean_returncode",
+    "incomplete_receipt",
+    "writers_group_alive",
+    "missing_group_stop_proof",
+    "over_cap_receipt",
+    "oversized_duration",
+    "wrong_cap_receipt",
+    "retried_receipt",
+    "automatic_retry",
+    "receipt_error",
+    "cleanup_error",
+    "log_snapshot_skipped",
+    "log_archive_error",
+    "extra_bc_receipt",
+    "extra_unknown_receipt",
+    "bc_output",
+    "bc_log",
+    "ppo_output",
+    "archive_error",
+  ],
+)
+def test_cache_release_is_denied_for_incomplete_or_contradictory_proof(
+  setup, pipeline, monkeypatch, kind
+):
+  _completed_eligibility_stop(setup, pipeline, monkeypatch, "randomized")
+  status_path = setup.run / "bootstrap-status.json"
+  status = json.loads(status_path.read_text())
+  receipt_path = setup.run / "bootstrap/supervision/randomized.json"
+  receipt = json.loads(receipt_path.read_text())
+  config_sha, archive_sha = setup.args.config_sha256, setup.args.source_archive_sha256
+  status_changes = {
+    "wrong_state": ("state", "failed"),
+    "wrong_phase": ("phase", "behavioral_cloning"),
+    "wrong_failure_kind": ("failure_kind", "runtime"),
+    "writers_not_stopped": ("cache_writers_stopped", False),
+    "wrong_config": ("config_sha256", "0" * 64),
+    "wrong_archive": ("source_archive_sha256", "0" * 64),
+    "wrong_native": ("canonical_checkpoint_sha256", "0" * 64),
+    "wrong_policy": ("canonical_policy_sha256", "0" * 64),
+    "archive_error": ("archive_error", "durable write failed"),
+  }
+  receipt_changes = {
+    "nonterminal_receipt": ("status", "running"),
+    "receipt_wrong_phase": ("phase", "bc"),
+    "nonzero_receipt": ("returncode", 1),
+    "boolean_returncode": ("returncode", False),
+    "incomplete_receipt": ("complete", False),
+    "writers_group_alive": ("owned_process_group_stopped", False),
+    "over_cap_receipt": ("wall_cap_exceeded", True),
+    "oversized_duration": ("full_child_wall_seconds", 10**400),
+    "wrong_cap_receipt": ("cap_seconds", 601),
+    "retried_receipt": ("attempts", 2),
+    "automatic_retry": ("automatic_retry", True),
+    "receipt_error": ("error", "unexpected runtime failure"),
+    "cleanup_error": ("cleanup_error", "owned group still alive"),
+    "log_snapshot_skipped": ("log_snapshot_skipped", "raw log still changing"),
+    "log_archive_error": ("log_archive_error", "could not snapshot log"),
+  }
+  if kind in status_changes:
+    key, value = status_changes[kind]
+    status[key] = value
+    _json(status_path, status)
+  elif kind in receipt_changes:
+    key, value = receipt_changes[kind]
+    receipt[key] = value
+    _json(receipt_path, receipt)
+  elif kind == "missing_status":
+    status_path.unlink()
+  elif kind == "malformed_status":
+    status_path.write_text('{"state":')
+  elif kind == "nondict_status":
+    _json(status_path, ["not a status object"])
+  elif kind == "argument_config":
+    config_sha = "0" * 64
+  elif kind == "argument_archive":
+    archive_sha = "0" * 64
+  elif kind == "changed_config_bytes":
+    (setup.run / "bootstrap/config.json").write_text("{}")
+  elif kind == "missing_receipt":
+    receipt_path.unlink()
+  elif kind == "malformed_receipt":
+    receipt_path.write_text('{"complete":')
+  elif kind == "nondict_receipt":
+    _json(receipt_path, ["not a supervisor record"])
+  elif kind == "missing_group_stop_proof":
+    del receipt["owned_process_group_stopped"]
+    _json(receipt_path, receipt)
+  elif kind in ("extra_bc_receipt", "extra_unknown_receipt"):
+    filename = "bc.json" if kind == "extra_bc_receipt" else "unexpected.json"
+    _json(receipt_path.parent / filename, receipt)
+  elif kind == "bc_output":
+    (setup.run / "bootstrap/bc").mkdir()
+  elif kind == "bc_log":
+    _put(setup.run / "bootstrap-logs/bc.log", b"BC already started")
+  elif kind == "ppo_output":
+    (setup.run / "train").mkdir()
+  else:
+    raise AssertionError("Unhandled test mutation: " + kind)
+  assert pipeline.cache_release_ready(setup.run, config_sha, archive_sha) is False
+
+
+def test_archive_failure_after_eligibility_gate_never_allows_cache_release(
+  setup, pipeline, monkeypatch
+):
+  _fake_phase_outputs(monkeypatch, pipeline, setup, "nominal_eligibility")
+  original_archive = pipeline.archive_bulk
+  calls = []
+
+  def archive(run, durable, limit):
+    calls.append(None)
+    # Canonical archival and completed collector archival succeed. The outer
+    # terminal archival failure must revoke eligibility-only cache release.
+    if len(calls) == 3:
+      raise OSError("terminal archive unavailable")
+    return original_archive(run, durable, limit)
+
+  monkeypatch.setattr(pipeline, "archive_bulk", archive)
+  with pytest.raises(pipeline.BootstrapEligibilityFailure):
+    pipeline.prepare(setup.args)
+  status = json.loads((setup.run / "bootstrap-status.json").read_text())
+  assert status["state"] == "artifact_archive_failed"
+  assert "terminal archive unavailable" in status["archive_error"]
+  assert not pipeline.cache_release_ready(
+    setup.run, setup.args.config_sha256, setup.args.source_archive_sha256
+  )
+
+
+def test_exact_legacy_and_expanded_cohorts_remain_separate(pipeline, config):
+  expanded = json.loads(EXPANDED_CONFIG.read_text())
+  assert pipeline.validate_config(config) == config
+  assert pipeline.validate_config(expanded) == expanded
+  assert config["collection"]["random_worlds"] == 32
+  assert config["collection"]["random_seed"] == 20
+  assert expanded["collection"]["random_worlds"] == 256
+  assert expanded["collection"]["random_seed"] == 21
+  assert expanded["collection"]["train_world_ids"] == list(range(192))
+  assert expanded["collection"]["heldout_world_ids"] == list(range(192, 256))
+  assert pipeline.declared_cohort(False, config["collection"]) == _cohort(False)
+  assert pipeline.declared_cohort(False, expanded["collection"]) == _cohort(
+    False, expanded["collection"]
+  )
+  assert pipeline.declared_cohort(True, expanded["collection"]) == _cohort(True)
+
+
+@pytest.mark.parametrize("kind", ["unsupported_128", "wrong_seed", "pooled_split"])
+def test_expansion_rejects_unselected_cohorts_or_pooled_splits(pipeline, kind):
+  config = json.loads(EXPANDED_CONFIG.read_text())
+  collection = config["collection"]
+  if kind == "unsupported_128":
+    collection.update(
+      random_worlds=128,
+      train_world_ids=list(range(96)),
+      heldout_world_ids=list(range(96, 128)),
+    )
+  elif kind == "wrong_seed":
+    collection["random_seed"] = 20
+  else:
+    collection["train_world_ids"] = list(range(192)) + [24]
+  with pytest.raises(ValueError):
+    pipeline.validate_config(config)
+
+
+def test_expanded_collection_uses_its_own_whole_trajectory_heldout_ids(
+  tmp_path, pipeline
+):
+  config = json.loads(EXPANDED_CONFIG.read_text())
+  path, record = _collection(
+    tmp_path, pipeline, nominal=False, collection=config["collection"]
+  )
+  assert record["archives"]["eligible"]["world_ids"] == list(range(8)) + [192, 193]
+  assert pipeline.validate_collection(path, False, config) == record
+  # IDs24/25 are training IDs in the new predeclared split. Counting every ID>=24
+  # as held-out would silently accept a cohort with no held-out trajectories.
+  path, _ = _collection(
+    tmp_path,
+    pipeline,
+    nominal=False,
+    eligible=list(range(8)) + [24, 25],
+    collection=config["collection"],
+  )
+  with pytest.raises(pipeline.BootstrapEligibilityFailure):
+    pipeline.validate_collection(path, False, config)
+
+
+def test_expanded_collection_does_not_accept_legacy_manifest_or_changed_membership(
+  tmp_path, pipeline
+):
+  config = json.loads(EXPANDED_CONFIG.read_text())
+  path, _ = _collection(tmp_path, pipeline, nominal=False)
+  with pytest.raises(ValueError, match="cohort/split"):
+    pipeline.validate_collection(path, False, config)
+  path, record = _collection(
+    tmp_path, pipeline, nominal=False, collection=config["collection"]
+  )
+  record["outcomes"][192]["split"] = "train"
+  _json(path, record)
+  with pytest.raises(ValueError, match="predeclared"):
+    pipeline.validate_collection(path, False, config)
+
+
+def test_actual_bc_producer_and_initializer_define_distinct_manifest_identities():
+  producer_tree = ast.parse(BC_DATA.read_text())
+  producer = next(
+    node
+    for node in producer_tree.body
+    if isinstance(node, ast.FunctionDef) and node.name == "_load_cohort"
+  )
+  wanted = ast.dump(ast.parse("_canonical_sha(manifest)", mode="eval").body)
+  mappings = [
+    value
+    for node in ast.walk(producer)
+    if isinstance(node, ast.Dict)
+    for key, value in zip(node.keys, node.values, strict=True)
+    if isinstance(key, ast.Constant) and key.value == "dataset_sha256"
+  ]
+  assert any(ast.dump(value) == wanted for value in mappings)
+  initializer_tree = ast.parse(BC_INITIALIZER.read_text())
+  initializer = next(
+    node
+    for node in initializer_tree.body
+    if isinstance(node, ast.FunctionDef) and node.name == "fit_initializer"
+  )
+  report = next(
+    node.value
+    for node in ast.walk(initializer)
+    if isinstance(node, ast.AnnAssign)
+    and isinstance(node.target, ast.Name)
+    and node.target.id == "report"
+  )
+  assert isinstance(report, ast.Dict)
+  mapping = {
+    key.value: value
+    for key, value in zip(report.keys, report.values, strict=True)
+    if isinstance(key, ast.Constant)
+  }
+  assert ast.dump(mapping["dataset_sha256"]) == ast.dump(
+    ast.parse('data.metadata["dataset_sha256"]', mode="eval").body
+  )
+  assert ast.dump(mapping["dataset_manifest_sha256"]) == ast.dump(
+    ast.parse("data.manifest_sha256", mode="eval").body
+  )
+
+
+def test_bc_consumer_accepts_actual_producer_canonical_identity_not_npz_digest(
+  tmp_path, pipeline, config
+):
+  manifest, record = _collection(tmp_path / "randomized", pipeline, nominal=False)
+  record["test_note"] = "Unicode µ and noncanonical raw formatting"
+  manifest.write_text(json.dumps(record, ensure_ascii=False, indent=4))
+  _, report = _bc_report(tmp_path, pipeline, config)
+  expected = _producer_canonical_sha(record)
+  assert report["dataset_sha256"] == expected
+  assert expected != _sha(manifest)
+  assert expected != record["archives"]["eligible"]["sha256"]
+  assert pipeline.validate_bc(tmp_path, config) == report
+
+
+@pytest.mark.parametrize(
+  "kind", ["eligible_npz_identity", "raw_manifest_identity", "rejected_archive_changed"]
+)
+def test_bc_identity_rejects_conflated_digests_and_changed_rejected_archive(
+  tmp_path, pipeline, config, kind
+):
+  path, report = _bc_report(tmp_path, pipeline, config)
+  if kind == "eligible_npz_identity":
+    report["dataset_sha256"] = _sha(tmp_path / "randomized/eligible.npz")
+  elif kind == "raw_manifest_identity":
+    report["dataset_sha256"] = _sha(tmp_path / "randomized/manifest.json")
+  else:
+    (tmp_path / "randomized/rejected.npz").write_bytes(b"changed rejected archive")
+  _json(path, report)
+  with pytest.raises(ValueError):
+    pipeline.validate_bc(tmp_path, config)
+
+
+def test_actual_saved_collector_manifest_uses_producer_canonical_sha():
+  supplied = os.environ.get("MOUNT_BC_PRODUCER_MANIFEST")
+  if not supplied:
+    pytest.skip(
+      "Set MOUNT_BC_PRODUCER_MANIFEST for the read-only saved-cohort identity regression"
+    )
+  assert supplied is not None
+  path = Path(supplied)
+  record = json.loads(path.read_text())
+  assert (
+    _sha(path) == "153a4bfd597d699a8918472537b2cb9bbf17e2a26250abb0462e4e7faacf31b7"
+  )
+  assert (
+    _producer_canonical_sha(record)
+    == "fe27e37972e8b9feef75a36b4feac24dab00e46b8ae16033bf31f767179853dc"
+  )
+  assert (
+    record["archives"]["eligible"]["sha256"]
+    == "6d9f9f2c693ee582d9bc9d85724a67f998b8beaa5cc556d15fceab086fcdf61b"
+  )
+  assert (
+    record["archives"]["rejected"]["sha256"]
+    == "5aff9dc6585a13990cf8ae2f3aab12df002a63708dbc00099501b1ab33057c18"
+  )
+
+
+def test_generic_error_text_cannot_forge_typed_eligibility_status(
+  setup, pipeline, monkeypatch
+):
+  _fake_phase_outputs(monkeypatch, pipeline, setup, None)
+
+  def generic_error(*_args):
+    raise ValueError("Too few eligible predeclared train/held-out trajectories")
+
+  monkeypatch.setattr(pipeline, "validate_collection", generic_error)
+  with pytest.raises(ValueError) as captured:
+    pipeline.prepare(setup.args)
+  assert not isinstance(captured.value, pipeline.BootstrapEligibilityFailure)
+  status = json.loads((setup.run / "bootstrap-status.json").read_text())
+  assert status["state"] == "failed"
+  assert not pipeline.cache_release_ready(
+    setup.run, setup.args.config_sha256, setup.args.source_archive_sha256
+  )
+
+
+def test_public_cache_release_check_is_readonly_and_returns_gate_exit_status(
+  setup, pipeline, monkeypatch
+):
+  _completed_eligibility_stop(setup, pipeline, monkeypatch, "nominal")
+
+  def forbidden(*_args, **_kwargs):
+    pytest.fail("Cache proof check must not enter a runtime or child path")
+
+  monkeypatch.setattr(pipeline, "prepare", forbidden)
+  monkeypatch.setattr(pipeline, "verify_ppo", forbidden)
+  monkeypatch.setattr(pipeline.subprocess, "Popen", forbidden)
+  before = {
+    str(path): path.read_bytes() for path in setup.run.rglob("*") if path.is_file()
+  }
+  argv = [
+    "cache-release-check",
+    "--run-dir",
+    str(setup.run),
+    "--durable-dir",
+    str(setup.durable),
+    "--config-sha256",
+    setup.args.config_sha256,
+    "--source-archive-sha256",
+    setup.args.source_archive_sha256,
+  ]
+  assert pipeline.main(argv) == 0
+  argv[-1] = "0" * 64
+  assert pipeline.main(argv) == 1
+  assert before == {
+    str(path): path.read_bytes() for path in setup.run.rglob("*") if path.is_file()
+  }
