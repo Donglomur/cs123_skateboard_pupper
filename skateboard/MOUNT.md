@@ -7,17 +7,32 @@ establishes that the physical robot can do this.
 
 ## Current evidence
 
-The experimental learned actor completed one nominal floor-start mount at
-14.14 seconds and retained its stance through the 15-second audit, without
-joint-limit violations or torque saturation. It failed all four randomized
-development trials and a separately tested, already-settled entry condition.
-A subsequent 300-iteration PPO pilot completed zero of 64 randomized trials,
-as did its matched input checkpoint. Hard failures fell from 51 to 44, but
-trials with joint-limit events increased from 24 to 42. That is not a passing
-mounting result. The PPO candidate also lost the original nominal pass and
-continued to fail the settled-entry diagnostic, so the original imitation
-checkpoint remains the nominal demonstration. No hardware-qualified mounting
-policy is included. The PR remains a prototype.
+The original imitation prototype completed one nominal floor-start mount at
+14.14 seconds. Adding a successful settled-entry demonstration produced a
+second prototype that completed the nominal start at 14.12 seconds and a
+one-second HOME-settled start at 14.26 seconds. Both retained their stance
+through the 15-second audit without joint-limit violations or torque saturation.
+The corrected settled-entry comparison used identical physical states and
+nonzero measured observation histories: the original actor failed, and the
+second actor passed. These are individual development trials, not reliability
+estimates. Both actors failed all four randomized development trials.
+
+Earlier settled-entry diagnostics accidentally began with zero observation
+history. Those artifacts are retained and explicitly identified in the
+demonstration provenance; they are separate from the corrected measured-history
+comparison. The collection history was not silently rewritten.
+
+The second actor also failed a simulation of the controller's two-second
+measured-position hold and two-second fade: its longest stable-goal dwell was
+0.66 seconds, below the required 1.5 seconds. Standalone mounting success does
+not establish that the complete button-triggered flow works.
+
+A separate 300-iteration PPO pilot using the original actor completed zero of
+64 randomized trials before and after training. Hard failures fell from 51 to
+44, but joint-limit trials increased from 24 to 42, and the nominal pass was
+lost. The original and coverage-only imitation checkpoints are retained; the
+failed PPO candidate is not promoted. No hardware-qualified mounting policy
+is included. The PR remains a prototype.
 
 The controller integration supplies the button workflow; it does not make an
 unqualified policy reliable. Its proprioceptive readiness guard can be false

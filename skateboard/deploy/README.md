@@ -5,9 +5,10 @@ controller lives in [pupper_gait_deploy](https://github.com/cs123-stanford/puppe
 `pupper_mount.patch` supplies the companion changes, including the launch helper.
 It is based on companion commit `70df56dd47e98195b7d51fe7ff7194a2581b0e0d`.
 
-No qualified mounting weights ship with this integration. The current nominal
-prototype fails randomized starts and an already-settled entry condition.
-Keep ordinary riding setup separate until a mounting candidate is qualified.
+No qualified mounting weights ship with this integration. A revised prototype
+passes one nominal and one measured-history settled-entry trial, but fails
+randomized starts and the complete controller-startup simulation. Keep ordinary
+riding setup separate until a mounting candidate is qualified.
 
 ## One-time setup
 

@@ -105,3 +105,77 @@ including its dtype and shape. Only the source-location strings inside
 and are not additional files included here. `provenance.json` records both
 archive hashes and hashes of each array's C-order element bytes, with dtype and
 shape alongside them. Checkpoints and videos are not bundled.
+
+## Additional warm-entry research dataset
+
+[`warm_entry_demo.npz`](warm_entry_demo.npz) is a separate, approximately
+338 KiB dataset containing **2,072 pairs**. The default `demo.npz`, its recipe
+and its provenance remain unchanged. The additional archive contains the
+original 1,322 pairs plus 750 samples from a successful scripted replay after
+a one-second HOME hold. [`warm_entry_provenance.json`](warm_entry_provenance.json)
+records source, bundled and per-array hashes, the fitting recipe, and the
+successful and failed evaluation results.
+
+**Known collector defect:** the added trajectory's first actor history was
+all zero. Resetting the observation manager cleared its history, and the
+next observation call did not append a measured frame. This was discovered
+after collection; it was not designed as data augmentation. These samples
+are preserved as collected, not rewritten or described as corrected-history
+demonstrations. The teacher completed that legacy diagnostic at 14.16 s and
+retained the mount through 15 s.
+
+The additional archive uses the same observation/action interface. Its
+`observations`, `actions` and `active_mask` shapes are `(2072, 1, 960)`,
+`(2072, 1, 12)` and `(2072, 1)`. The mask is all true. `times` and
+`trajectory_id` each contain 2,072 entries; IDs `0`, `1` and `2` identify the
+750 nominal teacher pairs, 572 failed-clone visited states, and 750 legacy
+warm teacher pairs. Time restarts for each trajectory. It also contains
+scalar `seed` and portable `dataset_notes`; unlike the default archive,
+it has no `expert_actions` or `imitation_variant` array. Every numeric array
+is bit-for-bit identical to the source combined archive.
+
+Use the existing fitter with this explicit dataset and a fresh output path:
+
+```bash
+uv run python skateboard/tools/clone_mount_demo.py \
+  --dataset skateboard/mount_demos/warm_entry_demo.npz \
+  --output-dir logs/mount_demo/warm_entry_01 \
+  --steps 2500 --seed 10 --device cpu --threads 2
+```
+
+The recorded experiment used the published defaults: batch size 128 and
+learning rate 0.001, one normalization update over all 2,072 examples, then
+2,500 supervised actor updates. The critic stayed untrained, exploration
+parameters were unchanged, and the PPO optimizer remained fresh and
+unstepped. The tool exports a prototype checkpoint and JSON; it does not
+run PPO, evaluation, controller startup, or hardware motion.
+
+The recorded candidate had these development results at seed 10:
+
+| Entry or test | Physical outcome |
+| --- | --- |
+| Nominal floor start | 1/1; completed at 14.12 s, retained through 15 s. |
+| Legacy HOME-settled, all-zero history | 1/1; completed at 14.22 s, retained through 15 s. |
+| Corrected HOME-settled, measured history | 1/1; completed at 14.26 s, retained through 15 s. |
+| Registered randomized starts | 0/4; three body-ground failures and one timeout. |
+| Controller startup simulation: 2 s measured-pose hold and 2 s target fade | 0/1; only 0.66 s stable dwell, below the required 1.5 s. |
+
+For the corrected comparison, exactly one
+`observation_manager.compute(update_history=True)` call after reset filled
+all 20 frames with the same nonzero measured frame, without a physics step.
+The original BC actor failed from that same physical state and identical
+history: it timed out at 15 s with no stable-goal dwell and one joint-limit
+trial. The new candidate passed without limits or saturation. This was a
+separate evaluation; corrected-history samples were not added to training.
+
+The controller startup diagnostic additionally used a one-second HOME settle
+before the measured-pose hold, fed back effective applied actions, and allowed
+15 s after inference began. It failed despite deck contacts at the deadline.
+It is a simulation approximation, not full ROS or hardware parity. Every
+readiness-guard verdict failed; rider handoff and hardware remain unqualified.
+
+The numeric data reproduces the fitting input, not a promise of identical
+weights or outcomes across devices and software versions. No checkpoints or
+videos are included. Final seeds 1001, 1002 and 1003 remain unused. To measure
+the randomized result of a newly fitted artifact, use `mount_audit.py` as above
+with the new `logs/mount_demo/warm_entry_01/policy.json` path.

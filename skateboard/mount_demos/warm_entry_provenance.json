@@ -1,0 +1,1101 @@
+{
+  "schema_version": 1,
+  "status": "additional_simulation_imitation_research_artifact",
+  "description": "Additional warm-entry coverage dataset; default demo.npz and its provenance are unchanged.",
+  "source_archive": {
+    "artifact_id": "warm_coverage_v1/combined_demo.npz",
+    "sha256": "e4158cb3aaf11707df51312fa5c06bd9f138af1a434d53fe3fe5bb0920d75e95",
+    "size_bytes": 346521
+  },
+  "bundled_archive": {
+    "path": "warm_entry_demo.npz",
+    "sha256": "0eea5da5593187aae32296d136c2f17017ebfc9533ee0ab90d3637b840a0e7d2",
+    "size_bytes": 346594
+  },
+  "transformation": {
+    "numeric_arrays": "Preserved bit-for-bit, including dtype, shape and C-order bytes.",
+    "string_metadata": "Source string metadata contained no private absolute paths. dataset_notes was replaced with a portable description explicitly disclosing the discovered zero-history collector defect.",
+    "changed_arrays": [
+      "dataset_notes"
+    ],
+    "array_hash_definition": "SHA256 of numpy_array.tobytes(order=\"C\"); dtype and shape recorded separately."
+  },
+  "arrays": {
+    "observations": {
+      "source": {
+        "dtype": "float32",
+        "numpy_dtype": "<f4",
+        "shape": [
+          2072,
+          1,
+          960
+        ],
+        "sha256_c_order_bytes": "f790f4dd3fba44dcc9a131d5a2bff0def8eae4a234a0680d230cd508d187e211"
+      },
+      "bundled": {
+        "dtype": "float32",
+        "numpy_dtype": "<f4",
+        "shape": [
+          2072,
+          1,
+          960
+        ],
+        "sha256_c_order_bytes": "f790f4dd3fba44dcc9a131d5a2bff0def8eae4a234a0680d230cd508d187e211"
+      },
+      "numeric_array": true,
+      "bitwise_preserved": true
+    },
+    "actions": {
+      "source": {
+        "dtype": "float32",
+        "numpy_dtype": "<f4",
+        "shape": [
+          2072,
+          1,
+          12
+        ],
+        "sha256_c_order_bytes": "04a39e9a7c97483e732380aef46520a105be07eed571932a1816883d8bf790f5"
+      },
+      "bundled": {
+        "dtype": "float32",
+        "numpy_dtype": "<f4",
+        "shape": [
+          2072,
+          1,
+          12
+        ],
+        "sha256_c_order_bytes": "04a39e9a7c97483e732380aef46520a105be07eed571932a1816883d8bf790f5"
+      },
+      "numeric_array": true,
+      "bitwise_preserved": true
+    },
+    "active_mask": {
+      "source": {
+        "dtype": "bool",
+        "numpy_dtype": "|b1",
+        "shape": [
+          2072,
+          1
+        ],
+        "sha256_c_order_bytes": "0b7b484c64139c0c09449310c51f0e4bfc94613a370ae6e23e8d79839e29278d"
+      },
+      "bundled": {
+        "dtype": "bool",
+        "numpy_dtype": "|b1",
+        "shape": [
+          2072,
+          1
+        ],
+        "sha256_c_order_bytes": "0b7b484c64139c0c09449310c51f0e4bfc94613a370ae6e23e8d79839e29278d"
+      },
+      "numeric_array": true,
+      "bitwise_preserved": true
+    },
+    "times": {
+      "source": {
+        "dtype": "float64",
+        "numpy_dtype": "<f8",
+        "shape": [
+          2072
+        ],
+        "sha256_c_order_bytes": "e75bf1499bcd785684edc04d95662b3d37e7a099872a684791beb6fd029b4e4c"
+      },
+      "bundled": {
+        "dtype": "float64",
+        "numpy_dtype": "<f8",
+        "shape": [
+          2072
+        ],
+        "sha256_c_order_bytes": "e75bf1499bcd785684edc04d95662b3d37e7a099872a684791beb6fd029b4e4c"
+      },
+      "numeric_array": true,
+      "bitwise_preserved": true
+    },
+    "trajectory_id": {
+      "source": {
+        "dtype": "int64",
+        "numpy_dtype": "<i8",
+        "shape": [
+          2072
+        ],
+        "sha256_c_order_bytes": "cad272b59c7ecd1978ef8362f76367b841b993ccc2c96c4eab0f773ca456b085"
+      },
+      "bundled": {
+        "dtype": "int64",
+        "numpy_dtype": "<i8",
+        "shape": [
+          2072
+        ],
+        "sha256_c_order_bytes": "cad272b59c7ecd1978ef8362f76367b841b993ccc2c96c4eab0f773ca456b085"
+      },
+      "numeric_array": true,
+      "bitwise_preserved": true
+    },
+    "seed": {
+      "source": {
+        "dtype": "int64",
+        "numpy_dtype": "<i8",
+        "shape": [],
+        "sha256_c_order_bytes": "a111f275cc2e7588000001d300a31e76336d15b9d314cd1a1d8f3d3556975eed"
+      },
+      "bundled": {
+        "dtype": "int64",
+        "numpy_dtype": "<i8",
+        "shape": [],
+        "sha256_c_order_bytes": "a111f275cc2e7588000001d300a31e76336d15b9d314cd1a1d8f3d3556975eed"
+      },
+      "numeric_array": true,
+      "bitwise_preserved": true
+    },
+    "dataset_notes": {
+      "source": {
+        "dtype": "<U297",
+        "numpy_dtype": "<U297",
+        "shape": [],
+        "sha256_c_order_bytes": "a2dee08286235b30c085ea91d6b335915b1d8391840fabd0f8e48c9928a0351a"
+      },
+      "bundled": {
+        "dtype": "<U365",
+        "numpy_dtype": "<U365",
+        "shape": [],
+        "sha256_c_order_bytes": "beac819d1d49f5716f9583d2e43962c09d4bbec0af88d370f1455d05cb864935"
+      },
+      "numeric_array": false,
+      "bitwise_preserved": false
+    }
+  },
+  "interface": {
+    "task_id": "Mjlab-SkateSplit-Mount-Pupper-v3",
+    "stage": "mount",
+    "entry": "nominal floor start plus one HOME-settled teacher trajectory with legacy zero-history activation",
+    "seed": 10,
+    "observation_shape": [
+      2072,
+      1,
+      960
+    ],
+    "action_shape": [
+      2072,
+      1,
+      12
+    ],
+    "observation_frame_size": 48,
+    "observation_history_frames": 20,
+    "observation_history_order": "oldest_first",
+    "control_step_s": 0.02,
+    "observations_are_pre_action": true,
+    "reference_slot": "12 zeros per frame",
+    "command": [
+      0.0,
+      0.0,
+      0.0
+    ],
+    "joint_default": "HOME",
+    "home_joint_positions_rad": [
+      0.26,
+      0.0,
+      -0.52,
+      -0.26,
+      0.0,
+      0.52,
+      0.26,
+      0.0,
+      -0.52,
+      -0.26,
+      0.0,
+      0.52
+    ],
+    "joint_names": [
+      "leg_front_r_1",
+      "leg_front_r_2",
+      "leg_front_r_3",
+      "leg_front_l_1",
+      "leg_front_l_2",
+      "leg_front_l_3",
+      "leg_back_r_1",
+      "leg_back_r_2",
+      "leg_back_r_3",
+      "leg_back_l_1",
+      "leg_back_l_2",
+      "leg_back_l_3"
+    ],
+    "action_semantics": "Raw undelayed joint-position command; nominal target = HOME + 0.75 * action, before simulator encoder bias.",
+    "action_scale": 0.75,
+    "wrapper_action_clip": null,
+    "actor_observation_noise_retained": true,
+    "imu_latency_distribution": [
+      0.5,
+      0.5
+    ],
+    "board_center_offset_m": [
+      -0.01,
+      0.23
+    ],
+    "deck_top_m": 0.103
+  },
+  "trajectories": [
+    {
+      "trajectory_id": 0,
+      "source_artifact_id": "composed_scale06_bridge08_nominal.rollout.npz",
+      "samples": 750,
+      "source_sha256": "731f3e24f4969a1bbefbe514c04d18d1e09cb676e7e93cb5af321ba3e139a9bd",
+      "configuration": "Nominal startup and placement parameters; actor noise and IMU latency retained.",
+      "observation_source": "Successful scripted nominal teacher rollout from the floor.",
+      "action_labels": "The raw scripted teacher action submitted at the corresponding control time.",
+      "outcome": {
+        "physical_verdict": "PASS",
+        "retained_successes": 1,
+        "num_trials": 1,
+        "completion_time_s": 14.01999999999979,
+        "retained_until_s": 15.0
+      }
+    },
+    {
+      "trajectory_id": 1,
+      "source_artifact_id": "bc_floor_all_v1/visited.rollout.npz",
+      "samples": 572,
+      "source_sha256": "876e035bca26847f878648e466405cc1edd993eae2c391e493b1a413fa72eca0",
+      "configuration": "Nominal startup and placement parameters; actor noise and IMU latency retained.",
+      "observation_source": "States visited by the earlier failed learned clone.",
+      "action_labels": "Original nominal scripted teacher action at the same control time; not the failed clone output.",
+      "outcome": {
+        "physical_verdict": "FAIL",
+        "termination": "mount_body_on_deck",
+        "terminated_at_s": 11.44,
+        "joint_limit_violation": true
+      },
+      "recovery_demonstrated": false
+    },
+    {
+      "trajectory_id": 2,
+      "source_artifact_id": "warm_coverage_v1/teacher.rollout.npz",
+      "source_sha256": "831ca8579b88027f3293915b358ff488623475434761e13b0e2f5293d72fd59d",
+      "samples": 750,
+      "observation_source": "Successful scripted replay after a 1 s HOME zero-action hold; first pre-action observation history is all zero due to the collector defect described below.",
+      "action_labels": "Original scripted teacher action at the corresponding activation-local control time.",
+      "configuration": "Nominal startup and placement; original actor noise and IMU latency retained; original gains and limits; no physics or action-buffer reset after hold.",
+      "outcome": {
+        "verdict": "PASS",
+        "criterion": "physical",
+        "physical_verdict": "PASS",
+        "guard_verdict": "FAIL",
+        "combined_verdict": "FAIL",
+        "goal_dwell_s": 1.5,
+        "num_trials": 1,
+        "completed_trials": 1,
+        "completion_rate": 1.0,
+        "retained_successes": 1,
+        "retained_success_rate": 1.0,
+        "failed_trials": 0,
+        "unfinished_trials": 0,
+        "finished_without_goal": 0,
+        "completion_time_s": [
+          14.159999999999787
+        ],
+        "completion_time_mean_s": 14.159999999999787,
+        "remaining_on_deck": 1,
+        "stable_at_end": 1,
+        "deck_contact_at_end": [
+          [
+            true,
+            true
+          ]
+        ],
+        "ground_contact_at_end": [
+          [
+            true,
+            true
+          ]
+        ],
+        "contact_loss_after_goal_trials": 0,
+        "stability_loss_after_goal_trials": 0,
+        "proxy_ready_trials": 0,
+        "guard_coverage_basis": "retained first-episode mounts",
+        "guard_coverage_eligible_trials": 1,
+        "guard_covered_trials": 0,
+        "guard_coverage_rate": 0.0,
+        "first_proxy_ready_time_s": [
+          null
+        ],
+        "first_proxy_ready_stable": [
+          null
+        ],
+        "first_proxy_ready_deck_contacts": [
+          null
+        ],
+        "first_proxy_ready_false_trials": 0,
+        "false_ready_trials": 0,
+        "false_ready_rate_all_trials": 0.0,
+        "proxy_ready_samples": 0,
+        "false_ready_samples": 0,
+        "false_ready_fraction_when_ready": null,
+        "joint_limit_trials": 0,
+        "torque_saturated_fraction_per_trial": [
+          0.0
+        ],
+        "peak_joint_speed_rad_s": [
+          2.8707573413848877
+        ],
+        "peak_torque_fraction": [
+          0.3556642532348633
+        ],
+        "board_displacement_m": [
+          0.009521812200546265
+        ],
+        "observed_seconds": [
+          14.999999999999769
+        ],
+        "max_stable_dwell_s": [
+          2.3400000000000016
+        ],
+        "terminations": {
+          "time_out": 1
+        },
+        "aligned_start_distribution": {
+          "robot_pos": [
+            0.0,
+            0.0,
+            0.18
+          ],
+          "board_offset": [
+            -0.01,
+            0.23
+          ],
+          "xy_noise": 0.0,
+          "yaw_noise": 0.0,
+          "relative_yaw_noise": 0.0
+        }
+      }
+    }
+  ],
+  "sample_selection": {
+    "total_samples": 2072,
+    "successful_scripted_samples": 1500,
+    "failed_actor_visited_samples": 572,
+    "active_mask_all_true": true,
+    "posttermination_or_reset_samples": 0,
+    "all_samples_used_for_fitting": true,
+    "held_out_split": false,
+    "times": "Activation-local time restarts for each trajectory_id; this archive is not one continuous 2072-step motion.",
+    "extra_arrays": "Unlike demo.npz, this source archive has no expert_actions or imitation_variant array.",
+    "warning": "Clock-based labels of failed actor states do not demonstrate recovery."
+  },
+  "collector_defect": {
+    "discovered_after_collection": true,
+    "deliberate_data_augmentation": false,
+    "affected_trajectory_id": 2,
+    "first_actor_observation_all_zero": true,
+    "initial_actor_observation_sha256": "a8eac8b0d3b1fde368813438dd5ba415a796fd6dd0a2a42fb6a5a2dfb2429576",
+    "cause": "After observation_manager.reset(), get_observations() computed with update_history=False; allocated history remained initialized but its values were zero.",
+    "legacy_protocol": "After 50 HOME steps, reset only episode length and observation manager; no explicit history append before first action.",
+    "correction_for_evaluation": "After the same reset, call observation_manager.compute(update_history=True) exactly once, with no physics step; assert all 20 frames repeat a finite nonzero measured frame and first actor input equals that cached history.",
+    "training_data_rewritten_to_correct_history": false,
+    "scope": "Legacy zero-history outcomes are preserved separately. Corrected evaluation is not a retroactive correction of the collected samples."
+  },
+  "fitting_recipe": {
+    "entrypoint": "skateboard/tools/clone_mount_demo.py",
+    "entrypoint_sha256": "de8df8d6f921bfe9685a9b2228cfa6b12591df41c3ea1a611f86d70689d2c6ed",
+    "command": "uv run python skateboard/tools/clone_mount_demo.py --dataset skateboard/mount_demos/warm_entry_demo.npz --output-dir logs/mount_demo/warm_entry_01 --steps 2500 --seed 10 --device cpu --threads 2",
+    "optimizer_steps": 2500,
+    "seed": 10,
+    "device": "cpu",
+    "torch_threads": 2,
+    "batch_size": 128,
+    "learning_rate": 0.001,
+    "optimizer": "Adam on actor MLP only",
+    "gradient_norm_clip": 1.0,
+    "learning_rate_schedule": "CosineAnnealingLR, T_max=2500, eta_min=0.00001",
+    "normalization": "Shuffle all 2072 samples once with NumPy default_rng(seed10); update actor normalization once on all samples; freeze it during fitting.",
+    "snapshot_selection": "Lowest full-training-data MSE among checks every100steps plus final step.",
+    "critic_trained": false,
+    "ppo_updates": 0,
+    "ppo_optimizer_status": "fresh_unstepped",
+    "distribution_parameters_changed": false,
+    "automatic_evaluation": false,
+    "fit_report_artifact_id": "warm_coverage_v1/fit/report.json",
+    "fit_report_sha256": "519ea056427804994fef964df988b4944c1e87ed1021aeee181e31d8604423d9"
+  },
+  "historical_candidate": {
+    "checkpoint_sha256": "523bc68f01b1871c7a127194a0ab689d36327f895ac797c7b07608fc1b3e74f4",
+    "policy_sha256": "d828e0cd23fd99062cd85bef1c54476a3e32bbf2f91d5c012d50d63e0e659700",
+    "method": "pure_behavioral_cloning",
+    "reconstruction": {
+      "rmse_action": 0.005183702800422907,
+      "max_abs_action": 0.04703742265701294
+    },
+    "export_parity_max_abs": 8.798961348421841e-07,
+    "full_checkpoint_reload": "passed",
+    "nominal_evaluation": {
+      "source_artifact_id": "warm_coverage_v1/nominal_report.json",
+      "source_sha256": "bd5ffd0d154d3564fa40b79388670bb78ae3d60989b963b09a1ae07bb158f531",
+      "seed": 10,
+      "metrics": {
+        "verdict": "PASS",
+        "criterion": "physical",
+        "physical_verdict": "PASS",
+        "guard_verdict": "FAIL",
+        "combined_verdict": "FAIL",
+        "goal_dwell_s": 1.5,
+        "num_trials": 1,
+        "completed_trials": 1,
+        "completion_rate": 1.0,
+        "retained_successes": 1,
+        "retained_success_rate": 1.0,
+        "failed_trials": 0,
+        "unfinished_trials": 0,
+        "finished_without_goal": 0,
+        "completion_time_s": [
+          14.119999999999788
+        ],
+        "completion_time_mean_s": 14.119999999999788,
+        "remaining_on_deck": 1,
+        "stable_at_end": 1,
+        "deck_contact_at_end": [
+          [
+            true,
+            true
+          ]
+        ],
+        "ground_contact_at_end": [
+          [
+            true,
+            true
+          ]
+        ],
+        "contact_loss_after_goal_trials": 0,
+        "stability_loss_after_goal_trials": 0,
+        "proxy_ready_trials": 0,
+        "guard_coverage_basis": "retained first-episode mounts",
+        "guard_coverage_eligible_trials": 1,
+        "guard_covered_trials": 0,
+        "guard_coverage_rate": 0.0,
+        "first_proxy_ready_time_s": [
+          null
+        ],
+        "first_proxy_ready_stable": [
+          null
+        ],
+        "first_proxy_ready_deck_contacts": [
+          null
+        ],
+        "first_proxy_ready_false_trials": 0,
+        "false_ready_trials": 0,
+        "false_ready_rate_all_trials": 0.0,
+        "proxy_ready_samples": 0,
+        "false_ready_samples": 0,
+        "false_ready_fraction_when_ready": null,
+        "joint_limit_trials": 0,
+        "torque_saturated_fraction_per_trial": [
+          0.0
+        ],
+        "peak_joint_speed_rad_s": [
+          3.09118914604187
+        ],
+        "peak_torque_fraction": [
+          0.5364763140678406
+        ],
+        "board_displacement_m": [
+          0.014339317567646503
+        ],
+        "observed_seconds": [
+          14.999999999999769
+        ],
+        "max_stable_dwell_s": [
+          2.3800000000000017
+        ],
+        "terminations": {
+          "time_out": 1
+        },
+        "aligned_start_distribution": {
+          "robot_pos": [
+            0.0,
+            0.0,
+            0.18
+          ],
+          "board_offset": [
+            -0.01,
+            0.23
+          ],
+          "xy_noise": 0.0,
+          "yaw_noise": 0.0,
+          "relative_yaw_noise": 0.0
+        }
+      }
+    },
+    "legacy_zero_history_evaluation": {
+      "source_artifact_id": "warm_coverage_v1/warm_report.json",
+      "source_sha256": "cd36518c69c03cbaf53604569313a8631dc8fd07ca82dd5bea77c68b01c37c72",
+      "seed": 10,
+      "metrics": {
+        "verdict": "PASS",
+        "criterion": "physical",
+        "physical_verdict": "PASS",
+        "guard_verdict": "FAIL",
+        "combined_verdict": "FAIL",
+        "goal_dwell_s": 1.5,
+        "num_trials": 1,
+        "completed_trials": 1,
+        "completion_rate": 1.0,
+        "retained_successes": 1,
+        "retained_success_rate": 1.0,
+        "failed_trials": 0,
+        "unfinished_trials": 0,
+        "finished_without_goal": 0,
+        "completion_time_s": [
+          14.219999999999786
+        ],
+        "completion_time_mean_s": 14.219999999999786,
+        "remaining_on_deck": 1,
+        "stable_at_end": 1,
+        "deck_contact_at_end": [
+          [
+            true,
+            true
+          ]
+        ],
+        "ground_contact_at_end": [
+          [
+            true,
+            true
+          ]
+        ],
+        "contact_loss_after_goal_trials": 0,
+        "stability_loss_after_goal_trials": 0,
+        "proxy_ready_trials": 0,
+        "guard_coverage_basis": "retained first-episode mounts",
+        "guard_coverage_eligible_trials": 1,
+        "guard_covered_trials": 0,
+        "guard_coverage_rate": 0.0,
+        "first_proxy_ready_time_s": [
+          null
+        ],
+        "first_proxy_ready_stable": [
+          null
+        ],
+        "first_proxy_ready_deck_contacts": [
+          null
+        ],
+        "first_proxy_ready_false_trials": 0,
+        "false_ready_trials": 0,
+        "false_ready_rate_all_trials": 0.0,
+        "proxy_ready_samples": 0,
+        "false_ready_samples": 0,
+        "false_ready_fraction_when_ready": null,
+        "joint_limit_trials": 0,
+        "torque_saturated_fraction_per_trial": [
+          0.0
+        ],
+        "peak_joint_speed_rad_s": [
+          2.824486494064331
+        ],
+        "peak_torque_fraction": [
+          0.3631734848022461
+        ],
+        "board_displacement_m": [
+          0.014881150797009468
+        ],
+        "observed_seconds": [
+          14.999999999999769
+        ],
+        "max_stable_dwell_s": [
+          2.2800000000000016
+        ],
+        "terminations": {
+          "time_out": 1
+        },
+        "aligned_start_distribution": {
+          "robot_pos": [
+            0.0,
+            0.0,
+            0.18
+          ],
+          "board_offset": [
+            -0.01,
+            0.23
+          ],
+          "xy_noise": 0.0,
+          "yaw_noise": 0.0,
+          "relative_yaw_noise": 0.0
+        }
+      }
+    },
+    "corrected_measured_history_comparison": {
+      "physical_activation_and_initial_observation_identical": true,
+      "initial_observation_sha256": "e18941cab2b6ca695542c8da251edd6c0ae64b4b89569d7cc5e87eab98855fae",
+      "original_bc": {
+        "source_artifact_id": "warm_coverage_v1/corrected_entry/original_report.json",
+        "source_sha256": "dbccf6fc61c16db7e8c4f7e34dad4b2a6c3606e195a72ae4b68f5989bf5a3067",
+        "seed": 10,
+        "metrics": {
+          "verdict": "FAIL",
+          "criterion": "physical",
+          "physical_verdict": "FAIL",
+          "guard_verdict": "FAIL",
+          "combined_verdict": "FAIL",
+          "goal_dwell_s": 1.5,
+          "num_trials": 1,
+          "completed_trials": 0,
+          "completion_rate": 0.0,
+          "retained_successes": 0,
+          "retained_success_rate": 0.0,
+          "failed_trials": 0,
+          "unfinished_trials": 0,
+          "finished_without_goal": 1,
+          "completion_time_s": [
+            null
+          ],
+          "completion_time_mean_s": null,
+          "remaining_on_deck": 1,
+          "stable_at_end": 0,
+          "deck_contact_at_end": [
+            [
+              true,
+              true
+            ]
+          ],
+          "ground_contact_at_end": [
+            [
+              true,
+              true
+            ]
+          ],
+          "contact_loss_after_goal_trials": 0,
+          "stability_loss_after_goal_trials": 0,
+          "proxy_ready_trials": 0,
+          "guard_coverage_basis": "retained first-episode mounts",
+          "guard_coverage_eligible_trials": 0,
+          "guard_covered_trials": 0,
+          "guard_coverage_rate": null,
+          "first_proxy_ready_time_s": [
+            null
+          ],
+          "first_proxy_ready_stable": [
+            null
+          ],
+          "first_proxy_ready_deck_contacts": [
+            null
+          ],
+          "first_proxy_ready_false_trials": 0,
+          "false_ready_trials": 0,
+          "false_ready_rate_all_trials": 0.0,
+          "proxy_ready_samples": 0,
+          "false_ready_samples": 0,
+          "false_ready_fraction_when_ready": null,
+          "joint_limit_trials": 1,
+          "torque_saturated_fraction_per_trial": [
+            0.0
+          ],
+          "peak_joint_speed_rad_s": [
+            4.39807653427124
+          ],
+          "peak_torque_fraction": [
+            0.51874178647995
+          ],
+          "board_displacement_m": [
+            0.07270509004592896
+          ],
+          "observed_seconds": [
+            14.999999999999769
+          ],
+          "max_stable_dwell_s": [
+            0.0
+          ],
+          "terminations": {
+            "time_out": 1
+          },
+          "aligned_start_distribution": {
+            "robot_pos": [
+              0.0,
+              0.0,
+              0.18
+            ],
+            "board_offset": [
+              -0.01,
+              0.23
+            ],
+            "xy_noise": 0.0,
+            "yaw_noise": 0.0,
+            "relative_yaw_noise": 0.0
+          }
+        }
+      },
+      "coverage_candidate": {
+        "source_artifact_id": "warm_coverage_v1/corrected_entry/coverage_report.json",
+        "source_sha256": "269f53186325f911f3a88174cdcf9eaecf09a62eac5c9c2df0175e2f01f700c7",
+        "seed": 10,
+        "metrics": {
+          "verdict": "PASS",
+          "criterion": "physical",
+          "physical_verdict": "PASS",
+          "guard_verdict": "FAIL",
+          "combined_verdict": "FAIL",
+          "goal_dwell_s": 1.5,
+          "num_trials": 1,
+          "completed_trials": 1,
+          "completion_rate": 1.0,
+          "retained_successes": 1,
+          "retained_success_rate": 1.0,
+          "failed_trials": 0,
+          "unfinished_trials": 0,
+          "finished_without_goal": 0,
+          "completion_time_s": [
+            14.259999999999785
+          ],
+          "completion_time_mean_s": 14.259999999999785,
+          "remaining_on_deck": 1,
+          "stable_at_end": 1,
+          "deck_contact_at_end": [
+            [
+              true,
+              true
+            ]
+          ],
+          "ground_contact_at_end": [
+            [
+              true,
+              true
+            ]
+          ],
+          "contact_loss_after_goal_trials": 0,
+          "stability_loss_after_goal_trials": 0,
+          "proxy_ready_trials": 0,
+          "guard_coverage_basis": "retained first-episode mounts",
+          "guard_coverage_eligible_trials": 1,
+          "guard_covered_trials": 0,
+          "guard_coverage_rate": 0.0,
+          "first_proxy_ready_time_s": [
+            null
+          ],
+          "first_proxy_ready_stable": [
+            null
+          ],
+          "first_proxy_ready_deck_contacts": [
+            null
+          ],
+          "first_proxy_ready_false_trials": 0,
+          "false_ready_trials": 0,
+          "false_ready_rate_all_trials": 0.0,
+          "proxy_ready_samples": 0,
+          "false_ready_samples": 0,
+          "false_ready_fraction_when_ready": null,
+          "joint_limit_trials": 0,
+          "torque_saturated_fraction_per_trial": [
+            0.0
+          ],
+          "peak_joint_speed_rad_s": [
+            2.9111361503601074
+          ],
+          "peak_torque_fraction": [
+            0.36497363448143005
+          ],
+          "board_displacement_m": [
+            0.010682431049644947
+          ],
+          "observed_seconds": [
+            14.999999999999769
+          ],
+          "max_stable_dwell_s": [
+            2.2400000000000015
+          ],
+          "terminations": {
+            "time_out": 1
+          },
+          "aligned_start_distribution": {
+            "robot_pos": [
+              0.0,
+              0.0,
+              0.18
+            ],
+            "board_offset": [
+              -0.01,
+              0.23
+            ],
+            "xy_noise": 0.0,
+            "yaw_noise": 0.0,
+            "relative_yaw_noise": 0.0
+          }
+        }
+      }
+    },
+    "randomized_development_evaluation": {
+      "source_artifact_id": "warm_coverage_v1/randomized4_report.json",
+      "source_sha256": "a9a04c23f84a89641ec3554ecbbca92c5995876382356d93f4cdcf9159c17326",
+      "seed": 10,
+      "metrics": {
+        "verdict": "FAIL",
+        "criterion": "physical",
+        "physical_verdict": "FAIL",
+        "guard_verdict": "FAIL",
+        "combined_verdict": "FAIL",
+        "goal_dwell_s": 1.5,
+        "num_trials": 4,
+        "completed_trials": 0,
+        "completion_rate": 0.0,
+        "retained_successes": 0,
+        "retained_success_rate": 0.0,
+        "failed_trials": 3,
+        "unfinished_trials": 0,
+        "finished_without_goal": 4,
+        "completion_time_s": [
+          null,
+          null,
+          null,
+          null
+        ],
+        "completion_time_mean_s": null,
+        "remaining_on_deck": 1,
+        "stable_at_end": 0,
+        "deck_contact_at_end": [
+          [
+            false,
+            false
+          ],
+          [
+            false,
+            false
+          ],
+          [
+            true,
+            true
+          ],
+          [
+            false,
+            false
+          ]
+        ],
+        "ground_contact_at_end": [
+          [
+            false,
+            true
+          ],
+          [
+            false,
+            true
+          ],
+          [
+            true,
+            true
+          ],
+          [
+            false,
+            true
+          ]
+        ],
+        "contact_loss_after_goal_trials": 0,
+        "stability_loss_after_goal_trials": 0,
+        "proxy_ready_trials": 0,
+        "guard_coverage_basis": "retained first-episode mounts",
+        "guard_coverage_eligible_trials": 0,
+        "guard_covered_trials": 0,
+        "guard_coverage_rate": null,
+        "first_proxy_ready_time_s": [
+          null,
+          null,
+          null,
+          null
+        ],
+        "first_proxy_ready_stable": [
+          null,
+          null,
+          null,
+          null
+        ],
+        "first_proxy_ready_deck_contacts": [
+          null,
+          null,
+          null,
+          null
+        ],
+        "first_proxy_ready_false_trials": 0,
+        "false_ready_trials": 0,
+        "false_ready_rate_all_trials": 0.0,
+        "proxy_ready_samples": 0,
+        "false_ready_samples": 0,
+        "false_ready_fraction_when_ready": null,
+        "joint_limit_trials": 1,
+        "torque_saturated_fraction_per_trial": [
+          0.0,
+          0.0,
+          0.0,
+          0.0
+        ],
+        "peak_joint_speed_rad_s": [
+          2.8819940090179443,
+          2.9606728553771973,
+          3.199112892150879,
+          2.9868621826171875
+        ],
+        "peak_torque_fraction": [
+          0.4981076717376709,
+          0.523456871509552,
+          0.5347181558609009,
+          0.5530755519866943
+        ],
+        "board_displacement_m": [
+          2.9490749966498697e-06,
+          0.021409858018159866,
+          0.033362261950969696,
+          2.384185791015625e-06
+        ],
+        "observed_seconds": [
+          4.659999999999989,
+          4.7599999999999865,
+          14.999999999999769,
+          7.099999999999937
+        ],
+        "max_stable_dwell_s": [
+          0.0,
+          0.0,
+          0.0,
+          0.0
+        ],
+        "terminations": {
+          "mount_body_on_ground": 3,
+          "time_out": 1
+        },
+        "aligned_start_distribution": {
+          "robot_pos": [
+            0.0,
+            0.0,
+            0.18
+          ],
+          "board_offset": [
+            -0.01,
+            0.23
+          ],
+          "xy_noise": 0.01,
+          "yaw_noise": 0.02,
+          "relative_yaw_noise": 0.05
+        }
+      }
+    },
+    "controller_startup_diagnostic": {
+      "warm_HOME_settle_s": 1.0,
+      "measured_joint_position_hold_s": 2.0,
+      "target_fade_s": 2.0,
+      "effective_action_history": true,
+      "inference_deadline_s": 15.0,
+      "required_stable_goal_dwell_s": 1.5,
+      "maximum_stable_dwell_s": 0.66,
+      "verdict": "FAIL",
+      "evaluation": {
+        "source_artifact_id": "controller_startup/warm_coverage_bc/report.json",
+        "source_sha256": "391b751c362be6de5f08e6b3ce65a91d62429f3aa23fadef20506c6c77223c75",
+        "seed": 10,
+        "metrics": {
+          "verdict": "FAIL",
+          "criterion": "physical",
+          "physical_verdict": "FAIL",
+          "guard_verdict": "FAIL",
+          "combined_verdict": "FAIL",
+          "goal_dwell_s": 1.5,
+          "num_trials": 1,
+          "completed_trials": 0,
+          "completion_rate": 0.0,
+          "retained_successes": 0,
+          "retained_success_rate": 0.0,
+          "failed_trials": 0,
+          "unfinished_trials": 0,
+          "finished_without_goal": 1,
+          "completion_time_s": [
+            null
+          ],
+          "completion_time_mean_s": null,
+          "remaining_on_deck": 1,
+          "stable_at_end": 0,
+          "deck_contact_at_end": [
+            [
+              true,
+              true
+            ]
+          ],
+          "ground_contact_at_end": [
+            [
+              true,
+              true
+            ]
+          ],
+          "contact_loss_after_goal_trials": 0,
+          "stability_loss_after_goal_trials": 0,
+          "proxy_ready_trials": 0,
+          "guard_coverage_basis": "retained first-episode mounts",
+          "guard_coverage_eligible_trials": 0,
+          "guard_covered_trials": 0,
+          "guard_coverage_rate": null,
+          "first_proxy_ready_time_s": [
+            null
+          ],
+          "first_proxy_ready_stable": [
+            null
+          ],
+          "first_proxy_ready_deck_contacts": [
+            null
+          ],
+          "first_proxy_ready_false_trials": 0,
+          "false_ready_trials": 0,
+          "false_ready_rate_all_trials": 0.0,
+          "proxy_ready_samples": 0,
+          "false_ready_samples": 0,
+          "false_ready_fraction_when_ready": null,
+          "joint_limit_trials": 0,
+          "torque_saturated_fraction_per_trial": [
+            0.0
+          ],
+          "peak_joint_speed_rad_s": [
+            3.512423038482666
+          ],
+          "peak_torque_fraction": [
+            0.3866969645023346
+          ],
+          "board_displacement_m": [
+            0.03192702308297157
+          ],
+          "observed_seconds": [
+            14.999999999999769
+          ],
+          "max_stable_dwell_s": [
+            0.6600000000000003
+          ],
+          "terminations": {
+            "time_out": 1
+          },
+          "aligned_start_distribution": {
+            "robot_pos": [
+              0.0,
+              0.0,
+              0.18
+            ],
+            "board_offset": [
+              -0.01,
+              0.23
+            ],
+            "xy_noise": 0.0,
+            "yaw_noise": 0.0,
+            "relative_yaw_noise": 0.0
+          }
+        }
+      },
+      "scope": "Simulation approximation of startup hold/fade, not a complete ROS or hardware-parity test; no rider transfer."
+    },
+    "checkpoint_and_video_included": false,
+    "reproduction_scope": "Recorded outcomes identify the original diagnostic candidate. Exact numeric training data and fitting recipe do not promise bitwise weights or rollout parity across devices/software versions."
+  },
+  "qualification": {
+    "hardware_qualified": false,
+    "deployment_qualified": false,
+    "rider_handoff_evaluated": false,
+    "automatic_guard_qualified": false,
+    "reserved_final_evaluation_seeds": [
+      1001,
+      1002,
+      1003
+    ],
+    "reserved_final_seeds_used_in_dataset_or_reported_evaluations": false,
+    "reserved_final_seeds_status_at_packaging": "Unused; no final qualification claimed."
+  },
+  "preserved_default_artifacts_sha256": {
+    "demo.npz": "9c491b590b89af088920f0ed940c77d4193179e592ebca66aacca82dad4984a5",
+    "provenance.json": "687e3f2b325afc75d3c867cd854509f76b3e725c92000efba0d41c54bdd5a7be"
+  },
+  "source_records_bundled": false
+}
