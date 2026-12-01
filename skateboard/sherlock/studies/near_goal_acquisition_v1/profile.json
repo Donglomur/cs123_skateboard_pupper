@@ -1,0 +1,20 @@
+{
+  "schema_version": 1,
+  "name": "near_goal_80_10_10_v1",
+  "reset_labels": [
+    0,
+    1,
+    2
+  ],
+  "probabilities": [
+    0.8,
+    0.1,
+    0.1
+  ],
+  "stage": "floor_free",
+  "free_board": true,
+  "legacy_default_unchanged": true,
+  "explicit_profile_native_provenance": true,
+  "preempt_resume_requires_exact_profile": true,
+  "export_preserves_training_profile_without_modifying_evaluation_reset": true
+}

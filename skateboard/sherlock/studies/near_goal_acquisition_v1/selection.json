@@ -1,0 +1,216 @@
+{
+  "objective": "Learn a first-eligible landing compatible with unchanged v6/v13 handoff; evaluate actualcontrollerflows, notjustfootproxy",
+  "exclude_rejected_alignment_feature": true,
+  "input_native_sha256": "78436047dff1296db83db8a09003ecbd3e6ab7fbb46314ed70f40629bcf847fd",
+  "input_policy_sha256": "9dd6d0ec1439ad7b8935a11b366545de04769c8ac8d46f6d170015734c9d52cc",
+  "input_proof_sha256": "0fc5a1525e89a0c1698df94b3dec61bd06567aab7fa97b07fd24594dccbd9bd1",
+  "input_native_remote": "$GROUP_HOME/$USER/pupper_board_mount/results/20261201T150306Z-floor_free-45605/checkpoints/model_1993.pt",
+  "input_counts": {
+    "PPO": 2000,
+    "BC": 2000,
+    "readiness_v1_PPO": 500,
+    "all17_Adam": 40000,
+    "common_controls": 64000
+  },
+  "recipe_v2": {
+    "old_pose_lambda": 2.0,
+    "ground_foot_lambda": 2.0,
+    "sigma_m": 0.02,
+    "target_frame": "articulateddeckbody",
+    "foot_order": [
+      "FR",
+      "BR"
+    ],
+    "target_xy_m": [
+      [
+        0.07595416091611859,
+        -0.23546657859375608
+      ],
+      [
+        -0.07405522741767787,
+        -0.2241114542525765
+      ]
+    ],
+    "target_source_sha256": "d9a7bf6e9509c67048c0dd66c753dc5cb861a28c9db7fe9b1482404740262e7e",
+    "mean_convention": "mean over two squared Euclidean XY distances, not four scalar coordinates",
+    "dense_reward": "2*physical_stable*exp(-mean_i(||e_i||^2)/(2*0.02^2))",
+    "foot_dwell_s": 1.0,
+    "foot_max_norm_m": 0.01,
+    "foot_dwell_current_requirements": [
+      "physical_stable",
+      "native_equivalent_readiness",
+      "no_current_failure",
+      "both_ground_foot_XY_norms<=.01"
+    ],
+    "decision_event": "FIRST originalphysical1.5s andreadiness1s eligibleevent",
+    "success_bonus": 50.0,
+    "success_condition": "footdwellalready>=1s atfirstoldeligibleevent",
+    "incompatible_outcome": "trainingonlyterminal,no successbonus,no extra penalty",
+    "current_native_failure_veto": true,
+    "dense_upper_bound": 36.0,
+    "no_linger_proof_claim": true,
+    "no_deployment_guard_or_callback_change": true,
+    "no_new_observation_RNG_inside_objective": true
+  },
+  "one_job_resources": {
+    "GPU": 1,
+    "CPUs": 4,
+    "memory_GiB": 16,
+    "wall_minutes": 60,
+    "partitions": "owners,gpu",
+    "features": "GPU_SKU:RTX_3090|GPU_SKU:A40|GPU_SKU:L40S|GPU_SKU:A100_PCIE|GPU_SKU:A100_SXM4|GPU_SKU:H100_SXM5|GPU_SKU:H200_SXM5",
+    "checkpointed_preemption_accepted": true,
+    "requeue": false,
+    "duplicate_jobs": false,
+    "includes_calibration_PPO_and_audits": true
+  },
+  "audit_criteria_unchanged": true,
+  "schema_version": 1,
+  "study_id": "near_goal_acquisition_v1",
+  "state": "SELECTED_IMPLEMENTATION_AND_ONE_GPU_JOB_AFTER_SOURCE_ADMISSION",
+  "created_utc": "2026-12-01T16:53:16.118987+00:00",
+  "source_base": "38e7dabad2171dcdbbed5f3cba9d8d588704e4ac",
+  "proposal_sha256": "829605c58d272f1bd824e697593af881789383cdb704fe615b2b2131ec363ca5",
+  "prior_negative_job": "54319429",
+  "prior_negative_gate_preserved": true,
+  "scientific_question": "Can near-goal PPO acquire rider-compatible landing geometry while preserving floor mounting and improving the unchanged actual v6/v13 first-eligible handoffs?",
+  "mechanism": "Teach terminal stance first with exact existing free-board stage seeds; then assess transfer to floor. Current inherited actor misses both ground feet by about34mm at near-goal eligible events. Geometry is a surrogate, not causal proof.",
+  "alternative": "Direct frozen-rider terminal utility needs correct masked/cohort collection and credit assignment; consider if foot acquisition fails or geometry gains fail actual rider utility.",
+  "reset_profile": {
+    "schema_version": 1,
+    "name": "near_goal_80_10_10_v1",
+    "reset_labels": [
+      0,
+      1,
+      2
+    ],
+    "probabilities": [
+      0.8,
+      0.1,
+      0.1
+    ],
+    "stage": "floor_free",
+    "free_board": true,
+    "legacy_default_unchanged": true,
+    "explicit_profile_native_provenance": true,
+    "preempt_resume_requires_exact_profile": true,
+    "export_preserves_training_profile_without_modifying_evaluation_reset": true
+  },
+  "comparator": "Same pinned2000 native before continuation, same frozen stochastic2048-world80/10/10 probe seed10; fixed500 endpoint after; original deterministic floor audits. No causal superiority claim for reset mix; single training seed is functional development.",
+  "probe": {
+    "separate_fresh_processes_before_after": true,
+    "protocol_version": "frozen_native_neargoal_acquisition_probe_v1",
+    "num_envs": 2048,
+    "seed": 10,
+    "max_global_controls": 750,
+    "max_actor_rows_each": 1536000,
+    "max_physics_substeps_each": 7680000,
+    "phase_wall_cap_s": 900,
+    "policy": "actual native stochastic policy",
+    "original_v1_termination_for_comparable_probes": true,
+    "first_episode_only": true,
+    "freeze": "actor critic optimizer normalizers learned provenance; permit environment clocks/RNG",
+    "entry_gate": "integrity protocol configuration numerical source and frozen-state checks only; all3 reset labels nonempty; NO compatible-event positivity requirement",
+    "bounded_telemetry": [
+      "maximum physical/readiness/qualified-foot dwell",
+      "physical-stable, readiness, safe and joint exposure counts",
+      "each-foot minimum norm and minimum simultaneous maximum norm",
+      "both-feet within10mm counts and stable-ready-safe subset",
+      "stable-gated foot-shaping sum",
+      "first-event geometry/timers",
+      "terminal reasons",
+      "per-stage control exposure"
+    ],
+    "count_unscored_postreset_work": true
+  },
+  "learning": {
+    "additional_PPO": 500,
+    "target_actual_PPO": 2500,
+    "BC_unchanged": 2000,
+    "expected_Adam": 50000,
+    "expected_common_controls": 80000,
+    "num_envs": 2048,
+    "rollout_controls": 32,
+    "epochs": 5,
+    "minibatches": 4,
+    "gamma": 0.99,
+    "GAE_lambda": 0.95,
+    "save_interval": 10,
+    "seed": 10,
+    "new_demonstrations": 0,
+    "PPO_control_rows": 32768000,
+    "physics_substeps": 163840000,
+    "full_native_state_resume": true,
+    "explicit_v1_to_v2_objective_migration": true,
+    "exact_v2_required_on_preempt_resume": true,
+    "native_filename": "derivefromverifiedRSLsemantics; actualcounts authoritative",
+    "entry_gate": "valid diagnostic probe, regardless of compatibility count",
+    "reset_profile": "near_goal_80_10_10_v1",
+    "per_stage_reset_counts_and_control_exposure": true,
+    "training_telemetry_window_updates": 100
+  },
+  "pipeline": [
+    "host Python3.6 help compatibility",
+    "2worlds10control smoke",
+    "input export and original seed10 64+nominal audit",
+    "parent diagnostic near-goal frozen probe",
+    "fresh full-native500PPO v1-to-v2 objective and explicit profile migration",
+    "finalnative/export",
+    "candidate diagnostic near-goal frozen probe",
+    "original final seed10 64+nominal audit",
+    "separate informative final seed11 64+nominal audit",
+    "root terminal/native/raw proof",
+    "actual standard20ms firsteligibleL1 nominalv6 thenv13 thenbothwalking"
+  ],
+  "milestones": {
+    "stage0_compatible_firstevents_over_all_stage0_worlds": 0.5,
+    "must_improve_parent_rate": true,
+    "floor_physical_each_seed_minimum": 58,
+    "floor_trials_each_seed": 64,
+    "floor_ready_each_seed_minimum": 61,
+    "all_raw_nominals_physical_and_ready": true,
+    "zero_Q": true,
+    "every_SAT_fraction_max": 0.05,
+    "geometry_milestone_not_deployment_gate": true,
+    "actual_flow_endpoint": "Both nominal v6/v13 and both walking-entry chains complete unchanged10sneutralriding"
+  },
+  "decision_rules": {
+    "no_compatible_learning": "diagnose stable reward and predicate exposure; no blind repeat",
+    "near_goal_acquired_floor_not": "select increased floor share from measured stage-specific evidence",
+    "geometry_improved_actual_riders_fail": "prioritize direct rider terminal utility over tightening geometry",
+    "floor_regression": "do not promote; diagnose and restore floor competence",
+    "actual_fourflows_PASS": "publish exact source policy evidence documentation to authorized draftPR and render saved replay"
+  },
+  "protected_evaluation_selected": false,
+  "protected_gate_unchanged": true,
+  "resource_caps": {
+    "completed_GPU_job_s": 14151,
+    "this_job_GPU_wall_s": 3600,
+    "prospective_cumulative_GPU_job_s": 17751,
+    "PPO_control_rows": 32768000,
+    "PPO_physics_substeps": 163840000,
+    "two_probes_max_actor_rows": 3072000,
+    "two_probes_max_physics_substeps": 15360000,
+    "three_audit_pairs_max_actor_rows": 146250,
+    "three_audit_pairs_max_physics_substeps": 731250,
+    "smoke_actor_rows": 20,
+    "smoke_physics_substeps": 100,
+    "all_phases_max_actor_rows": 35986270,
+    "all_phases_max_physics_substeps": 179931350,
+    "no_automatic_retry_or_requeue": true,
+    "preemption_requires_actual_saved_native_proof_and_remaining_work_selection": true
+  },
+  "owners": {
+    "trainer": "/root/ground_landing_training_impl",
+    "launcher_archive": "/root/ground_landing_packaging",
+    "SSH_scientific_selection_publication": "/root"
+  },
+  "no_changes": [
+    "actor67x4 critic113 actions",
+    "freeboard model and stage reset poses",
+    "v2 target10mm1s and original physical/readiness conditions",
+    "optimizer LR actor std normalizers and inheritedBC",
+    "controller gains guards fade blend histories or L1",
+    "noALIGN delayedhandoff deploymentfootgate"
+  ]
+}
