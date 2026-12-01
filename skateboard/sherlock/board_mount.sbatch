@@ -22,6 +22,8 @@ board_image=${MOUNT_IMAGE:-${SCRATCH:?}/skate/pytorch.sif}
 board_environment=${MOUNT_ENVIRONMENT:-${SCRATCH:?}/skate/venv_c}
 board_local=${L_SCRATCH_JOB:?}/board_mount
 board_source=$board_local/source
+board_cache_root=${MOUNT_WARP_CACHE_ROOT:-${SCRATCH:?}/pupper_board_mount/warp_cache}
+board_cache_namespace=
 board_step=preflight board_state=running board_train_complete=0 board_audits_complete=0
 [[ "$board_stage" =~ ^(settle_fixed|one_foot_fixed|floor_fixed|floor_free)$ ]] || exit 2
 [[ "$board_iterations" =~ ^[1-9][0-9]*$ && "$board_envs" =~ ^[1-9][0-9]*$ && "$board_save" =~ ^[1-9][0-9]*$ && "$board_seed" =~ ^(0|[1-9][0-9]*)$ ]] || exit 2
@@ -73,7 +75,7 @@ board_status() {
     "$board_stage" "$board_task" "$board_iterations" "$board_envs" "$board_seed" "$board_save" \
     "$board_easier" "$board_archive" "$board_sha" "$board_checkpoint" "$board_checkpoint_sha" \
     "$board_train_complete" "$board_audits_complete" "$board_source" "$board_image" "$board_environment" <<'PY'
-import datetime, json, os, pathlib, sys
+import datetime, json, os, pathlib, sys, time
 (run, durable, state, step, code, stage, task, iterations, envs, seed, interval,
  easier, archive, sha, checkpoint, checkpoint_sha, trained, audited, source, image, environment) = sys.argv[1:]
 record = dict(schema_version=1, status=state, step=step, exit_code=int(code),
@@ -90,10 +92,25 @@ record = dict(schema_version=1, status=state, step=step, exit_code=int(code),
     automatic_stage_advancement=False, training_completed=trained == "1", audits_completed=audited == "1",
     qualified=False, hardware_ready=False, handoff="not_evaluated",
     updated_utc=datetime.datetime.now(datetime.timezone.utc).isoformat())
+status_path = pathlib.Path(run, "status.json")
+previous = json.loads(status_path.read_text()) if status_path.is_file() else {}
+now = time.monotonic()
+start = previous.get("started_monotonic_s", now)
+changed = (previous.get("step"), previous.get("status")) != (step, state)
+record.update(started_monotonic_s=start, elapsed_s=now-start,
+    phase_started_monotonic_s=now if changed else previous["phase_started_monotonic_s"])
+if changed:
+    with pathlib.Path(run, "phase-timings.jsonl").open("a") as stream:
+        stream.write(json.dumps(dict(step=step, status=state, utc=record["updated_utc"],
+            monotonic_s=now, elapsed_s=now-start, previous_step=previous.get("step"),
+            previous_step_elapsed_s=now-previous["phase_started_monotonic_s"] if previous else None)) + "\n")
 for name in ("input_policy_provenance", "stage_gate"):
     path = pathlib.Path(run, name + ".json")
     if path.is_file():
         record[name] = json.loads(path.read_text())
+cache = pathlib.Path(run, "warp-cache.json")
+if cache.is_file():
+    record["warp_cache"] = json.loads(cache.read_text())
 for root in (run, durable):
     path = pathlib.Path(root, "status.json")
     temporary = path.with_suffix(".tmp")
@@ -105,7 +122,7 @@ board_archive_reports() {
   python3 - "$board_run" "$board_durable" <<'PY'
 import hashlib, json, pathlib, shutil, sys
 source, target = map(pathlib.Path, sys.argv[1:])
-names = [p.name for p in source.glob("*.json")] + ["source-archive.txt", "partition.txt", "job-id.txt"]
+names = [p.name for p in source.glob("*.json")] + ["source-archive.txt", "partition.txt", "job-id.txt", "phase-timings.jsonl"]
 names += ["baseline/policy.json", "baseline/run.json", "train/policy.json", "train/run.json", "smoke/smoke.json"]
 files = [(name, source / name) for name in names if (source / name).is_file()]
 size = sum(path.stat().st_size for _, path in files)
@@ -131,6 +148,27 @@ board_finish() {
   local board_code=$?
   trap - EXIT TERM INT
   if [[ "$board_state" == running ]]; then board_state=failed; fi
+  # Successful execution (including a completed physical FAIL) has no remaining
+  # cache writers. Interrupted/failed jobs retain ownership for operator review.
+  if [[ "$board_state" == trained_audited && -n "$board_cache_namespace" ]]; then
+    if ! python3 - "$board_run/warp-cache.json" <<'PY'
+import json, pathlib, sys
+path = pathlib.Path(sys.argv[1])
+record = json.loads(path.read_text())
+lock = pathlib.Path(record["namespace"], "owner.lock")
+if lock.is_symlink() or json.loads(lock.read_text()) != record["owner"]:
+    raise RuntimeError("Warp cache ownership changed; refusing to release another owner")
+lock.unlink()
+record["ownership_released"] = True
+temporary = path.with_suffix(".tmp")
+temporary.write_text(json.dumps(record, indent=2) + "\n")
+temporary.replace(path)
+PY
+    then
+      board_code=1
+      board_state=cache_ownership_error
+    fi
+  fi
   board_status "$board_code" || board_code=1
   if ! board_archive_reports; then
     board_code=1
@@ -214,22 +252,29 @@ pathlib.Path(run, "bootstrap.json").write_text(json.dumps({
     "source_manifest_sha256": hashlib.sha256(manifest.read_bytes()).hexdigest(),
 }, indent=2) + "\n")
 PY
+board_build_container() {
 board_container=(apptainer exec --nv --cleanenv
   --bind "$board_local:$board_local:rw" --bind "$board_source:$board_source:ro"
   --bind "$board_environment:$board_environment:ro" --bind "$board_run:$board_run:rw"
   --bind "$board_durable:$board_durable:rw")
 if [[ -n "$board_checkpoint" ]]; then board_container+=(--bind "$(dirname "$board_checkpoint"):$(dirname "$board_checkpoint"):ro"); fi
+if [[ -n "$board_cache_namespace" ]]; then
+  board_container+=(--bind "$board_cache_namespace:$board_cache_namespace:rw")
+fi
 board_container+=("$board_image" env "PYTHONPATH=$board_source/src:$board_source"
   PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 "SLURM_JOB_ID=$SLURM_JOB_ID"
   "CUDA_VISIBLE_DEVICES=$CUDA_VISIBLE_DEVICES" GIT_PYTHON_REFRESH=quiet WANDB_MODE=offline MUJOCO_GL=egl
   "OMP_NUM_THREADS=${SLURM_CPUS_PER_TASK:-4}" "OPENBLAS_NUM_THREADS=${SLURM_CPUS_PER_TASK:-4}"
   "MKL_NUM_THREADS=${SLURM_CPUS_PER_TASK:-4}" "XDG_CACHE_HOME=$board_local/cache" "TMPDIR=$board_local/tmp"
+  "WARP_CACHE_PATH=${board_cache_namespace:-$board_local/cache}/warp"
   "$board_environment/bin/python")
+}
+board_build_container
 cd "$board_source"
 board_step=gpu_preflight
 board_status 0
 "${board_container[@]}" - "$board_run/runtime.json" <<'PY'
-import importlib.metadata, json, os, pathlib, sys, torch, warp as wp
+import hashlib, importlib.metadata, json, os, pathlib, platform, sys, torch, warp as wp
 assert torch.cuda.is_available(), "No CUDA device"
 wp.init()
 assert wp.get_cuda_device_count() > 0, "No Warp CUDA device"
@@ -237,9 +282,197 @@ print("GPU:", torch.cuda.get_device_name(0))
 versions = {package: importlib.metadata.version(package)
     for package in ("torch", "mujoco", "mujoco-warp", "warp-lang", "rsl-rl-lib")}
 print(versions)
+def digest(path):
+    result = hashlib.sha256()
+    with path.open("rb") as stream:
+        for block in iter(lambda: stream.read(1024 * 1024), b""):
+            result.update(block)
+    return result.hexdigest()
+warp_root = pathlib.Path(wp.__file__).resolve().parent
+native_files = sorted(p for folder in (warp_root / "bin", warp_root / "native")
+                      for p in folder.rglob("*") if p.is_file())
+if not native_files:
+    raise RuntimeError("Cannot fingerprint installed Warp native build/headers")
+native_hashes = {str(p.relative_to(warp_root)): digest(p) for p in native_files}
+distribution_records = {}
+for package in versions:
+    distribution = importlib.metadata.distribution(package)
+    contents = distribution.read_text("RECORD") or distribution.read_text("METADATA")
+    if not contents:
+        raise RuntimeError("Missing installed distribution identity: " + package)
+    distribution_records[package] = hashlib.sha256(contents.encode()).hexdigest()
+identity = dict(versions=versions, python_version=platform.python_version(),
+    torch_cuda=torch.version.cuda, warp_toolkit=wp.get_cuda_toolkit_version(),
+    warp_driver=wp.get_cuda_driver_version(),
+    gpu_arch="sm" + "".join(map(str, torch.cuda.get_device_capability(0))),
+    warp_build_sha256=hashlib.sha256(json.dumps(native_hashes, sort_keys=True).encode()).hexdigest(),
+    distribution_records=distribution_records)
 pathlib.Path(sys.argv[1]).write_text(json.dumps(dict(versions=versions,
     gpu=torch.cuda.get_device_name(0), torch_cuda=torch.version.cuda,
-    cuda_visible_devices=os.environ.get("CUDA_VISIBLE_DEVICES")), indent=2) + "\n")
+    cuda_visible_devices=os.environ.get("CUDA_VISIBLE_DEVICES"),
+    warp_version=wp.__version__, cache_identity=identity,
+    warp_native_files=len(native_hashes)), indent=2) + "\n")
+PY
+board_step=warp_cache_acquire
+board_status 0
+board_cache_namespace=$(python3 - "$board_cache_root" "$board_run" "$board_image" \
+  "$board_environment" "$board_local" <<'PY'
+import datetime, hashlib, json, os, pathlib, re, shutil, socket, stat, sys, tempfile, uuid
+root_text, run_text, image_text, environment_text, local_text = sys.argv[1:]
+root, run, image, environment, local = map(pathlib.Path, sys.argv[1:])
+scratch_lexical = pathlib.Path(os.path.abspath(os.environ["SCRATCH"]))
+scratch = scratch_lexical.resolve(strict=True)
+if not root.is_absolute() or any(c in root_text for c in (":", ",", "\n")):
+    raise ValueError("Warp cache root must be an absolute path without colon/comma/newline")
+resolved = root.resolve()
+if scratch not in resolved.parents:
+    raise ValueError("Warp cache must be inside owned SCRATCH, not its root")
+for other in (run, image, environment, local):
+    other = other.resolve()
+    if resolved == other or other in resolved.parents or resolved in other.parents:
+        raise ValueError("Warp cache overlaps runtime, image, environment or job-local storage")
+def owned_directory(path):
+    if path.is_symlink():
+        raise ValueError("Warp cache directories must not be symlinks")
+    path.mkdir(mode=0o700, parents=True, exist_ok=True)
+    info = path.stat()
+    if info.st_uid != os.getuid() or info.st_mode & (stat.S_IWGRP | stat.S_IWOTH):
+        raise ValueError("Warp cache directories must be owned and not group/world writable")
+# Reject symlink aliases below SCRATCH, including aliases that resolve inside it.
+lexical = pathlib.Path(os.path.abspath(root))
+for candidate in (lexical, *lexical.parents):
+    if candidate in (scratch, scratch_lexical):
+        break
+    if candidate.is_symlink():
+        raise ValueError("Warp cache path must not traverse symlinks")
+owned_directory(resolved)
+for candidate in resolved.parents:
+    if candidate == scratch:
+        break
+    owned_directory(candidate)
+root = resolved
+def canonical(record):
+    return json.dumps(record, sort_keys=True, separators=(",", ":")).encode()
+def digest(path):
+    result = hashlib.sha256()
+    with path.open("rb") as stream:
+        for block in iter(lambda: stream.read(1024 * 1024), b""):
+            result.update(block)
+    return result.hexdigest()
+def image_identity(path):
+    info = path.stat()
+    return dict(path=str(path.resolve(strict=True)), device=info.st_dev, inode=info.st_ino,
+        size=info.st_size, mtime_ns=info.st_mtime_ns, ctime_ns=info.st_ctime_ns)
+image_stat = image_identity(image)
+receipt_directory = root / "image-identities"
+owned_directory(receipt_directory)
+receipt = receipt_directory / (hashlib.sha256(canonical(image_stat)).hexdigest() + ".json")
+if receipt.is_symlink():
+    raise ValueError("Image identity receipt must not be a symlink")
+reused = receipt.exists()
+if reused:
+    image_record = json.loads(receipt.read_text())
+    if image_record.get("stat_identity") != image_stat or not re.fullmatch(r"[0-9a-f]{64}", image_record.get("image_sha256", "")):
+        raise ValueError("Invalid cached image identity receipt")
+else:
+    image_record = dict(stat_identity=image_stat, image_sha256=digest(image))
+    if image_identity(image) != image_stat:
+        raise RuntimeError("Container image changed while hashing")
+    # Publish only complete receipts, never a partially written JSON file.
+    descriptor, temporary = tempfile.mkstemp(prefix=".image-", dir=receipt_directory)
+    try:
+        with os.fdopen(descriptor, "w") as stream:
+            stream.write(json.dumps(image_record, indent=2) + "\n")
+            stream.flush()
+            os.fsync(stream.fileno())
+        try:
+            os.link(temporary, receipt)
+        except FileExistsError:
+            if json.loads(receipt.read_text()) != image_record:
+                raise RuntimeError("Container image identity receipt conflict")
+    finally:
+        os.unlink(temporary)
+image_record.update(receipt_reused=reused, receipt_path=str(receipt))
+(run / "image-identity.json").write_text(json.dumps(image_record, indent=2) + "\n")
+runtime = json.loads((run / "runtime.json").read_text())
+identity = runtime["cache_identity"]
+version = runtime["warp_version"]
+if (not isinstance(identity, dict) or not re.fullmatch(r"sm[0-9]+", identity.get("gpu_arch", ""))
+    or not re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+(?:[.+-][A-Za-z0-9_.-]+)?", version)
+    or not re.fullmatch(r"[0-9a-f]{64}", identity.get("warp_build_sha256", ""))):
+    raise ValueError("Invalid runtime cache identity")
+cache_identity = dict(schema_version=1, image_sha256=image_record["image_sha256"],
+    python_environment=str(environment.resolve()), runtime=identity)
+key = hashlib.sha256(canonical(cache_identity)).hexdigest()
+namespace = root / key / identity["gpu_arch"]
+owned_directory(namespace.parent)
+owned_directory(namespace)
+lock = namespace / "owner.lock"
+owner = dict(token=uuid.uuid4().hex, slurm_job_id=os.environ["SLURM_JOB_ID"],
+    hostname=socket.gethostname(), pid=os.getpid(), run_dir=str(run),
+    acquired_utc=datetime.datetime.now(datetime.timezone.utc).isoformat())
+base = namespace / "warp"
+kernel = base / version
+record = dict(schema_version=1, cache_key=key, cache_identity=cache_identity,
+    namespace=str(namespace), base_dir=str(base), kernel_dir=str(kernel), warp_version=version,
+    owner=owner, ownership_acquired=False, ownership_released=False,
+    removed_abandoned_build_dirs=[])
+def publish_record():
+    path = run / "warp-cache.json"
+    temporary = path.with_suffix(".tmp")
+    temporary.write_text(json.dumps(record, indent=2) + "\n")
+    temporary.replace(path)
+publish_record()
+# Every visible lock already contains its complete owner identity. Exclusive
+# hard-link creation cannot overwrite even an empty file/directory from a crash.
+descriptor, temporary_owner = tempfile.mkstemp(prefix=".owner-", dir=namespace)
+try:
+    with os.fdopen(descriptor, "w") as stream:
+        stream.write(json.dumps(owner, indent=2) + "\n")
+        stream.flush()
+        os.fsync(stream.fileno())
+    try:
+        os.link(temporary_owner, lock)
+    except FileExistsError:
+        raise RuntimeError("Warp cache already has an owner; do not clear its lock until the previous Slurm job is confirmed ended: " + str(lock)) from None
+finally:
+    os.unlink(temporary_owner)
+record["ownership_acquired"] = True
+publish_record()
+owned_directory(base)
+owned_directory(kernel)
+# An operator must already have cleared any old owner after confirming job end.
+# Only abandoned build directories are discarded; published modules remain.
+removed = []
+for candidate in kernel.iterdir():
+    if re.search(r"_p[0-9]+_t[0-9]+$", candidate.name):
+        if candidate.is_symlink() or not candidate.is_dir():
+            raise ValueError("Unexpected Warp temporary-build entry")
+        shutil.rmtree(candidate)
+        removed.append(candidate.name)
+record["removed_abandoned_build_dirs"] = removed
+publish_record()
+print(namespace)
+PY
+)
+board_build_container
+board_step=warp_cache_verify
+board_status 0
+"${board_container[@]}" - "$board_run/warp-cache.json" --verify-warp-cache <<'PY'
+import json, os, pathlib, sys, warp as wp
+path = pathlib.Path(sys.argv[1])
+record = json.loads(path.read_text())
+if os.environ.get("WARP_CACHE_PATH") != record["base_dir"]:
+    raise RuntimeError("Container did not receive the owned Warp cache base")
+wp.init()
+if pathlib.Path(wp.config.kernel_cache_dir).resolve() != pathlib.Path(record["kernel_dir"]).resolve():
+    raise RuntimeError("Warp did not append the expected version to its cache base")
+if wp.__version__ != record["warp_version"]:
+    raise RuntimeError("Warp changed between runtime and cache probes")
+record["verified_kernel_dir"] = str(pathlib.Path(wp.config.kernel_cache_dir).resolve())
+temporary = path.with_suffix(".tmp")
+temporary.write_text(json.dumps(record, indent=2) + "\n")
+temporary.replace(path)
 PY
 board_train=("${board_container[@]}" -m skateboard.tools.train_board_mount)
 board_step=smoke_test

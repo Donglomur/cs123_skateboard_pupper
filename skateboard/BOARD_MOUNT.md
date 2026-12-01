@@ -16,10 +16,11 @@ stance, not a floor mount.
 Job **54271270** was preempted after those input audits, before PPO. Its initial
 checkpoint and all 14 archived artifacts were preserved and verified. We advance
 from that exact **zero-update** checkpoint because the stage acceptance condition
-is already met. Job **54273572** is submitted for 500 `one_foot_fixed` iterations,
-2,048 worlds, with 20% easier stance starts and matched before/after one-foot
-audits. No one-foot training result is available yet. Full-floor mounting and
-both controller handoffs remain pending; the PR remains draft.
+is already met. Training is now at `one_foot_fixed`: 500 iterations, 2,048
+worlds, 20% easier stance starts and matched before/after one-foot audits. The
+first one-foot attempt, job 54273572, was preempted after its smoke test, before
+PPO. Current job status is tracked in the draft PR. No one-foot learning result,
+full-floor mount or board-aware controller handoff is qualified yet.
 
 Initial job 54270636 stopped before simulation because its Slurm wrapper assumed
 `BASH_SOURCE` was populated; the corrected wrapper passed regression checks.
@@ -122,24 +123,27 @@ FORCE_CPU=1 python -m skateboard.tools.train_board_mount \
   --output-dir logs/board_mount_baseline
 ```
 
-The selected stage-zero controls, inside an allocated CUDA environment, are:
+This campaign advanced from the audited zero-update baseline without optimizing
+an already-passing starting stance. The selected one-foot slice, inside an
+allocated CUDA environment, is:
 
 ```bash
 python -m skateboard.tools.train_board_mount \
-  --stage settle_fixed --device cuda:0 --seed 10 \
+  --stage one_foot_fixed --device cuda:0 --seed 10 \
   --checkpoint logs/board_mount_baseline/model_0.pt \
   --iterations 500 --num-envs 2048 --save-interval 50 \
-  --output-dir logs/board_mount_settle
+  --easier-start-fraction 0.2 \
+  --output-dir logs/board_mount_one_foot
 
 python -m skateboard.tools.mount_audit \
-  --stage board-settle-fixed --policy logs/board_mount_settle/policy.json \
+  --stage board-one-foot-fixed --policy logs/board_mount_one_foot/policy.json \
   --num-envs 64 --seed 10 --device cuda:0 --criterion physical \
-  --output logs/board_mount_settle/audit64.json
+  --output logs/board_mount_one_foot/audit64.json
 
 python -m skateboard.tools.mount_audit \
-  --stage board-settle-fixed --policy logs/board_mount_settle/policy.json \
+  --stage board-one-foot-fixed --policy logs/board_mount_one_foot/policy.json \
   --num-envs 1 --seed 10 --device cuda:0 --nominal --criterion physical \
-  --output logs/board_mount_settle/nominal.json
+  --output logs/board_mount_one_foot/nominal.json
 ```
 
 Run matched input audits before training as well. Later training stages require

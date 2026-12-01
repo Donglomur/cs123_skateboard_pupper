@@ -79,6 +79,33 @@ per minute. Large logs stay in the printed scratch run directory; completed
 checkpoints, reports and status are retained under the printed durable directory.
 SCRATCH, including the reused environment, is subject to the cluster's purge policy.
 
+Warp compilation artifacts persist separately under
+`$SCRATCH/pupper_board_mount/warp_cache`. Override that root with
+`MOUNT_WARP_CACHE_ROOT` if needed; it must be an owned directory inside SCRATCH,
+outside run/job-local/environment paths, without symlinks or group/world write
+permission. General `XDG_CACHE_HOME` and `TMPDIR` remain job-local.
+
+The cache namespace includes the actual container-image SHA-256, installed
+runtime/compiler identity and GPU architecture. The first use hashes the image;
+later jobs reuse that receipt only while its full file identity is unchanged.
+Warp native libraries/headers and package records are fingerprinted in the
+allocated container. Before simulation, a separate probe verifies that Warp uses
+the owned base path with its version appended. `runtime.json`,
+`image-identity.json`, `warp-cache.json` and `phase-timings.jsonl` record this setup.
+The cache accelerates setup; it does not replace checkpoints or audit evidence.
+
+Each namespace has one `owner.lock` JSON file containing the Slurm job ID and a
+unique ownership token. It is published atomically with its complete owner
+identity. An existing lock always stops a new writer; it is never
+automatically stolen or cleared. Completed training/auditing releases its own
+lock, including when the physical audit returns FAIL. An interruption or failed
+simulation/training phase retains the lock and completed modules. Before reusing
+that namespace, confirm the recorded job has ended using Slurm accounting, then
+remove only that namespace's `owner.lock` file. Preserve the modules.
+The next exclusive owner discards abandoned temporary build directories only.
+Do not clear locks for pending or running jobs. Missing caches are regenerated;
+this workflow does not refresh files to evade SCRATCH's purge policy.
+
 Fresh `settle_fixed` jobs initialize and audit a constant-SKATE comparator.
 Later stages require a board-aware checkpoint. Stages are `settle_fixed`,
 `one_foot_fixed`, `floor_fixed`, then `floor_free`; only the last tests full-floor

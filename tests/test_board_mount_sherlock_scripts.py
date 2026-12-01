@@ -6,6 +6,7 @@ Run without simulator imports: pytest --noconftest tests/test_board_mount_sherlo
 from __future__ import annotations
 
 import hashlib
+import importlib.metadata
 import io
 import json
 import os
@@ -14,6 +15,7 @@ import sys
 import tarfile
 import textwrap
 from pathlib import Path
+from types import ModuleType, SimpleNamespace
 
 import pytest
 
@@ -97,8 +99,36 @@ def board_shell(tmp_path):
                                 'python_args': command}) + '\\n')
     if command[0] == '-':
         sys.stdin.read()
-        if len(command) > 1:
-            pathlib.Path(command[1]).write_text('{"gpu": "mock"}')
+        output = pathlib.Path(command[1])
+        cache_base = pathlib.Path(next(arg.split('=', 1)[1] for arg in args
+                                      if arg.startswith('WARP_CACHE_PATH=')))
+        if '--verify-warp-cache' in command:
+            record = json.loads(output.read_text())
+            owner_path = pathlib.Path(record['namespace']) / 'owner.lock'
+            assert record['ownership_acquired'] is True
+            assert json.loads(owner_path.read_text()) == record['owner']
+            code = int(os.environ.get('MOCK_CACHE_VERIFY_EXIT', '0'))
+            if code:
+                sys.exit(code)
+            assert cache_base == pathlib.Path(record['base_dir'])
+            kernel = cache_base / record['warp_version']
+            assert str(kernel) == record['kernel_dir']
+            kernel.mkdir(parents=True, exist_ok=True)
+            record['verified_kernel_dir'] = str(kernel)
+            output.write_text(json.dumps(record))
+        else:
+            warp_version = os.environ.get('MOCK_WARP_VERSION', '1.14.0')
+            identity = {
+                'versions': {'torch': '2.8.0+cu128', 'warp-lang': warp_version + '+cu12',
+                             'mujoco-warp': '3.10.0.2'},
+                'python_version': '3.12.11', 'torch_cuda': '12.8',
+                'warp_toolkit': [12, 8], 'warp_driver': [12, 8],
+                'gpu_arch': 'sm89', 'warp_build_sha256': 'a' * 64,
+                'distribution_records': {'warp-lang': 'b' * 64, 'mujoco-warp': 'c' * 64},
+            }
+            identity.update(json.loads(os.environ.get('MOCK_RUNTIME_IDENTITY', '{}')))
+            output.write_text(json.dumps({'gpu': 'mock', 'warp_version': warp_version,
+                                          'cache_identity': identity}))
         sys.exit(0)
     assert command[0] == '-m', command
     module = command[1]
@@ -112,6 +142,18 @@ def board_shell(tmp_path):
         output = pathlib.Path(value('--output-dir'))
         output.mkdir(parents=True, exist_ok=True)
         if '--smoke-test' in command:
+            cache_base = pathlib.Path(next(arg.split('=', 1)[1] for arg in args
+                                          if arg.startswith('WARP_CACHE_PATH=')))
+            kernel = cache_base / os.environ.get('MOCK_WARP_VERSION', '1.14.0')
+            marker = kernel / 'wp_mock_a123456' / 'wp_mock_a123456.sm89.cubin'
+            hit = marker.exists()
+            marker.parent.mkdir(parents=True, exist_ok=True)
+            if not hit:
+                marker.write_bytes(b'mock completed compiled kernel')
+                marker.with_suffix('.meta').write_text('{}')
+            with open(os.environ['MOCK_CALLS'], 'a') as stream:
+                stream.write(json.dumps({'program': 'cache_usage', 'marker': str(marker),
+                                        'hit': hit}) + '\\n')
             (output / 'smoke.json').write_text('{"smoke": true}')
             sys.exit(0)
         initial = '--initialize-only' in command
@@ -178,6 +220,13 @@ def board_shell(tmp_path):
         elif invalid == 'diagnostics':
             del report['metrics']['strict_physical_accepted_trials']
         output.write_text(json.dumps(report))
+        replacement = os.environ.get('MOCK_REPLACE_CACHE_OWNER')
+        if replacement and output.name == 'nominal_audit.json':
+            cache = json.loads((output.parent / 'warp-cache.json').read_text())
+            owner_path = pathlib.Path(cache['namespace']) / 'owner.lock'
+            owner = json.loads(owner_path.read_text())
+            owner[replacement] = 'replacement-owner'
+            owner_path.write_text(json.dumps(owner))
         mutate = os.environ.get(prefix + '_MUTATE_INPUT')
         if mutate:
             record = json.loads((output.parent / 'input_policy_provenance.json').read_text())
@@ -190,7 +239,14 @@ def board_shell(tmp_path):
     key: value
     for key, value in os.environ.items()
     if not key.startswith("MOCK_")
-    and key not in ("MOUNT_IMAGE", "MOUNT_ENVIRONMENT", "SLURM_RESTART_COUNT")
+    and key
+    not in (
+      "MOUNT_IMAGE",
+      "MOUNT_ENVIRONMENT",
+      "MOUNT_WARP_CACHE_ROOT",
+      "SLURM_RESTART_COUNT",
+      "WARP_CACHE_PATH",
+    )
   }
   environment.update(
     PATH=str(mock_bin) + os.pathsep + os.environ["PATH"],
@@ -850,3 +906,469 @@ def test_preemption_preserves_checkpoint_and_requires_manual_fresh_resume(board_
   assert len(_commands(board_shell, "skateboard.tools.mount_audit")) == 2
   hashes = json.loads((durable / "artifact-manifest.json").read_text())["sha256"]
   assert hashes["checkpoints/model_50.pt"] == _sha(durable / "checkpoints/model_50.pt")
+
+
+def _next_cache_run(setup, arguments, tag="next"):
+  local = setup["local"].parent / ("node-local-" + tag)
+  local.mkdir()
+  setup["env"]["L_SCRATCH_JOB"] = str(local)
+  setup["env"]["SLURM_JOB_ID"] = "45679"
+  following = list(arguments)
+  for index in (10, 11):
+    path = Path(arguments[index])
+    following[index] = str(path.with_name(path.name + "-" + tag))
+  return following
+
+
+def _cache_record(arguments):
+  return json.loads((Path(arguments[10]) / "warp-cache.json").read_text())
+
+
+@pytest.mark.parametrize("custom_root", [False, True])
+def test_persistent_cache_is_bound_only_after_identity_probe_and_archives_provenance(
+  board_shell,
+  custom_root,
+):
+  expected_root = board_shell["scratch"] / (
+    "custom cache;literal$" if custom_root else "pupper_board_mount/warp_cache"
+  )
+  if custom_root:
+    board_shell["env"]["MOUNT_WARP_CACHE_ROOT"] = str(expected_root)
+  assert _submit(board_shell).returncode == 0
+  arguments = _arguments(board_shell)
+  result = _batch(board_shell, arguments)
+  assert result.returncode == 0, (result.stdout, result.stderr)
+  cache = _cache_record(arguments)
+  namespace = Path(cache["namespace"])
+  assert expected_root in namespace.parents
+  assert cache["kernel_dir"] == str(Path(cache["base_dir"]) / "1.14.0")
+  assert cache["verified_kernel_dir"] == cache["kernel_dir"]
+  assert cache["ownership_acquired"] is True
+  assert cache["ownership_released"] is True
+  assert not (namespace / "owner.lock").exists()
+  calls = _calls(board_shell, "apptainer")
+  assert calls[0]["python_args"] == ["-", str(Path(arguments[10]) / "runtime.json")]
+  assert (
+    f"WARP_CACHE_PATH={board_shell['local']}/board_mount/cache/warp" in calls[0]["args"]
+  )
+  assert f"{namespace}:{namespace}:rw" not in calls[0]["args"]
+  assert calls[1]["python_args"] == [
+    "-",
+    str(Path(arguments[10]) / "warp-cache.json"),
+    "--verify-warp-cache",
+  ]
+  for call in calls[1:]:
+    assert f"WARP_CACHE_PATH={cache['base_dir']}" in call["args"]
+    assert f"{namespace}:{namespace}:rw" in call["args"]
+  durable = Path(arguments[11])
+  hashes = json.loads((durable / "artifact-manifest.json").read_text())["sha256"]
+  for name in (
+    "runtime.json",
+    "warp-cache.json",
+    "image-identity.json",
+    "phase-timings.jsonl",
+  ):
+    assert hashes[name] == _sha(durable / name)
+  timings = [
+    json.loads(line)
+    for line in (durable / "phase-timings.jsonl").read_text().splitlines()
+  ]
+  assert timings
+  for timing in timings:
+    assert {
+      "step",
+      "status",
+      "utc",
+      "monotonic_s",
+      "elapsed_s",
+      "previous_step_elapsed_s",
+    } <= timing.keys()
+    assert timing["elapsed_s"] >= 0
+  image = json.loads((durable / "image-identity.json").read_text())
+  assert image["image_sha256"] == _sha(board_shell["scratch"] / "skate/pytorch.sif")
+  assert image["receipt_reused"] is False
+
+
+def test_completed_kernel_cache_survives_fresh_jobs_and_reuses_image_receipt(
+  board_shell,
+):
+  assert _submit(board_shell).returncode == 0
+  arguments = _arguments(board_shell)
+  first = _batch(board_shell, arguments)
+  assert first.returncode == 0, (first.stdout, first.stderr)
+  previous = _cache_record(arguments)
+  following = _next_cache_run(board_shell, arguments)
+  second = _batch(board_shell, following)
+  assert second.returncode == 0, (second.stdout, second.stderr)
+  current = _cache_record(following)
+  assert current["namespace"] == previous["namespace"]
+  assert current["owner"]["token"] != previous["owner"]["token"]
+  assert current["owner"]["slurm_job_id"] == "45679"
+  usage = _calls(board_shell, "cache_usage")
+  assert [record["hit"] for record in usage] == [False, True]
+  assert usage[0]["marker"] == usage[1]["marker"]
+  image = json.loads((Path(following[11]) / "image-identity.json").read_text())
+  assert image["receipt_reused"] is True
+
+
+def test_new_owner_removes_abandoned_build_directories_and_preserves_finished_cache(
+  board_shell,
+):
+  assert _submit(board_shell).returncode == 0
+  arguments = _arguments(board_shell)
+  first = _batch(board_shell, arguments)
+  assert first.returncode == 0, (first.stdout, first.stderr)
+  previous = _cache_record(arguments)
+  kernel = Path(previous["kernel_dir"])
+  abandoned_names = {"wp_mock_a123456_p123_t456", "lto_p321_t654"}
+  for name in abandoned_names:
+    (kernel / name).mkdir()
+    (kernel / name / "partial").write_bytes(b"unfinished")
+  marker = Path(_calls(board_shell, "cache_usage")[0]["marker"])
+  before = marker.read_bytes()
+  following = _next_cache_run(board_shell, arguments)
+  second = _batch(board_shell, following)
+  assert second.returncode == 0, (second.stdout, second.stderr)
+  assert (
+    set(_cache_record(following)["removed_abandoned_build_dirs"]) == abandoned_names
+  )
+  assert all(not (kernel / name).exists() for name in abandoned_names)
+  assert marker.read_bytes() == before
+  assert [record["hit"] for record in _calls(board_shell, "cache_usage")] == [
+    False,
+    True,
+  ]
+
+
+@pytest.mark.parametrize(
+  "identity_change",
+  [
+    {"gpu_arch": "sm86"},
+    {"warp_build_sha256": "d" * 64},
+    {"warp_toolkit": [12, 9]},
+    {"warp_driver": [13, 0]},
+    {"torch_cuda": "12.9"},
+    {"distribution_records": {"warp-lang": "e" * 64}},
+  ],
+)
+def test_changed_runtime_identity_uses_a_distinct_cache_namespace(
+  board_shell, identity_change
+):
+  assert _submit(board_shell).returncode == 0
+  arguments = _arguments(board_shell)
+  first = _batch(board_shell, arguments)
+  assert first.returncode == 0, (first.stdout, first.stderr)
+  previous = _cache_record(arguments)
+  following = _next_cache_run(board_shell, arguments)
+  board_shell["env"]["MOCK_RUNTIME_IDENTITY"] = json.dumps(identity_change)
+  second = _batch(board_shell, following)
+  assert second.returncode == 0, (second.stdout, second.stderr)
+  assert _cache_record(following)["namespace"] != previous["namespace"]
+  assert [record["hit"] for record in _calls(board_shell, "cache_usage")] == [
+    False,
+    False,
+  ]
+
+
+def test_changed_image_with_restored_size_and_mtime_invalidates_hash_receipt(
+  board_shell,
+):
+  assert _submit(board_shell).returncode == 0
+  arguments = _arguments(board_shell)
+  first = _batch(board_shell, arguments)
+  assert first.returncode == 0, (first.stdout, first.stderr)
+  previous = _cache_record(arguments)
+  image = board_shell["scratch"] / "skate/pytorch.sif"
+  before = image.stat()
+  image.write_bytes(b"mock imago")
+  os.utime(image, ns=(before.st_atime_ns, before.st_mtime_ns))
+  assert image.stat().st_size == before.st_size
+  following = _next_cache_run(board_shell, arguments)
+  second = _batch(board_shell, following)
+  assert second.returncode == 0, (second.stdout, second.stderr)
+  assert _cache_record(following)["namespace"] != previous["namespace"]
+  receipt = json.loads((Path(following[11]) / "image-identity.json").read_text())
+  assert receipt["receipt_reused"] is False
+  assert receipt["image_sha256"] == _sha(image)
+
+
+@pytest.mark.parametrize("existing", ["owner", "stale_owner", "empty", "symlink"])
+def test_existing_cache_lock_is_never_stolen_or_automatically_cleared(
+  board_shell, existing
+):
+  assert _submit(board_shell).returncode == 0
+  arguments = _arguments(board_shell)
+  first = _batch(board_shell, arguments)
+  assert first.returncode == 0, (first.stdout, first.stderr)
+  lock = Path(_cache_record(arguments)["namespace"]) / "owner.lock"
+  owner = lock
+  if existing == "empty":
+    lock.mkdir()
+    owner = lock / "marker"
+    owner.write_bytes(b"preserve an incomplete old owner directory")
+  else:
+    if existing == "symlink":
+      owner = board_shell["scratch"] / "other-owner.json"
+      lock.symlink_to(owner)
+    owner.write_text(
+      json.dumps(
+        {
+          "token": "other-owner",
+          "slurm_job_id": "1" if existing == "stale_owner" else "45679",
+        }
+      )
+    )
+  before = owner.read_bytes()
+  preceding_calls = len(_calls(board_shell, "apptainer"))
+  following = _next_cache_run(board_shell, arguments)
+  second = _batch(board_shell, following)
+  assert second.returncode != 0
+  assert lock.is_dir() if existing == "empty" else lock.is_file()
+  if existing == "symlink":
+    assert lock.is_symlink()
+  assert owner.read_bytes() == before
+  rejected = _cache_record(following)
+  assert rejected["ownership_acquired"] is False
+  assert rejected["ownership_released"] is False
+  new_calls = _calls(board_shell, "apptainer")[preceding_calls:]
+  assert len(new_calls) == 1 and new_calls[0]["python_args"][0] == "-"
+  assert len(_training(board_shell)) == 1
+
+
+@pytest.mark.parametrize("replacement", ["token", "slurm_job_id"])
+def test_clean_exit_does_not_release_another_cache_owner(board_shell, replacement):
+  assert _submit(board_shell).returncode == 0
+  arguments = _arguments(board_shell)
+  board_shell["env"]["MOCK_REPLACE_CACHE_OWNER"] = replacement
+  result = _batch(board_shell, arguments)
+  assert result.returncode == 1, (result.stdout, result.stderr)
+  cache = _cache_record(arguments)
+  lock = Path(cache["namespace"]) / "owner.lock"
+  assert lock.is_file()
+  assert json.loads(lock.read_text())[replacement] == "replacement-owner"
+  assert cache["ownership_acquired"] is True
+  assert cache["ownership_released"] is False
+
+
+@pytest.mark.parametrize("failure", ["verification", "training", "sigterm"])
+def test_cache_lock_is_retained_on_abnormal_exit_with_durable_evidence(
+  board_shell, failure
+):
+  assert _submit(board_shell).returncode == 0
+  arguments = _arguments(board_shell)
+  control = {
+    "verification": "MOCK_CACHE_VERIFY_EXIT",
+    "training": "MOCK_TRAIN_EXIT",
+    "sigterm": "MOCK_TRAIN_SIGTERM",
+  }[failure]
+  board_shell["env"][control] = "1"
+  result = _batch(board_shell, arguments)
+  assert result.returncode != 0
+  cache = _cache_record(arguments)
+  owner = Path(cache["namespace"]) / "owner.lock"
+  assert json.loads(owner.read_text())["token"] == cache["owner"]["token"]
+  assert cache["ownership_released"] is False
+  assert cache["ownership_acquired"] is True
+  durable = Path(arguments[11])
+  assert (durable / "warp-cache.json").is_file()
+  assert (durable / "phase-timings.jsonl").is_file()
+  if failure == "verification":
+    assert not _commands(board_shell, "skateboard.tools.train_board_mount")
+  else:
+    assert Path(_calls(board_shell, "cache_usage")[0]["marker"]).is_file()
+
+
+def test_completed_physical_fail_releases_cache_ownership(board_shell):
+  assert _submit(board_shell).returncode == 0
+  arguments = _arguments(board_shell)
+  board_shell["env"].update(MOCK_FINAL_RANDOM_EXIT="1", MOCK_FINAL_RANDOM_STRICT="58")
+  result = _batch(board_shell, arguments)
+  assert result.returncode == 1, (result.stdout, result.stderr)
+  cache = _cache_record(arguments)
+  assert cache["ownership_released"] is True
+  assert not (Path(cache["namespace"]) / "owner.lock").exists()
+
+
+@pytest.mark.parametrize(
+  "location",
+  ["outside", "run", "environment", "symlink", "group_writable", "world_writable"],
+)
+def test_unsafe_persistent_cache_roots_abort_before_training(board_shell, location):
+  assert _submit(board_shell).returncode == 0
+  arguments = _arguments(board_shell)
+  root = board_shell["scratch"] / "custom-cache"
+  target = None
+  if location == "outside":
+    root = board_shell["scratch"].parent / "outside-cache"
+  elif location == "run":
+    root = Path(arguments[10]) / "cache"
+  elif location == "environment":
+    root = board_shell["scratch"] / "skate/venv_c/cache"
+  elif location == "symlink":
+    target = board_shell["scratch"] / "cache-target"
+    target.mkdir()
+    root.symlink_to(target, target_is_directory=True)
+  else:
+    root.mkdir()
+    root.chmod(0o770 if location == "group_writable" else 0o707)
+  board_shell["env"]["MOUNT_WARP_CACHE_ROOT"] = str(root)
+  result = _batch(board_shell, arguments)
+  assert result.returncode != 0
+  assert not _commands(board_shell, "skateboard.tools.train_board_mount")
+  assert not _calls(board_shell, "cache_usage")
+  if location == "symlink":
+    assert target is not None
+    assert not list(target.iterdir())
+
+
+def test_configured_scratch_symlink_can_host_the_owned_persistent_cache(board_shell):
+  alias = board_shell["scratch"].parent / "cluster-scratch"
+  alias.symlink_to(board_shell["scratch"], target_is_directory=True)
+  board_shell["env"]["SCRATCH"] = str(alias)
+  assert _submit(board_shell).returncode == 0
+  arguments = _arguments(board_shell)
+  result = _batch(board_shell, arguments)
+  assert result.returncode == 0, (result.stdout, result.stderr)
+  cache = _cache_record(arguments)
+  expected = board_shell["scratch"] / "pupper_board_mount/warp_cache"
+  assert expected in Path(cache["namespace"]).parents
+  assert cache["ownership_released"] is True
+  assert Path(_calls(board_shell, "cache_usage")[0]["marker"]).is_file()
+
+
+def _embedded_container_probe(name):
+  script = BATCH.read_text()
+  marker = '"${board_container[@]}" - "$board_run/' + name + '"'
+  invocation = script[script.index(marker) :]
+  return invocation.split("<<'PY'\n", 1)[1].split("\nPY\n", 1)[0]
+
+
+@pytest.fixture
+def stub_probe_runtime(tmp_path, monkeypatch):
+  root = tmp_path / "stub-warp"
+  (root / "bin").mkdir(parents=True)
+  (root / "native").mkdir()
+  (root / "__init__.py").write_text("# fake module; never imported\n")
+  (root / "bin/warp.so").write_bytes(b"tiny native binary stub")
+  (root / "native/builtin.h").write_bytes(b"tiny native header stub")
+  torch = ModuleType("torch")
+  torch.__dict__.update(
+    version=SimpleNamespace(cuda="12.8"),
+    cuda=SimpleNamespace(
+      is_available=lambda: True,
+      get_device_name=lambda index: "stub GPU",
+      get_device_capability=lambda index: (8, 9),
+    ),
+  )
+  warp = ModuleType("warp")
+  warp.__file__ = str(root / "__init__.py")
+  initialized = []
+  warp.__dict__.update(
+    __version__="1.14.0",
+    config=SimpleNamespace(kernel_cache_dir=str(tmp_path / "unused")),
+    init=lambda: initialized.append(True),
+    get_cuda_device_count=lambda: 1,
+    get_cuda_toolkit_version=lambda: (12, 8),
+    get_cuda_driver_version=lambda: (12, 8),
+  )
+  versions = {
+    "torch": "2.8.0+cu128",
+    "mujoco": "3.3.7",
+    "mujoco-warp": "3.10.0.2",
+    "warp-lang": "1.14.0+cu12",
+    "rsl-rl-lib": "3.0.1",
+  }
+  monkeypatch.setitem(sys.modules, "torch", torch)
+  monkeypatch.setitem(sys.modules, "warp", warp)
+  monkeypatch.setattr(importlib.metadata, "version", lambda package: versions[package])
+  monkeypatch.setattr(
+    importlib.metadata,
+    "distribution",
+    lambda package: SimpleNamespace(
+      read_text=lambda name: "installed-record-for-" + package
+      if name == "RECORD"
+      else None,
+    ),
+  )
+  monkeypatch.setenv("CUDA_VISIBLE_DEVICES", "stub-allocated")
+  return SimpleNamespace(
+    root=root, warp=warp, initialized=initialized, versions=versions
+  )
+
+
+def test_embedded_runtime_probe_fingerprints_native_binary_and_header_bytes(
+  stub_probe_runtime, tmp_path, monkeypatch
+):
+  output = tmp_path / "runtime.json"
+  monkeypatch.setattr(sys, "argv", ["-", str(output)])
+  code = compile(
+    _embedded_container_probe("runtime.json"), "board_mount_runtime_probe", "exec"
+  )
+  digests = []
+  for changed in (None, "bin/warp.so", "native/builtin.h"):
+    if changed:
+      (stub_probe_runtime.root / changed).write_bytes(b"changed actual file content")
+    exec(code, {"__name__": "__main__"})
+    record = json.loads(output.read_text())
+    identity = record["cache_identity"]
+    expected = {
+      name: _sha(stub_probe_runtime.root / name)
+      for name in ("bin/warp.so", "native/builtin.h")
+    }
+    assert (
+      identity["warp_build_sha256"]
+      == hashlib.sha256(json.dumps(expected, sort_keys=True).encode()).hexdigest()
+    )
+    assert identity["versions"] == stub_probe_runtime.versions
+    assert identity["gpu_arch"] == "sm89" and record["warp_version"] == "1.14.0"
+    assert record["warp_native_files"] == 2
+    assert identity["distribution_records"] == {
+      package: hashlib.sha256(("installed-record-for-" + package).encode()).hexdigest()
+      for package in stub_probe_runtime.versions
+    }
+    digests.append(identity["warp_build_sha256"])
+  assert len(set(digests)) == 3
+  assert len(stub_probe_runtime.initialized) == 3
+
+
+@pytest.mark.parametrize(
+  "case", ["valid", "wrong_env_base", "wrong_kernel_directory", "wrong_version"]
+)
+def test_embedded_cache_probe_checks_actual_resolved_base_and_version(
+  stub_probe_runtime, tmp_path, monkeypatch, case
+):
+  base = tmp_path / "owned-cache/warp"
+  kernel = base / "1.14.0"
+  record = {"base_dir": str(base), "kernel_dir": str(kernel), "warp_version": "1.14.0"}
+  output = tmp_path / "warp-cache.json"
+  output.write_text(json.dumps(record))
+  before = output.read_bytes()
+  monkeypatch.setenv(
+    "WARP_CACHE_PATH",
+    str(tmp_path / "other-base") if case == "wrong_env_base" else str(base),
+  )
+  stub_probe_runtime.warp.config.kernel_cache_dir = (
+    str(tmp_path / "other-kernel") if case == "wrong_kernel_directory" else str(kernel)
+  )
+  if case == "wrong_version":
+    stub_probe_runtime.warp.__version__ = "1.15.0"
+  monkeypatch.setattr(sys, "argv", ["-", str(output), "--verify-warp-cache"])
+  code = compile(
+    _embedded_container_probe("warp-cache.json"), "board_mount_cache_probe", "exec"
+  )
+  if case == "valid":
+    exec(code, {"__name__": "__main__"})
+    assert json.loads(output.read_text())["verified_kernel_dir"] == str(
+      kernel.resolve()
+    )
+    assert not output.with_suffix(".tmp").exists()
+  else:
+    message = {
+      "wrong_env_base": "did not receive the owned Warp cache base",
+      "wrong_kernel_directory": "did not append the expected version",
+      "wrong_version": "changed between runtime and cache probes",
+    }[case]
+    with pytest.raises(RuntimeError, match=message):
+      exec(code, {"__name__": "__main__"})
+    assert output.read_bytes() == before
+  assert len(stub_probe_runtime.initialized) == (0 if case == "wrong_env_base" else 1)
