@@ -1,0 +1,329 @@
+"""Train one explicit stage of board-aware Pupper mounting, entirely in simulation.
+
+Later stages require an exact checkpoint. Stage advancement and full-floor
+qualification belong to the separate first-episode audit, never training return.
+"""
+
+from __future__ import annotations
+
+import argparse
+import hashlib
+import json
+import math
+import os
+import re
+import shutil
+import time
+from dataclasses import asdict, replace
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+  from mjlab.envs import ManagerBasedRlEnvCfg
+  from mjlab.tasks.pupper_skate.mdp.mount import MountTrainingContract
+
+STAGES = {
+  "settle_fixed": "Mjlab-SkateSplit-MountBoardSettle-Pupper-v3",
+  "one_foot_fixed": "Mjlab-SkateSplit-MountBoardOneFoot-Pupper-v3",
+  "floor_fixed": "Mjlab-SkateSplit-MountBoardFixed-Pupper-v3",
+  "floor_free": "Mjlab-SkateSplit-MountBoard-Pupper-v3",
+}
+
+
+def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
+  parser = argparse.ArgumentParser(description=__doc__)
+  parser.add_argument("--stage", choices=STAGES, required=True)
+  parser.add_argument("--output-dir", type=Path, required=True)
+  parser.add_argument("--checkpoint", type=Path)
+  parser.add_argument("--checkpoint-archive-dir", type=Path)
+  parser.add_argument("--iterations", type=int, default=500)
+  parser.add_argument("--num-envs", type=int, default=2048)
+  parser.add_argument("--seed", type=int, default=10)
+  parser.add_argument("--device", choices=("cpu", "cuda:0"), default="cuda:0")
+  parser.add_argument("--save-interval", type=int, default=50)
+  parser.add_argument("--easier-start-fraction", type=float, default=0.0)
+  parser.add_argument("--action-std", type=float)
+  parser.add_argument("--learning-rate", type=float)
+  modes = parser.add_mutually_exclusive_group()
+  modes.add_argument("--smoke-test", action="store_true")
+  modes.add_argument("--initialize-only", action="store_true")
+  parser.add_argument("--from-scratch", action="store_true")
+  args = parser.parse_args(argv)
+  for name in ("iterations", "num_envs", "save_interval"):
+    if getattr(args, name) < 1:
+      parser.error(f"--{name.replace('_', '-')} must be positive")
+  for name in ("action_std", "learning_rate"):
+    value = getattr(args, name)
+    if value is not None and (not math.isfinite(value) or value <= 0):
+      parser.error(f"--{name.replace('_', '-')} must be finite and positive")
+  if not math.isfinite(args.easier_start_fraction) or not (
+    0 <= args.easier_start_fraction < 1
+  ):
+    parser.error("--easier-start-fraction must be finite in [0, 1)")
+  if args.stage == "settle_fixed" and args.easier_start_fraction:
+    parser.error("settle_fixed has no earlier curriculum stage")
+  if args.initialize_only and args.checkpoint:
+    parser.error("--initialize-only creates a fresh constant-stance comparator")
+  if args.checkpoint:
+    args.checkpoint = args.checkpoint.resolve()
+    if not args.checkpoint.is_file():
+      parser.error("--checkpoint must name an existing exact file")
+  if (
+    args.stage != "settle_fixed"
+    and not args.checkpoint
+    and not args.smoke_test
+    and not args.initialize_only
+    and not args.from_scratch
+  ):
+    parser.error("later stages require --checkpoint or explicit --from-scratch")
+  args.output_dir = args.output_dir.resolve()
+  if args.checkpoint_archive_dir:
+    args.checkpoint_archive_dir = args.checkpoint_archive_dir.resolve()
+  return args
+
+
+def write_json(path: Path, value: dict) -> None:
+  temporary = path.with_suffix(path.suffix + ".tmp")
+  temporary.write_text(json.dumps(value, indent=2) + "\n")
+  temporary.replace(path)
+
+
+def configure_training_constraints(
+  cfg: ManagerBasedRlEnvCfg, task_id: str
+) -> tuple[ManagerBasedRlEnvCfg, MountTrainingContract]:
+  """Install the unchanged measured-q failure before the success decision."""
+  from copy import deepcopy
+
+  from mjlab.managers.termination_manager import TerminationTermCfg
+  from mjlab.tasks.pupper_skate.mdp import mount
+
+  if task_id not in STAGES.values():
+    raise ValueError("Expected a board-aware mounting task")
+  name = "mount_joint_limit_violation"
+  if name in cfg.terminations or list(cfg.terminations)[-1] != "mount_success":
+    raise ValueError("Expected an unconstrained task with success ordered last")
+  configured = deepcopy(cfg)
+  success = configured.terminations.pop("mount_success")
+  if success.func is not mount.mount_success or success.time_out:
+    raise ValueError("Unexpected mount success semantics")
+  configured.terminations[name] = TerminationTermCfg(
+    func=mount.mount_joint_limit_violation, time_out=False
+  )
+  configured.terminations["mount_success"] = success
+  metadata = mount.mount_training_contract_metadata(
+    task_id, float(configured.rewards["mount_failure"].weight)
+  )
+  return configured, metadata
+
+
+def source_fingerprint() -> str:
+  root = Path(__file__).resolve().parents[2]
+  files = [Path(__file__).resolve()]
+  files += list((root / "src/mjlab/tasks/pupper_skate").rglob("*.py"))
+  files += [root / "src/mjlab/scripts/export_pupper_policy.py"]
+  digest = hashlib.sha256()
+  for path in sorted(files):
+    digest.update(path.relative_to(root).as_posix().encode() + b"\0")
+    digest.update(path.read_bytes())
+  return digest.hexdigest()
+
+
+def main(argv: list[str] | None = None) -> None:
+  args = parse_args(argv)
+  if args.device == "cpu":
+    os.environ["CUDA_VISIBLE_DEVICES"] = ""
+    os.environ["FORCE_CPU"] = "1"
+
+  import torch
+
+  import mjlab.tasks  # noqa: F401
+  from mjlab.envs import ManagerBasedRlEnv
+  from mjlab.rl import RslRlVecEnvWrapper
+  from mjlab.scripts.export_pupper_policy import ExportConfig, run_export
+  from mjlab.scripts.train import TrainConfig, run_train
+  from mjlab.tasks.pupper_skate.board_aware_rl import BoardAwareMountRunnerCfg
+  from mjlab.tasks.registry import load_runner_cls
+  from mjlab.utils.os import dump_yaml
+
+  if args.device == "cpu":
+    torch.set_num_threads(2)
+  elif not torch.cuda.is_available():
+    raise RuntimeError("CUDA unavailable; use a Slurm GPU allocation")
+  elif not os.environ.get("CUDA_VISIBLE_DEVICES"):
+    if os.environ.get("SLURM_JOB_ID"):
+      raise RuntimeError("Slurm did not provide CUDA_VISIBLE_DEVICES")
+    os.environ["CUDA_VISIBLE_DEVICES"] = "0"
+
+  output = args.output_dir
+  output.mkdir(parents=True, exist_ok=True)
+  if any(output.iterdir()):
+    raise FileExistsError("Use a fresh output directory for each stage or resume")
+  task = STAGES[args.stage]
+  cfg = TrainConfig.from_task(task)
+  env_cfg, constraint = configure_training_constraints(cfg.env, task)
+  cfg = replace(cfg, env=env_cfg)
+  cfg.env.scene.num_envs = args.num_envs
+  cfg.env.seed = cfg.agent.seed = args.seed
+  cfg.env.events["reset_mount"].params["easier_start_fraction"] = (
+    args.easier_start_fraction
+  )
+  agent = cfg.agent
+  if not isinstance(agent, BoardAwareMountRunnerCfg):
+    raise TypeError("Board-aware task requires its versioned runner")
+  agent.max_iterations = args.iterations
+  agent.save_interval = min(args.save_interval, args.iterations)
+  agent.logger = "tensorboard"
+  agent.upload_model = False
+  agent.mount_training_contract = constraint
+  agent.checkpoint_archive_dir = (
+    str(args.checkpoint_archive_dir) if args.checkpoint_archive_dir else None
+  )
+  if args.action_std is not None:
+    agent.action_std = args.action_std
+  if args.learning_rate is not None:
+    agent.algorithm.learning_rate = args.learning_rate
+    agent.learning_rate_override = args.learning_rate
+  if args.checkpoint:
+    resume = output / "resume_input.pt"
+    shutil.copy2(args.checkpoint, resume)
+    agent.resume = True
+    agent.load_run = re.escape(output.name) + "$"
+    agent.load_checkpoint = re.escape(resume.name) + "$"
+
+  metadata = {
+    "task": task,
+    "stage": args.stage,
+    "method": "board_aware_direct_feedback_reverse_curriculum",
+    "status": "initializing",
+    "learning_iterations_requested": (
+      0 if args.initialize_only or args.smoke_test else args.iterations
+    ),
+    "num_envs": args.num_envs,
+    "num_steps_per_env": agent.num_steps_per_env,
+    "seed": args.seed,
+    "easier_start_fraction": args.easier_start_fraction,
+    "checkpoint_input": str(args.checkpoint) if args.checkpoint else None,
+    "checkpoint_input_sha256": (
+      hashlib.sha256(args.checkpoint.read_bytes()).hexdigest()
+      if args.checkpoint
+      else None
+    ),
+    "source_sha256": source_fingerprint(),
+    "mount_training_contract": constraint,
+    "actor_measurement_source": "simulated_board_pose_kinematics_and_contacts",
+    "hardware_qualified": False,
+    "slurm_job_id": os.environ.get("SLURM_JOB_ID"),
+    "started_utc": datetime.now(timezone.utc).isoformat(),
+  }
+  write_json(output / "run.json", metadata)
+  started, cpu_started = time.perf_counter(), time.process_time()
+  env = None
+  try:
+    if args.smoke_test or args.initialize_only:
+      cfg.env.scene.num_envs = min(args.num_envs, 2) if args.smoke_test else 1
+      metadata["effective_num_envs"] = cfg.env.scene.num_envs
+      raw = ManagerBasedRlEnv(cfg.env, device=args.device)
+      env = RslRlVecEnvWrapper(raw, clip_actions=agent.clip_actions)
+      runner_cls = load_runner_cls(task)
+      if runner_cls is None:
+        raise TypeError("Missing board-aware runner registration")
+      dump_yaml(output / "params/env.yaml", asdict(cfg.env))
+      dump_yaml(output / "params/agent.yaml", asdict(agent))
+      runner = runner_cls(env, asdict(agent), str(output), args.device)
+      if args.checkpoint:
+        runner.load(str(output / "resume_input.pt"))
+      policy = runner.get_inference_policy(device=args.device)
+      observations = env.get_observations()
+      if observations["actor"].shape != (raw.num_envs, 268):
+        raise RuntimeError("Board-aware actor contract must be 67 x 4")
+      if args.smoke_test:
+        with torch.no_grad():
+          for _ in range(10):
+            actions = policy(observations)
+            observations, rewards, _, _ = env.step(actions)
+            actor_frame = observations["actor"]
+            if not isinstance(actor_frame, torch.Tensor):
+              raise RuntimeError("Board-aware actor observations must be tensors")
+            if not torch.isfinite(actor_frame).all() or not (
+              torch.isfinite(rewards).all()
+            ):
+              raise RuntimeError("Nonfinite board-aware smoke-test state")
+        metadata.update(
+          status="smoke_passed",
+          policy_steps=10,
+          physics_substeps_per_environment=10 * cfg.env.decimation,
+          transitions=10 * raw.num_envs,
+          ppo_updates=0,
+        )
+        write_json(output / "smoke.json", dict(metadata))
+      else:
+        checkpoint = output / "model_0.pt"
+        runner.save(str(checkpoint), infos=dict(metadata))
+        metadata.update(
+          status="initialized_untrained_constant_stance",
+          ppo_updates=0,
+          physics_steps=0,
+          checkpoint_output=str(checkpoint),
+          checkpoint_sha256=hashlib.sha256(checkpoint.read_bytes()).hexdigest(),
+        )
+      env.close()
+      env = None
+      if args.initialize_only:
+        run_export(
+          task,
+          ExportConfig(
+            checkpoint_file=str(output / "model_0.pt"),
+            output=str(output / "policy.json"),
+            device=args.device,
+          ),
+        )
+    else:
+      metadata["status"] = "training"
+      write_json(output / "run.json", metadata)
+      run_train(task, cfg, output)
+      checkpoints = sorted(
+        output.glob("model_*.pt"), key=lambda p: int(p.stem.removeprefix("model_"))
+      )
+      if not checkpoints:
+        raise RuntimeError("Training produced no native checkpoint")
+      run_export(
+        task,
+        ExportConfig(
+          checkpoint_file=str(checkpoints[-1]),
+          output=str(output / "policy.json"),
+          device=args.device,
+        ),
+      )
+      metadata.update(
+        status="trained_unaudited",
+        checkpoint_output=str(checkpoints[-1]),
+        checkpoint_sha256=hashlib.sha256(checkpoints[-1].read_bytes()).hexdigest(),
+      )
+    if (output / "policy.json").exists():
+      exported = json.loads((output / "policy.json").read_text())
+      if (
+        exported.get("contract_version") != 4
+        or exported.get("mount_skill", {}).get("schema_version") != 3
+      ):
+        raise RuntimeError("Export lost the board-aware policy contract")
+      metadata["policy_sha256"] = hashlib.sha256(
+        (output / "policy.json").read_bytes()
+      ).hexdigest()
+  except BaseException as exc:
+    metadata.update(status="failed", error=f"{type(exc).__name__}: {exc}")
+    raise
+  finally:
+    if env is not None:
+      env.close()
+    metadata.update(
+      wall_s=time.perf_counter() - started,
+      process_cpu_s=time.process_time() - cpu_started,
+      finished_utc=datetime.now(timezone.utc).isoformat(),
+    )
+    write_json(output / "run.json", metadata)
+  print(json.dumps({"status": metadata["status"], "output": str(output)}), flush=True)
+
+
+if __name__ == "__main__":
+  main()

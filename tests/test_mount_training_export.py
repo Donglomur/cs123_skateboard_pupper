@@ -5,22 +5,29 @@ from copy import deepcopy
 from dataclasses import dataclass
 from pathlib import Path
 from types import SimpleNamespace
-from typing import Any
+from typing import Any, cast
 
+import numpy as np
 import pytest
 import torch
+from test_board_aware_export import _Actor as _BoardActor
+from test_board_aware_export import _env as _board_env
 
 from mjlab.scripts import export_pupper_policy as exporter
 from mjlab.tasks.pupper.export import (
   MOUNT_REFERENCE_OBS_COMPONENTS,
   convert_pupper_policy,
+  json_forward,
+  to_robot_order,
 )
 from mjlab.tasks.pupper_gait.export import GAIT_OBS_COMPONENTS
+from mjlab.tasks.pupper_skate.board_aware_rl import BoardAwareMountOnPolicyRunner
 from mjlab.tasks.pupper_skate.mdp.mount import (
   MountTrainingContract,
   mount_training_contract_metadata,
 )
 from mjlab.tasks.pupper_skate.mdp.mount_reference import load_mount_reference
+from mjlab.tasks.registry import load_env_cfg
 
 _TASKS = (
   "Mjlab-SkateSplit-MountSettle-Pupper-v3",
@@ -51,7 +58,7 @@ class _AgentCfg:
 
 
 class _Runner:
-  def __init__(self, actor: _Actor, saved_infos: dict[str, Any]) -> None:
+  def __init__(self, actor: torch.nn.Module, saved_infos: dict[str, Any]) -> None:
     self.actor = actor
     self.saved_infos = saved_infos
     self.loaded = False
@@ -66,7 +73,7 @@ class _Runner:
     # authoritative. Phase provenance remains the standalone exporter's concern.
     return {"unrelated_checkpoint_info": {"private_path": "/not/exported"}}
 
-  def get_inference_policy(self, *, device: str) -> _Actor:
+  def get_inference_policy(self, *, device: str) -> torch.nn.Module:
     assert self.loaded and device == "cpu"
     return self.actor
 
@@ -103,7 +110,16 @@ def test_public_export_uses_loaded_metadata_for_every_mount_stage(
   saved = _saved_infos(task_id) if has_saved_metadata else {}
   runner = _Runner(actor, saved)
   observation = torch.linspace(-0.3, 0.4, 960).reshape(1, -1)
-  env = SimpleNamespace(reset=lambda: ({"actor": observation}, {}), close=lambda: None)
+  # An explicit unrelated provider lets the real family detector return None;
+  # board-aware validation remains unpatched for the standalone dispatch tests.
+  env = SimpleNamespace(
+    reset=lambda: ({"actor": observation}, {}),
+    close=lambda: None,
+    observation_manager=SimpleNamespace(
+      get_term_cfg=lambda *_: SimpleNamespace(func=lambda *_: None, params={})
+    ),
+    action_manager=SimpleNamespace(active_terms=[]),
+  )
   env_cfg = SimpleNamespace(scene=SimpleNamespace(num_envs=0))
   agent_cfg = _AgentCfg(mount_training_contract_metadata(task_id, -99.0))
   reference = "MountReference" in task_id
@@ -175,6 +191,96 @@ def test_public_export_uses_loaded_metadata_for_every_mount_stage(
     assert exported["mount_training"]["ppo_updates"] == 0
   else:
     assert "mount_training" not in exported
+
+
+class _BoardRunner(_Runner):
+  # Actor-only export into the final task must preserve the earlier weights'
+  # partial curriculum stage. Exercise the production stamping implementation.
+  _board_policy_stage = "one_foot_fixed"
+
+  def board_aware_training_infos(self) -> dict[str, Any]:
+    return {
+      "board_aware_training_state": {
+        "policy_stage": self._board_policy_stage,
+        "actor_updates_completed": 17,
+      }
+    }
+
+  def stamp_board_aware_policy(self, policy: dict[str, Any]) -> None:
+    BoardAwareMountOnPolicyRunner.stamp_board_aware_policy(
+      cast(BoardAwareMountOnPolicyRunner, self), policy
+    )
+
+
+def test_public_board_export_keeps_native_order_and_saved_policy_stage(
+  monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+  task = "Mjlab-SkateSplit-MountBoard-Pupper-v3"
+  torch.manual_seed(177)
+  actor = _BoardActor()
+  env, _ = _board_env("floor_free")
+  env_cfg = load_env_cfg(task, play=True)
+  env.cfg = env_cfg
+  observation = torch.randn(2, 268) * 0.2
+  observation += torch.arange(4).repeat_interleave(67) * 0.6
+  env.reset = lambda: ({"actor": observation}, {})
+  env.close = lambda: None
+  runner = _BoardRunner(actor, {})
+  agent_cfg = _AgentCfg(mount_training_contract_metadata(task, -10.0))
+
+  def unexpected_legacy_call(*_args: Any, **_kwargs: Any) -> None:
+    pytest.fail("Board-aware standalone export entered a legacy export path")
+
+  monkeypatch.setattr(exporter, "configure_torch_backends", lambda **_: None)
+  monkeypatch.setattr(exporter, "load_env_cfg", lambda *_a, **_k: env_cfg)
+  monkeypatch.setattr(exporter, "load_rl_cfg", lambda _: agent_cfg)
+  monkeypatch.setattr(exporter, "ManagerBasedRlEnv", lambda **_: env)
+  monkeypatch.setattr(exporter, "RslRlVecEnvWrapper", lambda *_a, **_k: env)
+  monkeypatch.setattr(exporter, "load_runner_cls", lambda _: lambda *_a, **_k: runner)
+  for name in (
+    "gait_frame_kind",
+    "export_pupper_policy_from_env",
+    "heading_hold_metadata",
+    "to_robot_order",
+  ):
+    monkeypatch.setattr(exporter, name, unexpected_legacy_call)
+  checkpoint, output = tmp_path / "partial.pt", tmp_path / "board_policy.json"
+  checkpoint.touch()
+  assert (
+    exporter.run_export(
+      task,
+      exporter.ExportConfig(
+        checkpoint_file=str(checkpoint), output=str(output), device="cpu"
+      ),
+    )
+    == output
+  )
+  policy = json.loads(output.read_text())
+  with torch.no_grad():
+    expected = actor(observation).numpy()
+  np.testing.assert_allclose(
+    json_forward(policy, observation.numpy()), expected, atol=2e-6
+  )
+  assert (
+    np.max(np.abs(json_forward(policy, to_robot_order(observation, 4, 67)) - expected))
+    > 0.01
+  )
+  assert policy["contract_version"] == 4
+  assert policy["obs_spec"]["frame_order"] == "oldest_first"
+  assert policy["mount_skill"]["stage"] == "one_foot_fixed"
+  assert policy["mount_skill"]["entry"] == "curriculum_partial_start"
+  assert policy["mount_skill"]["full_floor_start"] is False
+  assert policy["mount_skill"]["fixed_board"] is True
+  assert policy["board_aware_training_state"]["policy_stage"] == "one_foot_fixed"
+  assert runner.load_options["load_cfg"] == {"actor": True}
+  for forbidden in (
+    "gait_reference",
+    "mount_reference",
+    "heading_hold",
+    "command_clip",
+    "mount_training_contract",
+  ):
+    assert forbidden not in policy
 
 
 @pytest.mark.parametrize(

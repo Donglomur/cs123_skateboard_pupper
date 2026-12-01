@@ -1,0 +1,370 @@
+#!/usr/bin/env bash
+# One explicit curriculum slice. Existing sources/envs are never mutated.
+# Resource features were confirmed by the owner for this campaign.
+#SBATCH --partition=gpu
+#SBATCH --no-requeue
+#SBATCH -G 1
+#SBATCH --constraint=GPU_SKU:A40|GPU_SKU:L40S
+#SBATCH --cpus-per-task=4
+#SBATCH --mem=16G
+#SBATCH --time=01:00:00
+set -euo pipefail
+[[ -n "${SLURM_JOB_ID:-}" && -n "${CUDA_VISIBLE_DEVICES:-}" ]] || { printf 'Requires a Slurm GPU allocation\n' >&2; exit 2; }
+[[ "${SLURM_RESTART_COUNT:-0}" == 0 ]] || { printf 'No automatic requeue; resume in a fresh run\n' >&2; exit 2; }
+(($# == 12)) || { printf 'Use submit_board_mount.sh\n' >&2; exit 2; }
+board_archive=$1 board_sha=$2 board_stage=$3 board_iterations=$4 board_envs=$5
+board_seed=$6 board_save=$7 board_easier=$8 board_checkpoint=$9
+board_checkpoint_sha=${10} board_run=${11} board_durable=${12}
+board_image=${MOUNT_IMAGE:-${SCRATCH:?}/skate/pytorch.sif}
+board_environment=${MOUNT_ENVIRONMENT:-${SCRATCH:?}/skate/venv_c}
+board_local=${L_SCRATCH_JOB:?}/board_mount
+board_source=$board_local/source
+board_step=preflight board_state=running board_train_complete=0 board_audits_complete=0
+[[ "$board_stage" =~ ^(settle_fixed|one_foot_fixed|floor_fixed|floor_free)$ ]] || exit 2
+[[ "$board_iterations" =~ ^[1-9][0-9]*$ && "$board_envs" =~ ^[1-9][0-9]*$ && "$board_save" =~ ^[1-9][0-9]*$ && "$board_seed" =~ ^(0|[1-9][0-9]*)$ ]] || exit 2
+[[ "$board_stage" == settle_fixed || -n "$board_checkpoint" ]] || exit 2
+case "$board_stage" in
+  settle_fixed) board_audit_stage=board-settle-fixed; board_task=Mjlab-SkateSplit-MountBoardSettle-Pupper-v3 ;;
+  one_foot_fixed) board_audit_stage=board-one-foot-fixed; board_task=Mjlab-SkateSplit-MountBoardOneFoot-Pupper-v3 ;;
+  floor_fixed) board_audit_stage=board-floor-fixed; board_task=Mjlab-SkateSplit-MountBoardFixed-Pupper-v3 ;;
+  floor_free) board_audit_stage=board-floor-free; board_task=Mjlab-SkateSplit-MountBoard-Pupper-v3 ;;
+esac
+python3 - "$board_archive" "$board_sha" "$board_checkpoint" "$board_checkpoint_sha" \
+  "$board_easier" "$board_run" "$board_durable" "$board_image" "$board_environment" "$board_local" "$board_stage" <<'PY'
+import hashlib, math, os, pathlib, re, sys
+archive, sha, checkpoint, checkpoint_sha, easier, run, durable, image, env, local, stage = sys.argv[1:]
+for text in (archive, run, durable, image, env, local) + ((checkpoint,) if checkpoint else ()):
+    if not text.startswith("/") or any(c in text for c in (":", "\n", ",")):
+        raise ValueError("Paths must be absolute without colon, comma or newline")
+for text, expected in ((archive, sha), (checkpoint, checkpoint_sha)):
+    if not text and not expected:
+        continue
+    if not text or not re.fullmatch(r"[0-9a-f]{64}", expected):
+        raise ValueError("Every input needs its path and lowercase SHA-256")
+    if hashlib.sha256(pathlib.Path(text).read_bytes()).hexdigest() != expected:
+        raise ValueError("Input SHA-256 mismatch: " + text)
+if checkpoint and not checkpoint.endswith(".pt"):
+    raise ValueError("Checkpoint must end in .pt")
+if easier and not (math.isfinite(float(easier)) and 0 <= float(easier) < 1):
+    raise ValueError("Invalid easier-start fraction")
+if stage == "settle_fixed" and float(easier or 0) != 0:
+    raise ValueError("settle_fixed has no earlier curriculum stage")
+durable_path = pathlib.Path(durable).resolve()
+for root in ("/scratch", "/lscratch", os.environ.get("SCRATCH"),
+             os.environ.get("GROUP_SCRATCH"), os.environ.get("L_SCRATCH_JOB"), run):
+    if root and (durable_path == pathlib.Path(root).resolve() or pathlib.Path(root).resolve() in durable_path.parents):
+        raise ValueError("Durable results must be outside scratch/run storage")
+if not pathlib.Path(image).is_file() or not pathlib.Path(env, "bin/python").is_symlink():
+    raise ValueError("Existing image/environment missing; no automatic installation")
+PY
+[[ ! -e "$board_run/status.json" && ! -e "$board_run/train" && ! -e "$board_local" && ! -e "$board_durable" ]] || {
+  printf 'Refusing existing run/local/durable directory; use a fresh run\n' >&2; exit 2;
+}
+command -v apptainer >/dev/null
+mkdir -p "$board_run" "$(dirname "$board_durable")"
+mkdir "$board_run/.board-job-lock" "$board_durable" "$board_local"
+mkdir "$board_local/tmp" "$board_local/cache" "$board_source" "$board_durable/checkpoints"
+
+board_status() {
+  python3 - "$board_run" "$board_durable" "$board_state" "$board_step" "$1" \
+    "$board_stage" "$board_task" "$board_iterations" "$board_envs" "$board_seed" "$board_save" \
+    "$board_easier" "$board_archive" "$board_sha" "$board_checkpoint" "$board_checkpoint_sha" \
+    "$board_train_complete" "$board_audits_complete" "$board_source" "$board_image" "$board_environment" <<'PY'
+import datetime, json, os, pathlib, sys
+(run, durable, state, step, code, stage, task, iterations, envs, seed, interval,
+ easier, archive, sha, checkpoint, checkpoint_sha, trained, audited, source, image, environment) = sys.argv[1:]
+record = dict(schema_version=1, status=state, step=step, exit_code=int(code),
+    stage=stage, task_id=task, iterations=int(iterations), num_envs=int(envs), seed=int(seed),
+    save_interval=int(interval), easier_start_fraction_override=float(easier) if easier else None,
+    source_archive=archive, source_archive_sha256=sha, source=source,
+    container_image=image, python_environment=environment,
+    checkpoint=checkpoint or None, checkpoint_sha256=checkpoint_sha or None,
+    run_dir=run, archive_dir=durable, checkpoint_archive_dir=str(pathlib.Path(durable)/"checkpoints"),
+    slurm_job_id=os.environ["SLURM_JOB_ID"], slurm_partition=os.environ.get("SLURM_JOB_PARTITION"),
+    cuda_visible_devices=os.environ.get("CUDA_VISIBLE_DEVICES"), automatic_requeue=False,
+    requested_resources=dict(gpus=1, cpus=4, memory_gb=16, time_limit_minutes=60),
+    allocated_cpus=os.environ.get("SLURM_CPUS_PER_TASK"), allocated_memory_mb=os.environ.get("SLURM_MEM_PER_NODE"),
+    automatic_stage_advancement=False, training_completed=trained == "1", audits_completed=audited == "1",
+    qualified=False, hardware_ready=False, handoff="not_evaluated",
+    updated_utc=datetime.datetime.now(datetime.timezone.utc).isoformat())
+for name in ("input_policy_provenance", "stage_gate"):
+    path = pathlib.Path(run, name + ".json")
+    if path.is_file():
+        record[name] = json.loads(path.read_text())
+for root in (run, durable):
+    path = pathlib.Path(root, "status.json")
+    temporary = path.with_suffix(".tmp")
+    temporary.write_text(json.dumps(record, indent=2, allow_nan=False) + "\n")
+    temporary.replace(path)
+PY
+}
+board_archive_reports() {
+  python3 - "$board_run" "$board_durable" <<'PY'
+import hashlib, json, pathlib, shutil, sys
+source, target = map(pathlib.Path, sys.argv[1:])
+names = [p.name for p in source.glob("*.json")] + ["source-archive.txt", "partition.txt", "job-id.txt"]
+names += ["baseline/policy.json", "baseline/run.json", "train/policy.json", "train/run.json", "smoke/smoke.json"]
+files = [(name, source / name) for name in names if (source / name).is_file()]
+size = sum(path.stat().st_size for _, path in files)
+if size > 64 * 1024**2 or shutil.disk_usage(target).free < size + 16 * 1024**2:
+    raise RuntimeError("Insufficient durable space or report bundle exceeds 64 MiB")
+hashes = {}
+for name, path in files:
+    destination = target / name
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    temporary = destination.with_suffix(destination.suffix + ".tmp")
+    shutil.copyfile(path, temporary)
+    temporary.replace(destination)
+    hashes[name] = hashlib.sha256(destination.read_bytes()).hexdigest()
+for path in sorted((target / "checkpoints").rglob("*.pt")):
+    hashes[str(path.relative_to(target))] = hashlib.sha256(path.read_bytes()).hexdigest()
+manifest = target / "artifact-manifest.json"
+temporary = manifest.with_suffix(".tmp")
+temporary.write_text(json.dumps({"sha256": hashes, "scope": "durable reports and completed checkpoints"}, indent=2) + "\n")
+temporary.replace(manifest)
+PY
+}
+board_finish() {
+  local board_code=$?
+  trap - EXIT TERM INT
+  if [[ "$board_state" == running ]]; then board_state=failed; fi
+  board_status "$board_code" || board_code=1
+  if ! board_archive_reports; then
+    board_code=1
+    board_state=artifact_archive_failed
+    board_step=archive
+    board_status "$board_code" || true
+  fi
+  printf 'State %s; scratch %s; durable %s\n' "$board_state" "$board_run" "$board_durable"
+  exit "$board_code"
+}
+trap board_finish EXIT
+trap 'board_state=interrupted; exit 143' TERM
+trap 'board_state=interrupted; exit 130' INT
+board_status 0
+hostname
+if command -v sh_quota >/dev/null; then sh_quota; fi
+
+board_step=source_verification
+board_status 0
+python3 - "$board_archive" "$board_sha" "$board_source" "$board_run" "${BASH_SOURCE[0]}" <<'PY'
+import hashlib, json, pathlib, re, shutil, sys, tarfile
+archive, expected_sha, directory, run, batch = sys.argv[1:]
+source = pathlib.Path(directory)
+if hashlib.sha256(pathlib.Path(archive).read_bytes()).hexdigest() != expected_sha:
+    raise ValueError("Source archive changed before extraction")
+seen = set()
+with tarfile.open(archive, "r:gz") as tar:
+    for member in tar.getmembers():
+        name = member.name
+        while name.startswith("./"):
+            name = name[2:]
+        if not name and member.isdir():
+            continue
+        path = pathlib.PurePosixPath(name)
+        if (not path.parts or path.is_absolute() or ".." in path.parts or "\\" in name
+                or path.as_posix() != name.rstrip("/") or name in seen
+                or not (member.isfile() or member.isdir())):
+            raise ValueError("Unsafe or duplicate archive member: " + member.name)
+        seen.add(name)
+        destination = source / path
+        if member.isdir():
+            destination.mkdir(parents=True, exist_ok=True)
+        else:
+            destination.parent.mkdir(parents=True, exist_ok=True)
+            with tar.extractfile(member) as reader, destination.open("xb") as writer:
+                shutil.copyfileobj(reader, writer)
+def unique_keys(pairs):
+    result = {}
+    for key, value in pairs:
+        if key in result:
+            raise ValueError("Duplicate manifest key: " + key)
+        result[key] = value
+    return result
+manifest = source / "source-manifest.json"
+record = json.loads(manifest.read_bytes(), object_pairs_hook=unique_keys)
+hashes = record.get("sha256")
+if not isinstance(hashes, dict) or not hashes:
+    raise ValueError("Source manifest requires a nonempty sha256 mapping")
+actual = {str(p.relative_to(source)) for p in source.rglob("*") if p.is_file()} - {"source-manifest.json"}
+if actual != set(hashes):
+    raise ValueError("Manifest must cover every extracted source file exactly")
+for name, expected in hashes.items():
+    relative = pathlib.PurePosixPath(name)
+    if relative.is_absolute() or ".." in relative.parts or relative.as_posix() != name or "\\" in name:
+        raise ValueError("Noncanonical manifest path")
+    if not isinstance(expected, str) or not re.fullmatch(r"[0-9a-f]{64}", expected):
+        raise ValueError("Invalid source digest")
+    if hashlib.sha256((source / relative).read_bytes()).hexdigest() != expected:
+        raise ValueError("Source digest mismatch: " + name)
+required = {"skateboard/tools/train_board_mount.py", "skateboard/tools/mount_audit.py",
+            "skateboard/sherlock/board_mount.sbatch", "skateboard/sherlock/submit_board_mount.sh",
+            "skateboard/policies/split_steer_v6_max0.3_policy.json"}
+if not required <= actual:
+    raise ValueError("Missing required source entrypoints or rider policy")
+if (source / "skateboard/sherlock/board_mount.sbatch").read_bytes() != pathlib.Path(batch).read_bytes():
+    raise ValueError("Submitted batch script differs from the immutable source archive")
+shutil.copyfile(manifest, pathlib.Path(run, "source-manifest.json"))
+pathlib.Path(run, "bootstrap.json").write_text(json.dumps({
+    "source_archive": archive, "source_archive_sha256": expected_sha,
+    "verified_source_files": len(hashes), "staging": "allocated node-local scratch",
+    "source_manifest_sha256": hashlib.sha256(manifest.read_bytes()).hexdigest(),
+}, indent=2) + "\n")
+PY
+board_container=(apptainer exec --nv --cleanenv
+  --bind "$board_local:$board_local:rw" --bind "$board_source:$board_source:ro"
+  --bind "$board_environment:$board_environment:ro" --bind "$board_run:$board_run:rw"
+  --bind "$board_durable:$board_durable:rw")
+if [[ -n "$board_checkpoint" ]]; then board_container+=(--bind "$(dirname "$board_checkpoint"):$(dirname "$board_checkpoint"):ro"); fi
+board_container+=("$board_image" env "PYTHONPATH=$board_source/src:$board_source"
+  PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 "SLURM_JOB_ID=$SLURM_JOB_ID"
+  "CUDA_VISIBLE_DEVICES=$CUDA_VISIBLE_DEVICES" GIT_PYTHON_REFRESH=quiet WANDB_MODE=offline MUJOCO_GL=egl
+  "OMP_NUM_THREADS=${SLURM_CPUS_PER_TASK:-4}" "OPENBLAS_NUM_THREADS=${SLURM_CPUS_PER_TASK:-4}"
+  "MKL_NUM_THREADS=${SLURM_CPUS_PER_TASK:-4}" "XDG_CACHE_HOME=$board_local/cache" "TMPDIR=$board_local/tmp"
+  "$board_environment/bin/python")
+cd "$board_source"
+board_step=gpu_preflight
+board_status 0
+"${board_container[@]}" - "$board_run/runtime.json" <<'PY'
+import importlib.metadata, json, os, pathlib, sys, torch, warp as wp
+assert torch.cuda.is_available(), "No CUDA device"
+wp.init()
+assert wp.get_cuda_device_count() > 0, "No Warp CUDA device"
+print("GPU:", torch.cuda.get_device_name(0))
+versions = {package: importlib.metadata.version(package)
+    for package in ("torch", "mujoco", "mujoco-warp", "warp-lang", "rsl-rl-lib")}
+print(versions)
+pathlib.Path(sys.argv[1]).write_text(json.dumps(dict(versions=versions,
+    gpu=torch.cuda.get_device_name(0), torch_cuda=torch.version.cuda,
+    cuda_visible_devices=os.environ.get("CUDA_VISIBLE_DEVICES")), indent=2) + "\n")
+PY
+board_train=("${board_container[@]}" -m skateboard.tools.train_board_mount)
+board_step=smoke_test
+board_status 0
+"${board_train[@]}" --stage "$board_stage" --iterations 1 --num-envs 4 --seed "$board_seed" \
+  --device cuda:0 --output-dir "$board_run/smoke" --smoke-test
+board_step=input_export
+board_status 0
+if [[ -n "$board_checkpoint" ]]; then
+  board_input_checkpoint=$board_checkpoint
+  board_input_policy=$board_run/input_policy.json
+  "${board_container[@]}" -m mjlab.scripts.export_pupper_policy "$board_task" \
+    --checkpoint-file "$board_checkpoint" --output "$board_input_policy" --device cuda:0
+else
+  "${board_train[@]}" --stage "$board_stage" --iterations 1 --num-envs 4 --seed "$board_seed" \
+    --device cuda:0 --output-dir "$board_run/baseline" --initialize-only \
+    --checkpoint-archive-dir "$board_durable/checkpoints/baseline"
+  board_input_checkpoint=$board_run/baseline/model_0.pt
+  board_input_policy=$board_run/baseline/policy.json
+fi
+python3 - "$board_input_checkpoint" "$board_input_policy" "$board_checkpoint_sha" "$board_run/input_policy_provenance.json" <<'PY'
+import hashlib, json, pathlib, sys
+checkpoint, policy, expected, output = sys.argv[1:]
+checkpoint_sha = hashlib.sha256(pathlib.Path(checkpoint).read_bytes()).hexdigest()
+if expected and checkpoint_sha != expected:
+    raise ValueError("Input checkpoint changed during export")
+policy_bytes = pathlib.Path(policy).read_bytes()
+if not isinstance(json.loads(policy_bytes), dict):
+    raise ValueError("Exported policy must be a JSON object")
+pathlib.Path(output).write_text(json.dumps(dict(checkpoint=checkpoint, checkpoint_sha256=checkpoint_sha,
+    policy=policy, policy_sha256=hashlib.sha256(policy_bytes).hexdigest(), audit_backend="exported_json"), indent=2) + "\n")
+PY
+board_audit() {
+  local board_policy=$1 board_report=$2 board_trials=$3 board_nominal=$4 board_exit=0
+  local board_args=(--stage "$board_audit_stage" --policy "$board_policy" --output "$board_report"
+    --num-envs "$board_trials" --seed "$board_seed" --device cuda:0 --criterion physical
+    --rider-policy "$board_source/skateboard/policies/split_steer_v6_max0.3_policy.json")
+  if [[ "$board_nominal" == 1 ]]; then board_args+=(--nominal); fi
+  "${board_container[@]}" -m skateboard.tools.mount_audit "${board_args[@]}" || board_exit=$?
+  python3 - "$board_report" "$board_policy" "$board_audit_stage" "$board_task" \
+    "$board_seed" "$board_trials" "$board_nominal" "$board_exit" <<'PY'
+import json, pathlib, sys
+path, policy, stage, task, seed, trials, nominal, code = sys.argv[1:]
+report = json.loads(pathlib.Path(path).read_text())
+metrics = report.get("metrics", {})
+verdict = metrics.get("physical_verdict")
+if not (int(code) in (0, 1) and verdict in ("PASS", "FAIL")
+    and int(code) == (0 if verdict == "PASS" else 1)
+    and report.get("stage") == stage and report.get("task") == task
+    and report.get("criterion") == "physical" and metrics.get("criterion") == "physical"
+    and metrics.get("verdict") == verdict and report.get("seed") == int(seed)
+    and metrics.get("num_trials") == int(trials)
+    and pathlib.Path(report.get("policy", "")).resolve() == pathlib.Path(policy).resolve()
+    and report.get("entry_protocol", {}).get("nominal") is (nominal == "1")):
+    raise RuntimeError("Audit execution failed or report is incomplete/mismatched")
+print(pathlib.Path(path).name + ": " + verdict)
+PY
+}
+board_step=input_audits
+board_status 0
+board_audit "$board_input_policy" "$board_run/input_audit.json" 64 0
+board_audit "$board_input_policy" "$board_run/input_nominal_audit.json" 1 1
+# Record both baseline files and verify neither changed before training.
+python3 - "$board_run/input_policy_provenance.json" <<'PY'
+import hashlib, json, pathlib, sys
+record = json.loads(pathlib.Path(sys.argv[1]).read_text())
+for key in ("checkpoint", "policy"):
+    if hashlib.sha256(pathlib.Path(record[key]).read_bytes()).hexdigest() != record[key + "_sha256"]:
+        raise ValueError("Audited input changed before training: " + key)
+PY
+board_archive_reports
+board_step=training
+board_status 0
+board_train_args=(--stage "$board_stage" --iterations "$board_iterations" --num-envs "$board_envs"
+  --seed "$board_seed" --device cuda:0 --output-dir "$board_run/train" --checkpoint "$board_input_checkpoint"
+  --save-interval "$board_save" --checkpoint-archive-dir "$board_durable/checkpoints")
+if [[ -n "$board_easier" ]]; then board_train_args+=(--easier-start-fraction "$board_easier"); fi
+"${board_train[@]}" "${board_train_args[@]}"
+python3 - "$board_run/train" "$board_durable/checkpoints" "$board_run/checkpoint_provenance.json" <<'PY'
+import hashlib, json, pathlib, re, sys
+training, durable, output = map(pathlib.Path, sys.argv[1:])
+record = json.loads((training / "run.json").read_text())
+checkpoint = pathlib.Path(record["checkpoint_output"])
+if (not checkpoint.is_absolute() or checkpoint.resolve().parent != training.resolve()
+        or not re.fullmatch(r"model_[0-9]+\.pt", checkpoint.name)):
+    raise ValueError("Final checkpoint must be an absolute train/model_N.pt path")
+digest = hashlib.sha256(checkpoint.read_bytes()).hexdigest()
+saved = durable / checkpoint.name
+if hashlib.sha256(saved.read_bytes()).hexdigest() != digest:
+    raise ValueError("Final durable checkpoint does not match the training output")
+output.write_text(json.dumps(dict(checkpoint=str(checkpoint), durable_checkpoint=str(saved),
+    sha256=digest), indent=2) + "\n")
+PY
+board_train_complete=1
+board_step=final_audits
+board_status 0
+board_audit "$board_run/train/policy.json" "$board_run/audit.json" 64 0
+board_audit "$board_run/train/policy.json" "$board_run/nominal_audit.json" 1 1
+board_audits_complete=1
+board_step=stage_gate
+board_status 0
+python3 - "$board_run" "$board_stage" <<'PY'
+import json, math, pathlib, sys
+run = pathlib.Path(sys.argv[1])
+random = json.loads((run / "audit.json").read_text())["metrics"]
+nominal = json.loads((run / "nominal_audit.json").read_text())["metrics"]
+count = random.get("strict_physical_accepted_trials")
+limits = random.get("joint_limit_trials")
+saturation = random.get("torque_saturated_fraction_per_trial")
+if (type(count) is not int or not 0 <= count <= 64 or type(limits) is not int or not 0 <= limits <= 64
+    or not isinstance(saturation, list) or len(saturation) != 64
+    or any(type(v) not in (int, float) or not math.isfinite(v) or not 0 <= v <= 1 for v in saturation)):
+    raise ValueError("Missing/invalid strict per-trial stage-gate diagnostics")
+if (random["physical_verdict"] == "PASS") != (count == 64 and limits == 0 and max(saturation) <= 0.05):
+    raise ValueError("Physical verdict contradicts strict stage-gate diagnostics")
+passed = count >= 58 and limits == 0 and max(saturation) <= 0.05 and nominal["physical_verdict"] == "PASS"
+record = dict(stage=sys.argv[2], diagnostic_gate_passed=passed, strict_physical_accepted_trials=count,
+    required_strict_trials=58, num_trials=64, joint_limit_trials=limits,
+    max_torque_saturated_fraction=max(saturation), nominal_physical_verdict=nominal["physical_verdict"],
+    random_physical_verdict=random["physical_verdict"], qualified=False, automatic_advancement=False,
+    scope="Single-stage development diagnostic; owner review required, no full-mount/handoff/hardware qualification")
+(run / "stage_gate.json").write_text(json.dumps(record, indent=2) + "\n")
+PY
+board_state=trained_audited
+board_step=complete
+# Keep strict physical audit failures visible even when the >=58/64 curriculum
+# diagnostic is satisfied. The owner, not shell control flow, selects advancement.
+python3 - "$board_run/audit.json" "$board_run/nominal_audit.json" <<'PY'
+import json, pathlib, sys
+sys.exit(0 if all(json.loads(pathlib.Path(p).read_text())["metrics"]["physical_verdict"] == "PASS" for p in sys.argv[1:]) else 1)
+PY

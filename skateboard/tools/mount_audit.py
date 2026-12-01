@@ -11,7 +11,7 @@ manual reset, and later episodes never enter the statistics. This evaluates the
 selected curriculum stage; a settle-stage pass is not evidence of floor-to-deck
 mounting.
 
-The deploy readiness proxy uses only body tilt, angular velocity, joint velocity
+The legacy deploy readiness proxy uses only body tilt, angular velocity, joint velocity
 and distance from the frozen rider's default pose. It has a 1 s dwell and cannot
 prove deck contact. False readiness is measured against the simulator's actual
 stable goal. Fresh IMU and joystick data are additional hardware requirements,
@@ -26,6 +26,8 @@ only; it does not exclude joint-limit or torque-saturation violations. The
 strict_physical_accepted_trials count additionally requires no joint-limit
 crossing and a torque-saturated sample fraction <= 5% in each first episode.
 Per-trial flags expose the overlap between retention and these safety checks.
+Contract 4 additionally gates readiness on both deck and both floor supports;
+these are simulator measurements, not a qualified hardware support estimator.
 
 --nominal removes startup physical randomization and placement noise while
 preserving actor noise and IMU latency. --home-hold-seconds 1 holds HOME before
@@ -37,6 +39,11 @@ controller's startup/fade sequence. Policy time still runs from zero to 15 s.
 action task. Its reference clock starts at policy activation and remains paused
 during a HOME hold. A zero residual replays the scripted teacher; an audit pass
 alone does not establish that the residual actor has learned a mounting skill.
+
+The board-* stages use the separately versioned board-aware feedback policy.
+Only board-floor-free evaluates a complete mount with a freely moving board.
+Fixed-board and partial-start results are curriculum diagnostics. Each board
+audit uses one declared starting stage, with no easier-start training mixture.
 """
 
 from __future__ import annotations
@@ -57,12 +64,24 @@ TASKS = {
   "one-foot": "Mjlab-SkateSplit-MountOneFoot-Pupper-v3",
   "mount": "Mjlab-SkateSplit-Mount-Pupper-v3",
   "mount-reference": "Mjlab-SkateSplit-MountReference-Pupper-v3",
+  "board-settle-fixed": "Mjlab-SkateSplit-MountBoardSettle-Pupper-v3",
+  "board-one-foot-fixed": "Mjlab-SkateSplit-MountBoardOneFoot-Pupper-v3",
+  "board-floor-fixed": "Mjlab-SkateSplit-MountBoardFixed-Pupper-v3",
+  "board-floor-free": "Mjlab-SkateSplit-MountBoard-Pupper-v3",
+}
+BOARD_AUDIT_STAGES = {
+  TASKS["board-settle-fixed"]: "settle_fixed",
+  TASKS["board-one-foot-fixed"]: "one_foot_fixed",
+  TASKS["board-floor-fixed"]: "floor_fixed",
+  TASKS["board-floor-free"]: "floor_free",
 }
 DEFAULT_RIDER = (
   Path(__file__).resolve().parents[1] / "policies" / "split_steer_v6_max0.3_policy.json"
 )
 TIMEOUT_S = 15.0
 GUARD_DWELL_S = 1.0
+LEGACY_GUARD_PROFILE = "proprioceptive_v1"
+BOARD_GUARD_PROFILE = "board_aware_support_v1"
 GUARD_LIMITS = {
   "body_tilt": 0.35,
   "angular_speed": 0.5,
@@ -84,6 +103,26 @@ def readiness_proxy(
       np.isfinite(value) & (np.abs(value) <= limit)
       for value, limit in zip(values, GUARD_LIMITS.values(), strict=True)
     ]
+  )
+
+
+def board_readiness_proxy(
+  proprioceptive_ready: np.ndarray,
+  deck_contacts: np.ndarray,
+  ground_contacts: np.ndarray,
+) -> np.ndarray:
+  """Contract 4 additionally requires all four intended support measurements.
+
+  This still does not imply the complete physical goal (including alignment,
+  board speed and retention), which is independently measured by the audit.
+  """
+  n = len(proprioceptive_ready)
+  if deck_contacts.shape != (n, 2) or ground_contacts.shape != (n, 2):
+    raise ValueError("Board readiness requires front/back deck and floor support")
+  return (
+    np.asarray(proprioceptive_ready, dtype=bool)
+    & np.all(np.asarray(deck_contacts) == 1, axis=1)
+    & np.all(np.asarray(ground_contacts) == 1, axis=1)
   )
 
 
@@ -378,9 +417,65 @@ def configure_entry(cfg: Any, *, nominal: bool = False) -> None:
     cfg.events = {
       name: term for name, term in cfg.events.items() if term.mode != "startup"
     }
-    cfg.events["reset_mount"].params.update(
+    reset_name = (
+      "reset_board_mount" if "reset_board_mount" in cfg.events else "reset_mount"
+    )
+    cfg.events[reset_name].params.update(
       xy_noise=0.0, yaw_noise=0.0, relative_yaw_noise=0.0
     )
+
+
+def board_audit_context(
+  task: str, cfg: Any, board: Any | None = None
+) -> dict[str, Any] | None:
+  """Validate the evaluated stage independently of a checkpoint's training stage.
+
+  A trained checkpoint may genuinely generalize to a later starting stage. Its
+  provenance must not silently choose the evaluator's reset distribution or
+  board constraint. Every audit uses the named stage without training mixtures.
+  """
+  if task not in BOARD_AUDIT_STAGES:
+    return None
+  from mjlab.tasks.pupper_skate.mdp.mount_curriculum import (
+    get_board_mount_stage,
+    reset_board_mount_layout,
+  )
+
+  stage = get_board_mount_stage(BOARD_AUDIT_STAGES[task])
+  reset = cfg.events["reset_mount"]
+  params = reset.params
+  if (
+    reset.func is not reset_board_mount_layout
+    or params.get("curriculum_stage") != stage.name
+  ):
+    raise ValueError("Board audit task and actual reset stage disagree")
+  fraction = params.get("easier_start_fraction", 0.0)
+  if type(fraction) not in (int, float) or not math.isfinite(fraction) or fraction != 0:
+    raise ValueError("Board audit cannot include an easier-start training mixture")
+  if board is not None:
+    if board.is_fixed_base != stage.fixed_board:
+      raise ValueError("Board audit stage and actual root constraint disagree")
+    if stage.fixed_board and not board.is_mocap:
+      raise ValueError("Fixed-board audit requires its declared resettable mocap root")
+  full_mount = stage.full_floor_start and not stage.fixed_board
+  actor = cfg.observations["actor"].terms["policy"]
+  return {
+    "evaluated_stage": stage.name,
+    "reset_pose_stage": stage.reset_stage,
+    "board_root_fixed": stage.fixed_board,
+    "root_constraint_verified_in_runtime": board is not None,
+    "full_floor_start": stage.full_floor_start,
+    "full_floor_free_board": full_mount,
+    "easier_start_fraction": 0.0,
+    "actor_observation_noise_enabled": actor.params.get("add_noise", True),
+    "readiness_guard_profile": BOARD_GUARD_PROFILE,
+    "measurement_source": "simulated deck-body pose, kinematics and geometry-qualified support",
+    "scope": (
+      "full-floor mount with free board; controller handoff not evaluated"
+      if full_mount
+      else "curriculum-stage diagnostic; not free-board full-floor qualification"
+    ),
+  }
 
 
 def entry_protocol(nominal: bool, home_hold_seconds: float) -> dict[str, Any]:
@@ -419,6 +514,18 @@ def _mount_reference_action(raw: Any) -> Any | None:
 
   action = get_term("joint_pos")
   return action if isinstance(action, MountReferenceAction) else None
+
+
+def _board_aware_action(raw: Any) -> Any | None:
+  """Identify the new action without treating a metadata label as proof."""
+  manager = getattr(raw, "action_manager", None)
+  get_term = getattr(manager, "get_term", None)
+  if get_term is None:
+    return None
+  from mjlab.tasks.pupper_skate.mdp.mount_board_aware import BoardAwareMountAction
+
+  action = get_term("joint_pos")
+  return action if isinstance(action, BoardAwareMountAction) else None
 
 
 def reference_clock_state(raw: Any) -> dict[str, Any] | None:
@@ -547,44 +654,74 @@ def hold_home_before_policy(
   raw.observation_manager.reset()
   observed = raw.observation_manager.compute(update_history=True)
   actor = observed["actor"]
-  if not isinstance(actor, torch.Tensor) or actor.shape != (raw.num_envs, 48 * 20):
-    raise RuntimeError("HOME activation needs the measured 48 x 20 actor history")
-  frames = array(actor).reshape(raw.num_envs, 20, 48)
-  repeated = np.array_equal(frames, np.repeat(frames[:, -1:, :], 20, axis=1))
+  board_aware = _board_aware_action(raw) is not None
+  if board_aware:
+    from mjlab.tasks.pupper_skate.mdp.mount_board_aware import (
+      BOARD_AWARE_FRAME_DIM,
+      BOARD_AWARE_HISTORY,
+    )
+
+    frame, history = BOARD_AWARE_FRAME_DIM, BOARD_AWARE_HISTORY
+  else:
+    frame, history = 48, 20
+  if not isinstance(actor, torch.Tensor) or actor.shape != (
+    raw.num_envs,
+    frame * history,
+  ):
+    raise RuntimeError(
+      f"HOME activation needs the measured {frame} x {history} actor history"
+    )
+  frames = array(actor).reshape(raw.num_envs, history, frame)
+  repeated = np.array_equal(frames, np.repeat(frames[:, -1:, :], history, axis=1))
   nonzero = np.any(frames != 0, axis=(1, 2))
   if not np.isfinite(frames).all() or not nonzero.all() or not repeated:
     raise RuntimeError(
       "HOME activation history must repeat a finite, nonzero measured frame"
     )
+  history_seed = {
+    "protocol": "observation_manager.reset then compute(update_history=True), without a physics or actuator reset",
+    "observation_sampling": "one additional noisy measurement advances the existing IMU observation buffer at unchanged physics time, matching the corrected-entry diagnostic",
+    "all20frames_repeat": repeated,
+    "all_zero": False,
+    "measured_frame": frames[:, -1].tolist(),
+    "actor_history_sha256": hashlib.sha256(frames.tobytes()).hexdigest(),
+    "common_step_counter": int(raw.common_step_counter),
+  }
+  if board_aware:
+    history_seed.pop("all20frames_repeat")
+    history_seed.update(
+      all_frames_repeat=repeated,
+      history_length=history,
+      frame_size=frame,
+      frame_order="oldest_first",
+      observation_sampling=(
+        "one additional board-aware measurement at unchanged physics time; "
+        "existing sensor and actuator prehistory retained"
+      ),
+    )
   info.update(
     status="completed",
     completed=True,
-    history_seed={
-      "protocol": "observation_manager.reset then compute(update_history=True), without a physics or actuator reset",
-      "observation_sampling": "one additional noisy measurement advances the existing IMU observation buffer at unchanged physics time, matching the corrected-entry diagnostic",
-      "all20frames_repeat": repeated,
-      "all_zero": False,
-      "measured_frame": frames[:, -1].tolist(),
-      "actor_history_sha256": hashlib.sha256(frames.tobytes()).hexdigest(),
-      "common_step_counter": int(raw.common_step_counter),
-    },
+    history_seed=history_seed,
   )
   return info, failed
 
 
 def reset_finished_envs(raw: Any, env_ids: Any) -> None:
-  """Reset ended worlds without advancing live trials' observation histories.
+  """Reset ended worlds without advancing live trials' observation or motor history.
 
   ManagerBasedRlEnv.reset computes observations for the entire batch, even for
   a partial reset. That inserts a duplicate frame and IMU latency sample into
   still-running trials. Mirror its reset operations here but leave observations
   alone: the caller retains the live trials' current observations, and the next
-  normal physics step computes the next frame. Ended worlds are never scored
-  again. This deliberately relies on mjlab's internal reset API.
+  normal physics step computes the next frame. Also omit the public reset's
+  all-world actuator write: it appends to every motor-delay queue even without a
+  physics step. Reset events already write selected states into simulation; the
+  next ordinary step writes fresh controls before integrating. Ended worlds are
+  never scored again. This deliberately relies on mjlab's internal reset API.
   """
   raw.extras["log"] = {}
   raw._reset_idx(env_ids)
-  raw.scene.write_data_to_sim()
   raw.sim.forward()
   raw.command_manager.compute(dt=0.0)
   raw.sim.sense()
@@ -668,8 +805,71 @@ def validate_mount_export(policy: dict[str, Any], raw: Any) -> None:
   )
   reference_action = _mount_reference_action(raw)
   reference_contract = reference_action is not None
+  board_aware_contract = _board_aware_action(raw) is not None
   expected_components = GAIT_OBS_COMPONENTS
-  if reference_contract:
+  frame = GAIT_SINGLE_OBS_DIM
+  frame_order = "newest_first"
+  contract_version = 3 if reference_contract else CONTRACT_VERSION
+  if board_aware_contract:
+    from mjlab.tasks.pupper_skate.board_aware_export import board_aware_export_metadata
+    from mjlab.tasks.pupper_skate.mdp.mount_board_aware import (
+      BOARD_AWARE_FRAME_DIM,
+      BOARD_AWARE_HISTORY,
+      BOARD_AWARE_OBS_COMPONENTS,
+      mount_board_aware_actor_obs,
+      validate_board_aware_mount_metadata,
+    )
+
+    term = raw.observation_manager.get_term_cfg("actor", "policy")
+    require(
+      term.func is mount_board_aware_actor_obs
+      and term.params.get("board_aware_mount", True) is True,
+      "board-aware actor",
+    )
+    require(term.history_length == BOARD_AWARE_HISTORY, "board-aware history")
+    require(
+      "gait_reference" not in policy and "mount_reference" not in policy,
+      "reference family",
+    )
+    try:
+      live_metadata = board_aware_export_metadata(raw)
+      validate_board_aware_mount_metadata(policy.get("board_aware_mount"))
+    except ValueError as error:
+      raise ValueError(
+        "policy board-aware live interface differs from the mounting audit contract"
+      ) from error
+    require(live_metadata is not None, "board-aware live interface")
+    require(
+      canonical_match(policy.get("board_aware_mount"), live_metadata),
+      "board_aware_mount",
+    )
+    skill = policy.get("mount_skill")
+    require(
+      isinstance(skill, dict)
+      and type(skill.get("schema_version")) is int
+      and skill["schema_version"] == 3
+      and skill.get("stage") in BOARD_AUDIT_STAGES.values(),
+      "mount_skill",
+    )
+    from mjlab.tasks.pupper_skate.mdp.mount_curriculum import get_board_mount_stage
+
+    assert isinstance(skill, dict)
+    source_stage = get_board_mount_stage(skill["stage"])
+    require(
+      skill.get("full_floor_start") is source_stage.full_floor_start
+      and skill.get("fixed_board") is source_stage.fixed_board
+      and skill.get("hardware_qualified") is False
+      and skill.get("entry")
+      == (
+        "manually_aligned_floor_stand"
+        if source_stage.full_floor_start
+        else "curriculum_partial_start"
+      ),
+      "mount_skill source-stage metadata",
+    )
+    expected_components = BOARD_AWARE_OBS_COMPONENTS
+    frame, frame_order, contract_version = BOARD_AWARE_FRAME_DIM, "oldest_first", 4
+  elif reference_contract:
     from mjlab.tasks.pupper_skate.mdp.mount_reference import (
       mount_reference_actor_obs,
       mount_reference_metadata,
@@ -684,6 +884,7 @@ def validate_mount_export(policy: dict[str, Any], raw: Any) -> None:
     )
     expected_components = BASE_OBS_COMPONENTS + (("mount_reference", len(JOINT_NAMES)),)
     require("gait_reference" not in policy, "reference family")
+    require("board_aware_mount" not in policy, "reference family")
     reference_metadata = mount_reference_metadata(raw)
     require(
       canonical_match(policy.get("mount_reference"), reference_metadata),
@@ -705,6 +906,7 @@ def validate_mount_export(policy: dict[str, Any], raw: Any) -> None:
   else:
     require(gait_frame_kind(raw) == "zeroref", "zero-reference actor")
     require("mount_reference" not in policy, "reference family")
+    require("board_aware_mount" not in policy, "reference family")
     if "mount_skill" in policy:
       skill = policy["mount_skill"]
       require(
@@ -713,18 +915,20 @@ def validate_mount_export(policy: dict[str, Any], raw: Any) -> None:
         and skill["schema_version"] == 1,
         "mount_skill",
       )
-  frame = GAIT_SINGLE_OBS_DIM
   history = raw.observation_manager.get_term_cfg("actor", "policy").history_length
   require(
     raw.observation_manager.group_obs_dim["actor"] == (history * frame,), "actor shape"
   )
   require(
     type(policy.get("contract_version")) is int
-    and policy["contract_version"] == (3 if reference_contract else CONTRACT_VERSION),
+    and policy["contract_version"] == contract_version,
     "contract_version",
   )
   require(policy.get("use_imu") is True, "use_imu")
-  require(policy.get("control_orientation") is True, "control_orientation")
+  require(
+    policy.get("control_orientation") is (not board_aware_contract),
+    "control_orientation",
+  )
   require(
     type(policy.get("observation_history")) is int
     and policy["observation_history"] == history,
@@ -735,14 +939,21 @@ def validate_mount_export(policy: dict[str, Any], raw: Any) -> None:
     and policy["single_observation_size"] == frame,
     "single_observation_size",
   )
-  require(policy.get("in_shape") == [None, history * frame], "in_shape")
   require(
-    policy.get("obs_spec")
-    == {
-      "frame_order": "newest_first",
-      "history": history,
-      "components": [{"name": n, "size": s} for n, s in expected_components],
-    },
+    canonical_match(policy.get("in_shape"), [None, history * frame])
+    if board_aware_contract
+    else policy.get("in_shape") == [None, history * frame],
+    "in_shape",
+  )
+  expected_spec = {
+    "frame_order": frame_order,
+    "history": history,
+    "components": [{"name": n, "size": s} for n, s in expected_components],
+  }
+  require(
+    canonical_match(policy.get("obs_spec"), expected_spec)
+    if board_aware_contract
+    else policy.get("obs_spec") == expected_spec,
     "obs_spec",
   )
   require(
@@ -754,7 +965,7 @@ def validate_mount_export(policy: dict[str, Any], raw: Any) -> None:
   match(policy.get("default_joint_pos"), default, "default_joint_pos")
   scale = np.broadcast_to(snapshot(action.scale), (raw.num_envs, len(JOINT_NAMES)))
   match(policy.get("action_scale"), scale[0], "action_scale", scalar=True)
-  if reference_contract:
+  if reference_contract or board_aware_contract:
     require(bool(np.all(np.asarray(policy["action_scale"]) == 0.75)), "action_scale")
   require(bool(np.allclose(scale, scale[0], rtol=0, atol=0)), "per-world action_scale")
   match(
@@ -775,6 +986,11 @@ def validate_mount_export(policy: dict[str, Any], raw: Any) -> None:
     require(np.asarray(policy.get(key)).shape == (), key)
     match(policy.get(key), nominal, key, scalar=True)
 
+  if board_aware_contract:
+    # This actor has no command or desired-orientation slots. The exact board
+    # metadata above binds all input features and direct joint-target semantics.
+    return
+
   clips = policy.get("command_clip", {})
   require(isinstance(clips, dict) and set(clips) == {"vx", "vy", "wz"}, "command_clip")
   for axis in ("vx", "vy", "wz"):
@@ -793,7 +1009,7 @@ def validate_mount_export(policy: dict[str, Any], raw: Any) -> None:
         type(hold[key]) in (int, float) and math.isfinite(hold[key]) and hold[key] >= 0,
         f"heading_hold.{key}",
       )
-  if reference_contract:
+  if reference_contract or board_aware_contract:
     return
   gait = policy.get("gait_reference", {})
   require(isinstance(gait, dict), "gait_reference")
@@ -827,6 +1043,19 @@ def validate_mount_export(policy: dict[str, Any], raw: Any) -> None:
       )
 
 
+def exported_actor_input(exported: dict[str, Any], actor: Any) -> np.ndarray:
+  """Apply the validated family's history convention before JSON inference."""
+  from mjlab.tasks.pupper.export import to_robot_order
+
+  if exported["contract_version"] == 4:
+    return (
+      actor.detach().cpu().numpy() if hasattr(actor, "detach") else np.asarray(actor)
+    )
+  return to_robot_order(
+    actor, exported["observation_history"], exported["single_observation_size"]
+  )
+
+
 def _load_policy(
   task: str, path: Path, num_envs: int, seed: int, device: str, *, nominal: bool = False
 ):
@@ -838,25 +1067,27 @@ def _load_policy(
   import mjlab.tasks  # noqa: F401
   from mjlab.envs import ManagerBasedRlEnv
   from mjlab.rl import MjlabOnPolicyRunner, RslRlVecEnvWrapper
-  from mjlab.tasks.pupper.export import json_forward, to_robot_order
+  from mjlab.tasks.pupper.export import json_forward
   from mjlab.tasks.registry import load_env_cfg, load_rl_cfg, load_runner_cls
 
   cfg = load_env_cfg(task, play=True)
   cfg.scene.num_envs, cfg.seed = num_envs, seed
+  board_audit_context(task, cfg)
   goal_dwell = configure_audit(cfg)
   configure_entry(cfg, nominal=nominal)
   agent_cfg = load_rl_cfg(task)
   raw = ManagerBasedRlEnv(cfg=cfg, device=device)
   env = RslRlVecEnvWrapper(raw, clip_actions=agent_cfg.clip_actions)
   try:
+    board_audit_context(task, cfg, raw.scene["board"])
     if path.suffix == ".json":
       exported = json.loads(path.read_text())
       validate_mount_export(exported, raw)
-      history = exported["observation_history"]
-      frame = exported["single_observation_size"]
+      if task in BOARD_AUDIT_STAGES:
+        raw.extras["mount_audit_policy_source_stage"] = exported["mount_skill"]["stage"]
 
       def policy(obs):
-        x = to_robot_order(obs["actor"], history, frame)
+        x = exported_actor_input(exported, obs["actor"])
         return torch.as_tensor(
           json_forward(exported, x), device=device, dtype=torch.float32
         )
@@ -866,6 +1097,16 @@ def _load_policy(
       runner = runner_cls(env, asdict(agent_cfg), device=device)
       runner.load(str(path), load_cfg={"actor": True}, strict=True, map_location=device)
       policy = runner.get_inference_policy(device=device)
+      if task in BOARD_AUDIT_STAGES:
+        from mjlab.tasks.pupper_skate.board_aware_rl import (
+          BoardAwareMountOnPolicyRunner,
+        )
+
+        if not isinstance(runner, BoardAwareMountOnPolicyRunner):
+          raise ValueError(
+            "Board-aware audit requires its registered checkpoint runner"
+          )
+        raw.extras["mount_audit_policy_source_stage"] = runner._board_policy_stage
     return raw, env, policy, goal_dwell
   except BaseException:
     env.close()
@@ -894,6 +1135,8 @@ def run_audit(
   if criterion not in ("physical", "combined"):
     raise ValueError("criterion must be physical or combined")
   protocol = entry_protocol(nominal, home_hold_seconds)
+  if home_hold_seconds and stage in ("board-settle-fixed", "board-one-foot-fixed"):
+    raise ValueError("Board-aware HOME entry diagnostic requires a floor-start stage")
   import torch
 
   from mjlab.asset_zoo.robots.pupper_v3.pupper_constants import (
@@ -917,6 +1160,12 @@ def run_audit(
 
   try:
     robot, board = raw.scene["robot"], raw.scene["board"]
+    board_context = board_audit_context(TASKS[stage], raw.cfg, board)
+    if board_context is not None:
+      board_context["policy_source_stage"] = getattr(raw, "extras", {}).get(
+        "mount_audit_policy_source_stage"
+      )
+      protocol["board_aware_mount"] = board_context
     if tuple(robot.joint_names) != JOINT_NAMES:
       raise ValueError("rider readiness comparison requires the Pupper joint order")
     warm_failed = np.zeros(num_envs, dtype=bool)
@@ -976,6 +1225,12 @@ def run_audit(
           joint_speed,
           np.max(np.abs(q - rider_default), axis=1),
         )
+        if board_context is not None:
+          proxy = board_readiness_proxy(
+            proxy,
+            snapshot(metrics["deck_contacts"]),
+            snapshot(metrics["ground_contacts"]),
+          )
         done_np = snapshot(done).astype(bool)
         # Preserve failures even if a timeout occurs on the same step.
         failure = snapshot(raw.reset_terminated).astype(bool)
@@ -1012,17 +1267,36 @@ def run_audit(
           reset_finished_envs(raw, reset_ids)
     result = stats.summary(criterion)
     result["entry_protocol"] = protocol
-    reset_params = raw.cfg.events["reset_mount"].params
-    result["aligned_start_distribution"] = {
-      name: reset_params[name]
-      for name in (
-        "robot_pos",
-        "board_offset",
-        "xy_noise",
-        "yaw_noise",
-        "relative_yaw_noise",
-      )
+    result["readiness_guard_profile"] = (
+      BOARD_GUARD_PROFILE if board_context is not None else LEGACY_GUARD_PROFILE
+    )
+    result["partial_reset_protocol"] = {
+      "version": 2,
+      "surviving_observation_history_advanced": False,
+      "surviving_actuator_delay_history_advanced": False,
+      "note": "Reset completed worlds without an extra all-world actuator write",
     }
+    reset_params = raw.cfg.events["reset_mount"].params
+    if board_context is None:
+      result["aligned_start_distribution"] = {
+        name: reset_params[name]
+        for name in (
+          "robot_pos",
+          "board_offset",
+          "xy_noise",
+          "yaw_noise",
+          "relative_yaw_noise",
+        )
+      }
+    else:
+      from mjlab.tasks.pupper_skate.mdp.mount_curriculum import (
+        board_mount_start_distribution,
+      )
+
+      result["aligned_start_distribution"] = board_mount_start_distribution(
+        **reset_params
+      )
+      result["board_aware_evaluation"] = board_context
     return result
   finally:
     env.close()
@@ -1089,7 +1363,7 @@ def main(argv: list[str] | None = None) -> int:
     nominal=args.nominal,
     home_hold_seconds=args.home_hold_seconds,
   )
-  report = {
+  report: dict[str, Any] = {
     "task": TASKS[args.stage],
     "stage": args.stage,
     "policy": str(args.policy),
@@ -1116,13 +1390,23 @@ def main(argv: list[str] | None = None) -> int:
     "hardware_readiness": "not_evaluated; fresh IMU and joystick required",
     "metrics": result,
   }
+  if "board_aware_evaluation" in result:
+    report["board_aware_evaluation"] = result["board_aware_evaluation"]
+    report["acceptance"]["scope"] = result["board_aware_evaluation"]["scope"]
+    report["proxy_support_requirement"] = (
+      "both left deck feet and both right floor feet"
+    )
+  report["readiness_guard_profile"] = result.get(
+    "readiness_guard_profile", LEGACY_GUARD_PROFILE
+  )
   args.output.parent.mkdir(parents=True, exist_ok=True)
   args.output.write_text(json.dumps(report, indent=2, allow_nan=False) + "\n")
   print(json.dumps(report, indent=2, allow_nan=False))
   print(
     f"MOUNT AUDIT ({args.criterion}): {result['verdict']}; "
     f"physical {result['physical_verdict']}; guard {result['guard_verdict']}; "
-    f"{result['entry_protocol']['scope']}; rider handoff NOT EVALUATED"
+    f"{result['entry_protocol']['scope']}; {report['acceptance']['scope']}; "
+    "rider handoff NOT EVALUATED"
   )
   return 0 if result["verdict"] == "PASS" else 1
 

@@ -16,6 +16,8 @@ import numpy as np
 import pytest
 import torch
 from rsl_rl.modules import MLP, EmpiricalNormalization
+from test_board_aware_export import _Actor as _BoardActor
+from test_board_aware_export import _env as _board_env
 
 from mjlab.tasks.pupper.export import (
   command_clip_from_env,
@@ -32,6 +34,9 @@ from mjlab.tasks.pupper_gait.export import (
   reference_offset_numpy,
 )
 from mjlab.tasks.pupper_gait.mdp.gait_reference import build_joint_reference_table
+from mjlab.tasks.pupper_skate.board_aware_export import (
+  export_board_aware_policy_from_env,
+)
 from mjlab.tasks.registry import list_tasks, load_env_cfg
 from mjlab.tasks.velocity.mdp.velocity_command import UniformVelocityCommandCfg
 
@@ -281,6 +286,15 @@ SKATE_TASKS = (
   "Mjlab-SkateSplit-MountReference-Pupper-v3",
 )
 
+# Contract 4 has no command/heading inputs. It uses its own exporter rather than
+# the legacy gait helper whose board fallback emits an explicit kp=0 block.
+BOARD_AWARE_TASKS = (
+  "Mjlab-SkateSplit-MountBoardSettle-Pupper-v3",
+  "Mjlab-SkateSplit-MountBoardOneFoot-Pupper-v3",
+  "Mjlab-SkateSplit-MountBoardFixed-Pupper-v3",
+  "Mjlab-SkateSplit-MountBoard-Pupper-v3",
+)
+
 
 # The skate tasks that train with the board heading hold, and the clip each
 # exports: the steer task's equals the hold's yaw threshold, so a correction
@@ -338,7 +352,12 @@ def test_tripod_ride_export_clip_vx_keeps_zero_to_the_trained_top():
 
 
 @pytest.mark.parametrize(
-  "task", [t for t in list_tasks() if "Pupper" in t and t not in SKATE_TASKS]
+  "task",
+  [
+    t
+    for t in list_tasks()
+    if "Pupper" in t and t not in SKATE_TASKS and t not in BOARD_AWARE_TASKS
+  ],
 )
 def test_other_pupper_exports_keep_their_heading_hold(task):
   cfg = load_env_cfg(task)
@@ -353,3 +372,17 @@ def test_other_pupper_exports_keep_their_heading_hold(task):
       "yaw_threshold": twist.heading_hold_yaw_threshold,
       "walk_threshold": twist.heading_hold_walk_threshold,
     }
+
+
+@pytest.mark.parametrize("task", BOARD_AWARE_TASKS)
+def test_board_aware_exports_have_no_legacy_heading_contract(task: str) -> None:
+  cfg = load_env_cfg(task, play=True)
+  stage = cfg.events["reset_mount"].params["curriculum_stage"]
+  env, _ = _board_env(stage)
+  env.cfg = cfg
+  policy = export_board_aware_policy_from_env(_BoardActor(), env)
+  assert policy["contract_version"] == 4
+  assert policy["mount_skill"]["stage"] == stage
+  assert policy["control_orientation"] is False
+  for name in ("heading_hold", "command_clip", "gait_reference", "mount_reference"):
+    assert name not in policy

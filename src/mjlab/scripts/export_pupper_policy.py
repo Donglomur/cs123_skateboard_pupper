@@ -454,7 +454,13 @@ def run_export(task_id: str, cfg: ExportConfig) -> Path:
   )
   actor = runner.get_inference_policy(device=device).eval()
 
-  kind = gait_frame_kind(env)
+  from mjlab.tasks.pupper_skate.board_aware_export import (
+    board_aware_export_metadata,
+    export_board_aware_policy_from_env,
+  )
+
+  board_aware = board_aware_export_metadata(env) is not None
+  kind = None if board_aware else gait_frame_kind(env)
   is_gait = kind is not None
   single_obs_dim = GAIT_SINGLE_OBS_DIM if is_gait else None
 
@@ -464,14 +470,23 @@ def run_export(task_id: str, cfg: ExportConfig) -> Path:
     command_clip = dict(command_clip or {})
     command_clip.update({k: v for k, v in overrides.items() if v is not None})
 
-  policy = export_pupper_policy_from_env(
-    actor,
-    env,
-    use_imu=cfg.use_imu,
-    single_obs_dim=single_obs_dim,
-    obs_components=GAIT_OBS_COMPONENTS if is_gait else None,
-    command_clip=command_clip,
-  )
+  if board_aware:
+    policy = export_board_aware_policy_from_env(
+      actor, env, use_imu=cfg.use_imu, command_clip=command_clip
+    )
+    stamp = getattr(runner, "stamp_board_aware_policy", None)
+    if not callable(stamp):
+      raise TypeError("Board-aware export requires its versioned runner")
+    stamp(policy)
+  else:
+    policy = export_pupper_policy_from_env(
+      actor,
+      env,
+      use_imu=cfg.use_imu,
+      single_obs_dim=single_obs_dim,
+      obs_components=GAIT_OBS_COMPONENTS if is_gait else None,
+      command_clip=command_clip,
+    )
   _stamp_mount_training_contract(policy, runner)
   if "mount_reference" in policy:
     from mjlab.tasks.pupper_skate.rl import reference_training_metadata
@@ -483,7 +498,7 @@ def run_export(task_id: str, cfg: ExportConfig) -> Path:
         "Checkpoint claims no residual actor updates but has nonzero output"
       )
     policy["mount_training"] = training
-  if command_clip is not None:
+  if command_clip is not None and not board_aware:
     print(f"[INFO]: Stamping command_clip: {command_clip}")
   if kind == "jump":
     policy["jump_reference"] = jump_reference_metadata(env)
@@ -513,7 +528,7 @@ def run_export(task_id: str, cfg: ExportConfig) -> Path:
       "[INFO]: Gait task detected: emitting a 48-dim frame with the "
       f"{policy['gait_reference']['n_samples']}-sample {tables} reference tables."
     )
-  heading_hold = heading_hold_metadata(env)
+  heading_hold = None if board_aware else heading_hold_metadata(env)
   if heading_hold is not None:
     policy["heading_hold"] = heading_hold
     print(f"[INFO]: Stamping heading_hold contract: {heading_hold}")
@@ -525,7 +540,12 @@ def run_export(task_id: str, cfg: ExportConfig) -> Path:
   frame = policy["single_observation_size"]
   with torch.no_grad():
     expected = actor.mlp(actor.obs_normalizer(x)).cpu().numpy()
-  got = json_forward(policy, to_robot_order(x, x.shape[-1] // frame, frame))
+  inputs = (
+    x.detach().cpu().numpy()
+    if board_aware
+    else to_robot_order(x, x.shape[-1] // frame, frame)
+  )
+  got = json_forward(policy, inputs)
   per_env = np.abs(got - expected).max(axis=1)
   err = float(per_env.max())
   print(

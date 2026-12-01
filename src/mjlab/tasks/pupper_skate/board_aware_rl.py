@@ -1,0 +1,449 @@
+"""Board-aware mounting PPO, versioned checkpoints, and native-order export.
+
+The fresh actor holds the canonical split target. That initialized comparator
+is not a learned mounting skill. All four curriculum stages share one actor
+interface, while checkpoint provenance records the source and current stages.
+"""
+
+from __future__ import annotations
+
+import copy
+import hashlib
+import json
+import math
+import os
+import shutil
+import tempfile
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Protocol, cast
+
+import numpy as np
+import torch
+from packaging.version import parse
+from rsl_rl.env import VecEnv
+from rsl_rl.models import MLPModel
+from rsl_rl.modules import GaussianDistribution
+from torch import nn
+
+from mjlab.asset_zoo.robots.pupper_v3.pupper_constants import (
+  DEFAULT_POSE,
+  JOINT_NAMES,
+  SKATE_SPLIT_POSE,
+)
+from mjlab.rl import RslRlModelCfg, RslRlPpoAlgorithmCfg
+from mjlab.rl.runner import MjlabOnPolicyRunner
+from mjlab.tasks.pupper.export import json_forward
+from mjlab.tasks.pupper_skate.mdp.mount_board_aware import (
+  BOARD_AWARE_ACTION_SCALE,
+  BOARD_AWARE_FRAME_DIM,
+  BOARD_AWARE_HISTORY,
+  BoardAwareMountAction,
+  mount_board_aware_actor_obs,
+  validate_board_aware_mount_metadata,
+)
+from mjlab.tasks.pupper_skate.rl import MountOnPolicyRunner, MountRunnerCfg
+
+BOARD_MOUNT_STAGES = ("settle_fixed", "one_foot_fixed", "floor_fixed", "floor_free")
+
+
+class _PrecisionBackend(Protocol):
+  fp32_precision: str
+  allow_tf32: bool
+
+
+@dataclass
+class BoardAwareMountRunnerCfg(MountRunnerCfg):
+  initialize_board_stance: bool = True
+  """Initialize only a fresh output head; checkpoint loading replaces its values."""
+  checkpoint_archive_dir: str | None = None
+  """Owned run directory for atomic durable copies; no checkpoints are deleted."""
+
+
+def board_aware_mount_runner_cfg(stage: str) -> BoardAwareMountRunnerCfg:
+  if stage not in BOARD_MOUNT_STAGES:
+    raise ValueError(f"Unknown board-aware mounting stage: {stage!r}")
+  return BoardAwareMountRunnerCfg(
+    actor=RslRlModelCfg(
+      hidden_dims=(512, 256, 128),
+      activation="elu",
+      # Keep physical actor coordinates fixed when transferring curriculum stages.
+      obs_normalization=False,
+      distribution_cfg={
+        "class_name": "GaussianDistribution",
+        "init_std": 0.1,
+        "std_type": "scalar",
+      },
+    ),
+    critic=RslRlModelCfg(
+      hidden_dims=(512, 256, 128),
+      activation="elu",
+      obs_normalization=True,
+    ),
+    algorithm=RslRlPpoAlgorithmCfg(
+      gamma=0.99,
+      lam=0.95,
+      learning_rate=3e-4,
+      entropy_coef=0.005,
+      num_learning_epochs=5,
+      num_mini_batches=4,
+      desired_kl=0.01,
+      schedule="adaptive",
+    ),
+    experiment_name=f"pupper_board_mount_{stage}",
+    num_steps_per_env=32,
+    save_interval=50,
+    max_iterations=500,
+  )
+
+
+def board_aware_curriculum_stage(env) -> str:
+  event = env.cfg.events.get("reset_mount")
+  stage = event.params.get("curriculum_stage") if event is not None else None
+  if stage not in BOARD_MOUNT_STAGES:
+    raise ValueError("Board-aware environment must declare its curriculum stage")
+  return stage
+
+
+def board_aware_checkpoint_contract(env) -> dict:
+  from mjlab.tasks.pupper_skate.board_aware_export import board_aware_export_metadata
+
+  metadata = board_aware_export_metadata(env)
+  if metadata is None:
+    raise ValueError("Board-aware runner requires its observation/action providers")
+  validate_board_aware_mount_metadata(metadata)
+  limits = env.scene["robot"].data.joint_pos_limits[0].detach().cpu().tolist()
+  return {
+    "schema_version": 1,
+    "contract_version": 4,
+    "mount_skill_schema_version": 3,
+    "task_family": "pupper_board_aware_mount",
+    "action_provider": f"{BoardAwareMountAction.__module__}.{BoardAwareMountAction.__qualname__}",
+    "observation_provider": f"{mount_board_aware_actor_obs.__module__}.{mount_board_aware_actor_obs.__qualname__}",
+    "observation_action_metadata": metadata,
+    "default_joint_pos": list(DEFAULT_POSE),
+    "joint_pos_limits": limits,
+  }
+
+
+def _exact(actual: object, expected: object) -> bool:
+  if type(actual) is not type(expected):
+    return False
+  if isinstance(expected, dict):
+    assert isinstance(actual, dict)
+    actual_fields = cast(dict[object, object], actual)
+    expected_fields = cast(dict[object, object], expected)
+    return actual_fields.keys() == expected_fields.keys() and all(
+      _exact(actual_fields[key], value) for key, value in expected_fields.items()
+    )
+  if isinstance(expected, list):
+    assert isinstance(actual, list)
+    return len(actual) == len(expected) and all(
+      _exact(a, b) for a, b in zip(actual, expected, strict=True)
+    )
+  return actual == expected
+
+
+def initialize_board_stance_mean(actor: MLPModel) -> None:
+  if not isinstance(actor.distribution, GaussianDistribution):
+    raise ValueError("Board-aware mounting requires an unsquashed Gaussian actor")
+  head = actor.mlp[-1]
+  if (
+    not isinstance(head, nn.Linear)
+    or head.out_features != len(JOINT_NAMES)
+    or head.bias is None
+  ):
+    raise ValueError("Board-aware actor requires a final biased 12-output linear layer")
+  mean = (
+    head.weight.new_tensor(SKATE_SPLIT_POSE) - head.weight.new_tensor(DEFAULT_POSE)
+  ) / BOARD_AWARE_ACTION_SCALE
+  with torch.no_grad():
+    head.weight.zero_()
+    head.bias.copy_(mean)
+
+
+class BoardAwareMountOnPolicyRunner(MountOnPolicyRunner):
+  """Separate family: stage transfer is allowed, legacy actor loading is not."""
+
+  def __init__(
+    self, env: VecEnv, train_cfg: dict, log_dir: str | None = None, device: str = "cpu"
+  ) -> None:
+    if train_cfg.get("initialize_board_stance", True) is not True:
+      raise ValueError(
+        "Fresh board-aware actors require canonical stance initialization"
+      )
+    if (
+      train_cfg.get("initialize_split_mean")
+      or train_cfg.get("initialize_zero_residual")
+      or train_cfg.get("reference_critic_warmup_iterations", 0)
+    ):
+      raise ValueError(
+        "Board-aware mounting cannot use legacy/reference initialization"
+      )
+    raw = getattr(env, "unwrapped", None)
+    if (
+      raw is None
+      or raw.cfg.is_finite_horizon is not True
+      or raw.cfg.episode_length_s != 15.0
+    ):
+      raise ValueError("Board-aware mounting requires the finite 15-second task")
+    self._board_contract = board_aware_checkpoint_contract(raw)
+    self._board_stage = board_aware_curriculum_stage(raw)
+    self._board_policy_stage = self._board_stage
+    self._board_actor_updates = 0
+    self._board_updates_since_load = 0
+    self._board_source_stage: str | None = None
+    self._board_source_sha: str | None = None
+    self._board_partial_load = False
+    self._board_archive_dir = train_cfg.get("checkpoint_archive_dir")
+    if self._board_archive_dir is not None and (
+      not isinstance(self._board_archive_dir, str) or not self._board_archive_dir
+    ):
+      raise ValueError("checkpoint_archive_dir must be a nonempty path string or None")
+    super().__init__(env, train_cfg, log_dir, device)
+    actor = self.alg.get_policy()
+    first = next(
+      module for module in actor.mlp.modules() if isinstance(module, nn.Linear)
+    )
+    if first.in_features != BOARD_AWARE_FRAME_DIM * BOARD_AWARE_HISTORY:
+      raise ValueError("Board-aware actor requires exactly 67 x 4 inputs")
+    initialize_board_stance_mean(actor)
+
+  def board_aware_training_infos(self) -> dict:
+    return {
+      "board_aware_mount_contract": copy.deepcopy(self._board_contract),
+      "board_aware_training_state": {
+        "schema_version": 1,
+        "curriculum_stage": self._board_stage,
+        "policy_stage": self._board_policy_stage,
+        "source_checkpoint_stage": self._board_source_stage,
+        "source_checkpoint_sha256": self._board_source_sha,
+        "actor_updates_completed": self._board_actor_updates,
+        "actor_updates_since_load": self._board_updates_since_load,
+        "scheduler_learning_rate": float(self.alg.learning_rate),
+        "status": "untrained_constant_split_baseline"
+        if self._board_actor_updates == 0
+        else "ppo_candidate_unaudited",
+        "hardware_qualified": False,
+      },
+    }
+
+  def stamp_board_aware_policy(self, policy: dict) -> None:
+    """Use the weights' actual stage, never relabel via an export task argument."""
+    if policy.get("contract_version") != 4:
+      raise ValueError("Board-aware provenance requires export contract 4")
+    stage = self._board_policy_stage
+    full_floor = stage in ("floor_fixed", "floor_free")
+    policy["mount_skill"].update(
+      stage=stage,
+      full_floor_start=full_floor,
+      fixed_board=stage != "floor_free",
+      entry="manually_aligned_floor_stand"
+      if full_floor
+      else "curriculum_partial_start",
+    )
+    policy.update(self.board_aware_training_infos())
+
+  def save(self, path: str, infos=None) -> None:
+    if self._board_partial_load:
+      raise RuntimeError(
+        "Cannot save a partial board-aware checkpoint as a full training state"
+      )
+    training_infos = self.mount_training_contract_infos()
+    if not training_infos and any(
+      key in (infos or {})
+      for key in ("mount_training_contract", "mount_training_contract_provenance")
+    ):
+      raise ValueError("Cannot stamp an unconfigured mount training objective")
+    values = {**(infos or {}), **training_infos, **self.board_aware_training_infos()}
+    # Write native weights first, then the durable copy before optional exports.
+    MjlabOnPolicyRunner.save(self, path, values)
+    if self._board_archive_dir is not None:
+      directory = Path(self._board_archive_dir)
+      directory.mkdir(parents=True, exist_ok=True)
+      target = directory / Path(path).name
+      if target.resolve() != Path(path).resolve():
+        descriptor, temporary = tempfile.mkstemp(
+          prefix=f".{target.name}.", suffix=".tmp", dir=directory
+        )
+        os.close(descriptor)
+        try:
+          shutil.copyfile(path, temporary)
+          with open(temporary, "rb") as stream:
+            os.fsync(stream.fileno())
+          os.replace(temporary, target)
+        finally:
+          Path(temporary).unlink(missing_ok=True)
+    self._try_export()
+
+  def load(
+    self,
+    path: str,
+    load_cfg: dict | None = None,
+    strict: bool = True,
+    map_location: str | None = None,
+  ) -> dict:
+    checkpoint = torch.load(path, map_location="cpu", weights_only=False)
+    infos = checkpoint.get("infos")
+    if not isinstance(infos, dict) or not _exact(
+      infos.get("board_aware_mount_contract"), self._board_contract
+    ):
+      raise ValueError(
+        "Board-aware checkpoint observation/action/provider contract does not match"
+      )
+    state = infos.get("board_aware_training_state")
+    if (
+      not isinstance(state, dict)
+      or type(state.get("schema_version")) is not int
+      or state["schema_version"] != 1
+    ):
+      raise ValueError("Invalid board-aware checkpoint training state")
+    if set(state) != {
+      "schema_version",
+      "curriculum_stage",
+      "policy_stage",
+      "source_checkpoint_stage",
+      "source_checkpoint_sha256",
+      "actor_updates_completed",
+      "actor_updates_since_load",
+      "scheduler_learning_rate",
+      "status",
+      "hardware_qualified",
+    }:
+      raise ValueError("Invalid board-aware checkpoint training-state fields")
+    stage, count, rate = (
+      state.get("curriculum_stage"),
+      state.get("actor_updates_completed"),
+      state.get("scheduler_learning_rate"),
+    )
+    if stage not in BOARD_MOUNT_STAGES or type(count) is not int or count < 0:
+      raise ValueError("Invalid board-aware checkpoint stage/update count")
+    policy_stage = state["policy_stage"]
+    since_load = state["actor_updates_since_load"]
+    if (
+      policy_stage not in BOARD_MOUNT_STAGES
+      or type(since_load) is not int
+      or not 0 <= since_load <= count
+    ):
+      raise ValueError("Invalid board-aware policy stage or per-load update count")
+    source_stage, source_sha = (
+      state["source_checkpoint_stage"],
+      state["source_checkpoint_sha256"],
+    )
+    if source_stage is not None and source_stage not in BOARD_MOUNT_STAGES:
+      raise ValueError("Invalid board-aware source stage")
+    if source_sha is not None and (
+      not isinstance(source_sha, str)
+      or len(source_sha) != 64
+      or any(c not in "0123456789abcdef" for c in source_sha)
+    ):
+      raise ValueError("Invalid board-aware source checkpoint SHA")
+    if type(rate) is not int and type(rate) is not float:
+      raise ValueError("Invalid board-aware checkpoint learning rate")
+    if not math.isfinite(rate) or rate <= 0:
+      raise ValueError("Invalid board-aware checkpoint learning rate")
+    expected_status = (
+      "untrained_constant_split_baseline" if count == 0 else "ppo_candidate_unaudited"
+    )
+    if (
+      state.get("status") != expected_status
+      or state.get("hardware_qualified") is not False
+    ):
+      raise ValueError("Invalid board-aware checkpoint training status")
+    loaded = super().load(path, load_cfg, strict, map_location)
+    self._board_actor_updates = count
+    self._board_policy_stage = policy_stage
+    self._board_updates_since_load = 0
+    self._board_source_stage = policy_stage
+    self._board_source_sha = hashlib.sha256(Path(path).read_bytes()).hexdigest()
+    self._board_partial_load = load_cfg is not None and not all(
+      load_cfg.get(key, False) for key in ("actor", "critic", "optimizer", "iteration")
+    )
+    if self._mount_learning_rate is None:
+      self.alg.learning_rate = rate
+    return loaded
+
+  def learn(
+    self, num_learning_iterations: int, init_at_random_ep_len: bool = False
+  ) -> None:
+    del init_at_random_ep_len
+    if self._board_partial_load:
+      raise RuntimeError(
+        "Board-aware learning requires a full training checkpoint load"
+      )
+    original = self.alg.update
+
+    def counted_update():
+      result = original()
+      self._board_actor_updates += 1
+      self._board_updates_since_load += 1
+      self._board_policy_stage = self._board_stage
+      return result
+
+    setattr(self.alg, "update", counted_update)  # noqa: B010 -- temporary method wrapper
+    try:
+      return super().learn(num_learning_iterations, False)
+    finally:
+      setattr(self.alg, "update", original)  # noqa: B010
+
+  def _export_deploy_json(self, out_dir: Path) -> None:
+    from mjlab.tasks.pupper_skate.board_aware_export import (
+      export_board_aware_policy_from_env,
+    )
+
+    raw = self.env.unwrapped
+    cached = raw.obs_buf.get("actor")
+    if not isinstance(cached, torch.Tensor):
+      raise ValueError("Board-aware export requires cached actor observations")
+    modes = [
+      (module, module.training)
+      for model in (self.alg.actor, self.alg.critic)
+      for module in model.modules()
+    ]
+    modern = parse(torch.__version__.split("+")[0]) >= parse("2.9.0")
+    precision_matmul = cast(_PrecisionBackend, torch.backends.cuda.matmul)
+    precision_cudnn = cast(_PrecisionBackend, torch.backends.cudnn)
+    modern_precision: tuple[str, str] | None = None
+    legacy_precision: tuple[bool, bool] | None = None
+    if modern:
+      modern_precision = (
+        precision_matmul.fp32_precision,
+        precision_cudnn.fp32_precision,
+      )
+      precision_matmul.fp32_precision = "ieee"
+      precision_cudnn.fp32_precision = "ieee"
+    else:
+      legacy_precision = (
+        precision_matmul.allow_tf32,
+        precision_cudnn.allow_tf32,
+      )
+      precision_matmul.allow_tf32 = False
+      precision_cudnn.allow_tf32 = False
+    try:
+      self.alg.eval_mode()
+      actor = self.alg.get_policy()
+      policy = export_board_aware_policy_from_env(actor, raw)
+      observations = cached[:512]
+      with torch.no_grad():
+        expected = actor.mlp(actor.obs_normalizer(observations)).detach().cpu().numpy()
+      actual = json_forward(policy, observations.detach().cpu().numpy())
+      error = float(np.abs(actual - expected).max())
+      if not math.isfinite(error) or error >= 1e-3:
+        raise RuntimeError(f"Board-aware export parity failed ({error:.2e})")
+      policy.update(self.mount_training_contract_infos())
+      self.stamp_board_aware_policy(policy)
+    finally:
+      for module, training in modes:
+        module.training = training
+      if modern:
+        assert modern_precision is not None
+        precision_matmul.fp32_precision = modern_precision[0]
+        precision_cudnn.fp32_precision = modern_precision[1]
+      else:
+        assert legacy_precision is not None
+        precision_matmul.allow_tf32 = legacy_precision[0]
+        precision_cudnn.allow_tf32 = legacy_precision[1]
+    out_dir.mkdir(parents=True, exist_ok=True)
+    temporary = out_dir / "policy.json.tmp"
+    temporary.write_text(json.dumps(policy) + "\n")
+    temporary.replace(out_dir / "policy.json")
