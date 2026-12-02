@@ -18,7 +18,10 @@ from rsl_rl.modules import MLP, EmpiricalNormalization
 from mjlab.asset_zoo.robots.mini_cruiser.skateboard_constants import (
   CASTER4_WIDE_PARAMS,
   CASTER_FRONT_WIDE_PARAMS,
+  CASTER_SINGLE_PARAMS,
   DECK_GEOM_NAME,
+  DECK_ROLL_JOINT_NAME,
+  SINGLE_CASTER_WHEEL_GEOM_NAMES,
   SkateboardParams,
   get_skateboard_spec,
 )
@@ -129,6 +132,7 @@ STEER_TASK = "Mjlab-SkateSplit-Steer-Pupper-v3"
 BACK_TASK = "Mjlab-SkateSplit-Steer-Back-Pupper-v3"
 BACK_CARVE_TASK = "Mjlab-SkateSplit-Steer-Back-Carve-Pupper-v3"
 CASTER_BACK_CARVE_TASK = "Mjlab-SkateSplit-Steer-Back-Carve-CasterFront-Pupper-v3"
+CASTER1_BACK_CARVE_TASK = "Mjlab-SkateSplit-Steer-Back-Carve-Caster1-Pupper-v3"
 
 ##
 # Keyframe.
@@ -3031,7 +3035,9 @@ def test_only_the_back_task_trains_board_progress():
   [
     t
     for t in list_tasks()
-    if "Pupper" in t and t not in (BACK_TASK, BACK_CARVE_TASK, CASTER_BACK_CARVE_TASK)
+    if "Pupper" in t
+    and t
+    not in (BACK_TASK, BACK_CARVE_TASK, CASTER_BACK_CARVE_TASK, CASTER1_BACK_CARVE_TASK)
   ],
 )
 def test_no_other_export_clip_changes_with_the_back_clip(task):
@@ -4086,3 +4092,164 @@ def test_caster_back_carve_policy_exports_a_backward_carve_clip():
   env.close()
   assert policy["command_clip"]["vx"] == [-0.3, 0.0]
   assert policy["command_clip"]["wz"] == [-0.6, 0.6]
+
+
+##
+# The single front caster board (as built): the forward, Back-Carve and Ramp
+# tasks on it, each its trucks-board parent through the caster changes, with
+# the deck's lean (truck_stiffness) kept.
+##
+
+CASTER1_TASKS = {
+  "forward": "Mjlab-SkateSplit-Steer-Caster1-Pupper-v3",
+  "back_carve": CASTER1_BACK_CARVE_TASK,
+  "ramp": "Mjlab-SkateSplit-Steer-Hold-Ramp-Caster1-Pupper-v3",
+}
+
+
+def _caster1_cfg(kind: str, play: bool):
+  if kind == "forward":
+    return pupper_skate_split_caster_env_cfg(play=play, layout="single")
+  if kind == "back_carve":
+    return pupper_skate_split_caster_back_carve_env_cfg(play=play, layout="single")
+  return pupper_skate_split_caster_ramp_env_cfg(play=play, layout="single")
+
+
+def _caster1_parent(kind: str, play: bool):
+  """The trucks-board config each single-caster task is built on."""
+  if kind == "forward":
+    return pupper_skate_split_steer_env_cfg(play=play)
+  if kind == "back_carve":
+    return pupper_skate_split_back_carve_env_cfg(play=play)
+  return _trucks_ramp(play)
+
+
+def _expected_on_single_caster(cfg) -> dict[str, str]:
+  """``cfg``'s fingerprint after the single-caster changes, written out by hand.
+
+  The board is CASTER_SINGLE_PARAMS at the parent's x, y and the rear truck's
+  axle height. Unlike the locked-deck caster boards, ``truck_stiffness`` stays
+  (the deck leans on the rear truck's bushing), and ``wheel_friction`` names
+  the board's three wheels. The swivel events and the carve, board-yaw std and
+  line-holding changes are the caster helper's.
+  """
+  preset = CASTER_SINGLE_PARAMS
+  stock = cfg.scene.entities["board"]
+  x, y, _ = stock.init_state.pos
+  init = dataclasses.replace(stock.init_state, pos=(x, y, preset.wheel_radius))
+  friction = cfg.events["wheel_friction"]
+  wheels = SceneEntityCfg("board", geom_names=SINGLE_CASTER_WHEEL_GEOM_NAMES)
+  friction.params = {**friction.params, "asset_cfg": wheels}
+  swivels = SceneEntityCfg("board", joint_names=(r"caster_.*_swivel",))
+  cfg.events["swivel_drag"] = EventTermCfg(
+    mode="startup",
+    func=mdp.scale_joint_drag,
+    params={
+      "scale_range": CASTER_SWIVEL_DRAG_SCALE_RANGE,
+      "asset_cfg": swivels,
+      "log_uniform": True,
+    },
+  )
+  cfg.events["reset_caster_swivel"] = EventTermCfg(
+    mode="reset",
+    func=mdp.reset_joints_by_offset,
+    params={
+      "position_range": CASTER_SWIVEL_START_RANGE,
+      "velocity_range": (0.0, 0.0),
+      "asset_cfg": swivels,
+    },
+  )
+  r = cfg.rewards
+  for term in r.values():
+    if "carve_gain" in term.params:
+      term.params = {**term.params, "carve_gain": CASTER_CARVE_GAIN}
+  yaw = r["track_board_yaw_rate"]
+  yaw.params = {**yaw.params, "std": CASTER_BOARD_YAW_STD}
+  r["board_heading_hold"].weight = CASTER_BOARD_HEADING_HOLD_WEIGHT
+  out = _fingerprint(cfg)
+  board = get_skateboard_spec(preset).to_xml()
+  out["board"] = board.replace(' content_type="model/stl"', "")
+  out["board_init"] = repr(init)
+  return out
+
+
+@pytest.mark.parametrize("play", (False, True))
+@pytest.mark.parametrize("kind", tuple(CASTER1_TASKS))
+def test_caster1_task_is_its_trucks_parent_through_the_caster_changes(kind, play):
+  cfg = _caster1_cfg(kind, play)
+  _assert_fingerprint(_expected_on_single_caster(_caster1_parent(kind, play)), cfg)
+
+
+@pytest.mark.parametrize("play", (False, True))
+@pytest.mark.parametrize("kind", tuple(CASTER1_TASKS))
+def test_caster1_task_keeps_the_lean_and_the_deck_height(kind, play):
+  cfg = _caster1_cfg(kind, play)
+  parent = _caster1_parent(kind, play)
+  # The deck leans again: the bushing stiffness draw is the parent's.
+  assert cfg.events["truck_stiffness"] == parent.events["truck_stiffness"]
+  asset = cfg.events["truck_stiffness"].params["asset_cfg"]
+  assert asset.joint_names == (DECK_ROLL_JOINT_NAME,)
+  assert cfg.events["truck_stiffness"].params["ranges"] == STEER_TRUCK_STIFFNESS_SCALE
+  # The deck height draw still applies: deck top 0.068 to 0.118 m.
+  height = cfg.events["deck_height"]
+  assert height == parent.events["deck_height"]
+  assert height.params["ranges"] == SPLIT_RIDE_DECK_HEIGHT_RANGE
+  assert height.params["asset_cfg"].geom_names == (DECK_GEOM_NAME,)
+  # Every name the board events use is on the single-caster board.
+  model = get_skateboard_spec(CASTER_SINGLE_PARAMS).compile()
+  for name in ("wheel_friction", "deck_friction", "deck_height"):
+    for geom in cfg.events[name].params["asset_cfg"].geom_names:
+      model.geom(geom)
+  joints = [model.joint(i).name for i in range(model.njnt)]
+  for name in ("wheel_drag", "swivel_drag", "reset_caster_swivel", "truck_stiffness"):
+    pattern = cfg.events[name].params["asset_cfg"].joint_names[0]
+    assert [n for n in joints if re.fullmatch(pattern, n)], name
+  assert cfg.events["wheel_friction"].params["asset_cfg"].geom_names == (
+    "wheel_f_collision",
+    "wheel_rl_collision",
+    "wheel_rr_collision",
+  )
+
+
+@pytest.mark.parametrize("play", (False, True))
+def test_caster1_tasks_leave_every_other_task_as_it_was(play):
+  makers = {
+    "steer": pupper_skate_split_steer_env_cfg,
+    "ramp": pupper_skate_split_ramp_env_cfg,
+    "back": pupper_skate_split_back_env_cfg,
+    "back_carve": pupper_skate_split_back_carve_env_cfg,
+    "hold": pupper_skate_split_hold_env_cfg,
+    "grip": pupper_skate_split_grip_env_cfg,
+    "course": pupper_skate_split_course_env_cfg,
+    "ride": pupper_skate_split_ride_env_cfg,
+    "balance": pupper_skate_split_balance_env_cfg,
+    "caster_front": pupper_skate_split_caster_env_cfg,
+    "caster_four": lambda play: pupper_skate_split_caster_env_cfg(
+      play=play, layout="four"
+    ),
+    "caster_back_carve": pupper_skate_split_caster_back_carve_env_cfg,
+    "caster_ramp": pupper_skate_split_caster_ramp_env_cfg,
+  }
+  before = {name: _fingerprint(make(play=play)) for name, make in makers.items()}
+  for kind in CASTER1_TASKS:
+    _caster1_cfg(kind, play)
+  for name, make in makers.items():
+    assert _fingerprint(make(play=play)) == before[name], name
+
+
+def test_caster1_tasks_are_registered():
+  tasks = list_tasks()
+  for kind, task in CASTER1_TASKS.items():
+    assert task in tasks
+    for play in (False, True):
+      assert _fingerprint(load_env_cfg(task, play=play)) == _fingerprint(
+        _caster1_cfg(kind, play)
+      ), (task, play)
+
+
+def test_caster1_back_carve_command_clip():
+  cfg = load_env_cfg(CASTER1_BACK_CARVE_TASK, play=True)
+  clip = command_clip_from_env(SimpleNamespace(cfg=cfg))
+  assert clip is not None
+  assert clip["vx"] == (-0.3, 0.0)
+  assert clip["wz"] == (-0.6, 0.6)

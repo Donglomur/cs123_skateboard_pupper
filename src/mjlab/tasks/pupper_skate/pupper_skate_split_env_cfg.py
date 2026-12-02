@@ -26,11 +26,13 @@ from typing import Literal
 from mjlab.asset_zoo.robots.mini_cruiser.skateboard_constants import (
   CASTER4_WIDE_PARAMS,
   CASTER_FRONT_WIDE_PARAMS,
+  CASTER_SINGLE_PARAMS,
   DECK_GEOM_NAME,
   DECK_ROLL_JOINT_NAME,
   WHEEL_GEOM_NAMES,
   SkateboardParams,
   get_skateboard_cfg,
+  wheel_geom_names,
 )
 from mjlab.asset_zoo.robots.pupper_v3.pupper_constants import (
   PUPPER_EFFORT_LIMIT,
@@ -253,7 +255,14 @@ CASTER_CARVE_GAIN = 0.5
 # The swivel bearings' damping and friction loss are assumed, so both are
 # scaled by one factor per env, uniform in the log.
 CASTER_SWIVEL_DRAG_SCALE_RANGE: tuple[float, float] = (0.3, 10.0)
-CASTER_LAYOUTS = {"four": CASTER4_WIDE_PARAMS, "front": CASTER_FRONT_WIDE_PARAMS}
+# "single": the board as built, one swivel caster at the front and the stock
+# rear truck (CASTER_SINGLE_PARAMS); the tasks on it are the Caster1 ids.
+CASTER_LAYOUTS = {
+  "four": CASTER4_WIDE_PARAMS,
+  "front": CASTER_FRONT_WIDE_PARAMS,
+  "single": CASTER_SINGLE_PARAMS,
+}
+CasterLayout = Literal["four", "front", "single"]
 # A hand-placed board has its casters at any angle. A reset returns every swivel
 # to 0 (MuJoCo's reset restores qpos0, trailing), so each episode draws each
 # caster's start angle from this range instead, in training and play, as the
@@ -1131,10 +1140,11 @@ def pupper_skate_split_hold_env_cfg(play: bool = False) -> ManagerBasedRlEnvCfg:
 
 
 def pupper_skate_split_caster_env_cfg(
-  play: bool = False, layout: Literal["four", "front"] = "front"
+  play: bool = False, layout: CasterLayout = "front"
 ) -> ManagerBasedRlEnvCfg:
   """The steer task on a wide caster board: "four" swivel casters, or swivel
-  casters at the "front" with the stock rear truck.
+  casters at the "front" with the stock rear truck, or the "single" front
+  caster board as built (see ``_on_casters`` for what differs there).
 
   The board entity is built from the layout's preset (CASTER_LAYOUTS), placed
   where steer places its board at the preset's axle height; the deck top is
@@ -1166,9 +1176,7 @@ def pupper_skate_split_caster_env_cfg(
   return cfg
 
 
-def _on_casters(
-  cfg: ManagerBasedRlEnvCfg, layout: Literal["four", "front"] = "front"
-) -> None:
+def _on_casters(cfg: ManagerBasedRlEnvCfg, layout: CasterLayout = "front") -> None:
   """Put a split steer-family ``cfg`` on a caster board, in place.
 
   Everything ``pupper_skate_split_caster_env_cfg`` does on top of steer (see
@@ -1180,6 +1188,11 @@ def _on_casters(
   every other term and event are left as ``cfg`` has them, so a parent's own
   settings (a backward speed range, board_progress, a slope) carry over. Call
   it on the fully built parent.
+
+  On the "single" layout the deck is not locked: it leans on the rear truck's
+  bushing and steers that truck, so ``truck_stiffness`` is kept as ``cfg`` has
+  it. Its board has three wheels, so ``wheel_friction`` names those
+  (``wheel_geom_names``); on the other layouts that is the same four names.
   """
   params = CASTER_LAYOUTS[layout]
   stock = cfg.scene.entities["board"]
@@ -1190,7 +1203,13 @@ def _on_casters(
   )
   cfg.scene.entities = {**cfg.scene.entities, "board": board}
 
-  cfg.events.pop("truck_stiffness")
+  friction = cfg.events["wheel_friction"]
+  wheels = dataclasses.replace(
+    friction.params["asset_cfg"], geom_names=wheel_geom_names(params)
+  )
+  friction.params = {**friction.params, "asset_cfg": wheels}
+  if params.running_gear != "front_caster_single":
+    cfg.events.pop("truck_stiffness")
   cfg.events["swivel_drag"] = EventTermCfg(
     mode="startup",
     func=mdp.scale_joint_drag,
@@ -1222,30 +1241,30 @@ def _on_casters(
 
 
 def pupper_skate_split_caster_back_carve_env_cfg(
-  play: bool = False,
+  play: bool = False, layout: CasterLayout = "front"
 ) -> ManagerBasedRlEnvCfg:
-  """The Back-Carve task on the front-caster board.
+  """The Back-Carve task on the front-caster board (or the ``layout`` board).
 
   ``pupper_skate_split_back_carve_env_cfg`` through ``_on_casters``: the
   backward speeds, the steer carves and board_progress are Back-Carve's, and
   the board and the caster changes are the CasterFront task's.
   """
   cfg = pupper_skate_split_back_carve_env_cfg(play=play)
-  _on_casters(cfg)
+  _on_casters(cfg, layout)
   return cfg
 
 
 def pupper_skate_split_caster_ramp_env_cfg(
-  play: bool = False,
+  play: bool = False, layout: CasterLayout = "front"
 ) -> ManagerBasedRlEnvCfg:
   """The steer task on a slope with the unloaded-deck-foot charge, on casters.
 
   Steer plus the Ramp task's slope (RAMP_SLOPE_PITCH_RANGE_DEG, flat in play)
   and the Hold task's ``deck_foot_unloaded``, none of the Long changes, then
-  ``_on_casters`` onto the front-caster board.
+  ``_on_casters`` onto the front-caster board (or the ``layout`` board).
   """
   cfg = pupper_skate_split_steer_env_cfg(play=play)
   _add_slope(cfg, play, RAMP_SLOPE_PITCH_RANGE_DEG)
   _add_deck_foot_unloaded(cfg)
-  _on_casters(cfg)
+  _on_casters(cfg, layout)
   return cfg

@@ -155,3 +155,28 @@ register_mjlab_task(
   rl_cfg=_skate_runner_cfg(),
   runner_cls=PupperOnPolicyRunner,
 )
+
+# The board as built: one swivel caster at the front, the stock rear truck.
+register_mjlab_task(
+  task_id="Mjlab-SkateSplit-Steer-Caster1-Pupper-v3",
+  env_cfg=pupper_skate_split_caster_env_cfg(layout="single"),
+  play_env_cfg=pupper_skate_split_caster_env_cfg(play=True, layout="single"),
+  rl_cfg=_skate_runner_cfg(),
+  runner_cls=PupperOnPolicyRunner,
+)
+
+register_mjlab_task(
+  task_id="Mjlab-SkateSplit-Steer-Back-Carve-Caster1-Pupper-v3",
+  env_cfg=pupper_skate_split_caster_back_carve_env_cfg(layout="single"),
+  play_env_cfg=pupper_skate_split_caster_back_carve_env_cfg(play=True, layout="single"),
+  rl_cfg=_skate_runner_cfg(),
+  runner_cls=PupperOnPolicyRunner,
+)
+
+register_mjlab_task(
+  task_id="Mjlab-SkateSplit-Steer-Hold-Ramp-Caster1-Pupper-v3",
+  env_cfg=pupper_skate_split_caster_ramp_env_cfg(layout="single"),
+  play_env_cfg=pupper_skate_split_caster_ramp_env_cfg(play=True, layout="single"),
+  rl_cfg=_skate_runner_cfg(),
+  runner_cls=PupperOnPolicyRunner,
+)

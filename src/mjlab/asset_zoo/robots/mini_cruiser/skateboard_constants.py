@@ -288,8 +288,11 @@ board still totals `mass` (1.427 kg for `FRONT_CASTER_PARAMS`)."""
 
 CASTER_SINGLE_PARAMS = SkateboardParams(
   running_gear="front_caster_single",
-  # The same 0.0275 m block as the front-caster board: deck level at 0.103 m.
-  caster_riser=FRONT_CASTER_PARAMS.caster_riser,
+  # The adapter block that keeps the deck level at the stock truck's 0.103 m:
+  # 0.0275 m.
+  caster_riser=_CASTER_DEFAULTS.deck_top_height
+  - _CASTER_DEFAULTS.caster_mount_height
+  - _CASTER_DEFAULTS.real_deck_thickness,
   # The stock board less one truck and its wheels (0.45 kg, assumed) plus one
   # 0.177 kg caster and the adapter block (0.05 kg, assumed): 1.300 kg.
   mass=_CASTER_DEFAULTS.mass

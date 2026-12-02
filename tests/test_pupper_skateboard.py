@@ -746,9 +746,8 @@ def test_single_caster_board_names_and_joints() -> None:
   assert spins == ["wheel_f_spin", "wheel_rl_spin", "wheel_rr_spin"]
   assert "truck_f_yaw" not in joints
   assert not [n for n in joints if n.startswith("caster_") and n != "caster_f_swivel"]
-  # The other layouts keep the four names.
-  for other in (None, FRONT_CASTER_PARAMS, CASTER_FRONT_WIDE_PARAMS, CASTER_PARAMS):
-    assert wheel_geom_names(other) == WHEEL_GEOM_NAMES
+  # The stock board keeps the four names.
+  assert wheel_geom_names(None) == WHEEL_GEOM_NAMES
   # The deck rolls live on the rear truck's bushings: one truck's share of
   # the two-truck stiffness and damping, and the stock limit.
   stock = SkateboardParams()
@@ -882,15 +881,14 @@ def test_single_caster_board_tips_where_its_support_triangle_is_narrow() -> None
   # The support is a triangle: the front wheel's contact (trailing 0.024 behind
   # the swivel at 0.1695, so at 0.1455 when it trails) and the rear wheels
   # 0.104 apart. 0.10 ahead of centre it is 0.007 wide either side, at the back
-  # left foot's x (-0.10) 0.039. Full table (three boards, three swivel angles,
-  # three x, y to 0.04) in the task 17 report; asserted here only where the
-  # outcome has margin. The trucks and two-caster boards hold all of it.
+  # left foot's x (-0.10) 0.039. Full table (against the trucks board, three
+  # swivel angles, three x, y to 0.04) in the task 17 report; asserted here only
+  # where the outcome has margin. The trucks board holds all of it.
   for swivel in (0.0, np.pi / 2, -np.pi / 2):
     wheels, roll = _steady_load(_SINGLE, -0.10, 0.02, swivel)
     assert wheels == 3 and abs(roll) < 0.06, swivel  # Measured <= 0.038.
   # 0.10 ahead and 4 cm left, the wheel trailing: over it goes.
   wheels, roll = _steady_load(_SINGLE, 0.10, 0.04, 0.0)
   assert abs(roll) > 0.5
-  for p in (None, CASTER_FRONT_WIDE_PARAMS):
-    wheels, roll = _steady_load(p, 0.10, 0.04)
-    assert wheels == 4 and abs(roll) < 0.03  # Measured 0.021, 0.012.
+  wheels, roll = _steady_load(None, 0.10, 0.04)
+  assert wheels == 4 and abs(roll) < 0.03  # Measured 0.021.

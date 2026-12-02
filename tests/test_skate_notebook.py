@@ -508,3 +508,60 @@ def test_notebook_offers_the_new_caster_tasks(task, make_cfg, extra):
     if name != "board_heading_hold":
       assert trained[name].weight == pytest.approx(weight), name
   assert trained["track_board_yaw_rate"].params["std"] == 0.05
+
+
+@pytest.mark.parametrize(
+  "task, layout_task, make_cfg, extra",
+  [
+    (
+      "Mjlab-SkateSplit-Steer-Caster1-Pupper-v3",
+      "Mjlab-SkateSplit-Steer-CasterFront-Pupper-v3",
+      lambda: pupper_skate_split_caster_env_cfg(layout="single"),
+      {},
+    ),
+    (
+      "Mjlab-SkateSplit-Steer-Back-Carve-Caster1-Pupper-v3",
+      "Mjlab-SkateSplit-Steer-Back-Carve-CasterFront-Pupper-v3",
+      lambda: pupper_skate_split_caster_back_carve_env_cfg(layout="single"),
+      {"board_progress": 4.0},
+    ),
+    (
+      "Mjlab-SkateSplit-Steer-Hold-Ramp-Caster1-Pupper-v3",
+      "Mjlab-SkateSplit-Steer-Hold-Ramp-CasterFront-Pupper-v3",
+      lambda: pupper_skate_split_caster_ramp_env_cfg(layout="single"),
+      {"deck_foot_unloaded": -2.0},
+    ),
+  ],
+)
+def test_notebook_offers_the_single_caster_tasks(task, layout_task, make_cfg, extra):
+  settings = [c for c in _code_cells() if "NUM_ENVS = " in c]
+  assert len(settings) == 1
+  assert f"#   {task}" in settings[0]
+  assert f"| `{task}` |" in NOTEBOOK.read_text()
+  scope: dict = {"TASK": task}
+  exec(_reward_weights_cell(), scope)
+  weights = scope["REWARD_WEIGHTS"]
+  rewards = make_cfg().rewards
+  assert set(weights) == set(rewards)
+  for name, weight in weights.items():
+    assert weight == pytest.approx(rewards[name].weight), name
+  # Steer's table, the board paid for the line, and the parent's extra term:
+  # the same weights as the two-caster counterpart.
+  steer: dict = {"TASK": "Mjlab-SkateSplit-Steer-Pupper-v3"}
+  exec(_reward_weights_cell(), steer)
+  assert weights == {**steer["REWARD_WEIGHTS"], "board_heading_hold": 1.0, **extra}
+  other: dict = {"TASK": layout_task}
+  exec(_reward_weights_cell(), other)
+  assert weights == other["REWARD_WEIGHTS"]
+  # The train cell's own loop, on the registered cfg.
+  train = [c for c in _code_cells() if "launch_training(" in c]
+  assert len(train) == 1
+  lines = train[0].splitlines()
+  start = lines.index("for name, weight in REWARD_WEIGHTS.items():")
+  apply = "\n".join(lines[start : start + 3])
+  scope["env_cfg"] = load_env_cfg(task)
+  exec(apply, scope)
+  trained = scope["env_cfg"].rewards
+  for name, weight in weights.items():
+    assert trained[name].weight == pytest.approx(weight), name
+  assert trained["track_board_yaw_rate"].params["std"] == 0.05
