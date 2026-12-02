@@ -1,6 +1,7 @@
 """Tests for the skateboard-mount tracking task on the caster board."""
 
 import numpy as np
+import torch
 
 from mjlab.tasks.tracking.config.pupper.export_trick import TRICK_OBS_COMPONENTS
 from mjlab.tasks.tracking.config.pupper.skate_mount_env_cfg import (
@@ -12,6 +13,7 @@ from mjlab.tasks.tracking.config.pupper.skate_mount_env_cfg import (
 )
 from mjlab.tasks.tracking.config.pupper.tricks import skate_mount
 from mjlab.tasks.tracking.mdp import MotionCommandCfg
+from mjlab.tasks.tracking.mdp.commands import MotionLoader
 
 
 def test_tracking_task_keeps_the_trick_contract():
@@ -76,3 +78,15 @@ def test_wheel_stop_is_two_strips_with_tops_at_the_body_origin():
   tops = model.geom_pos[:, 2] + model.geom_size[:, 2]
   np.testing.assert_allclose(tops, 0.0, atol=1e-9)
   assert model.geom_pos[0, 0] == -model.geom_pos[1, 0] > 0.0
+
+
+def test_reference_carries_the_feed_forward_and_resets_use_the_design():
+  # The actor (and the exported trick) sees the commanded angles; a reset puts
+  # the robot at the designed ones, which the body arrays were made from.
+  loader = MotionLoader(SKATE_MOUNT_MOTION, torch.tensor([0]))
+  np.testing.assert_allclose(
+    loader.joint_pos.numpy(), skate_mount.pd_targets(), atol=1e-5
+  )
+  np.testing.assert_allclose(
+    loader.reset_joint_pos.numpy(), skate_mount.build().joint_pos, atol=1e-5
+  )

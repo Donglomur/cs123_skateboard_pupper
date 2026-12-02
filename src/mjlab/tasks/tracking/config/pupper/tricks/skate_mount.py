@@ -35,8 +35,13 @@ feed-forward (static torque / kp 5.5: the extra angle a position-controlled
 leg needs to hold its load). ``build`` returns the motion, which is the pose
 to be reached; ``pd_targets`` adds the feed-forward and is what an open-loop
 replay commands. The robot's trick controller adds nothing to the policy's
-action (target = HOME + 0.75 * action), so a tracking policy has to learn
-that feed-forward itself.
+action (target = HOME + 0.75 * action), so the motion file carries the
+feed-forward in its joint reference (``write_npz``): ``joint_pos`` and
+``joint_vel`` are ``pd_targets`` and their rate, what the actor sees and the
+exported trick carries, so the action (reference - HOME) / 0.75 replays the
+open-loop mount. The body and root arrays stay the designed pose (where the
+legs end up under load), which is what the rewards track, and
+``joint_pos_kinematic`` holds the designed angles, which resets start from.
 
     uv run python -m mjlab.tasks.tracking.config.pupper.tricks.skate_mount
 
@@ -159,6 +164,24 @@ def pd_targets() -> np.ndarray:
   return path[:, 17:29] + path[:, 29:41]
 
 
+def write_npz(motion: md.Motion, path: Path) -> Path:
+  """The tracking motion file, its joint reference carrying the feed-forward.
+
+  ``motion.save_npz`` with ``joint_pos`` replaced by ``pd_targets`` and
+  ``joint_vel`` by their central difference (as save_npz differentiates), and
+  the designed angles kept as ``joint_pos_kinematic``. Body arrays unchanged.
+  """
+  path = motion.save_npz(path)
+  with np.load(path) as saved:
+    data = dict(saved)
+  targets = pd_targets()
+  data["joint_pos_kinematic"] = data["joint_pos"]
+  data["joint_pos"] = targets.astype(np.float32)
+  data["joint_vel"] = np.gradient(targets, 1.0 / motion.fps, axis=0).astype(np.float32)
+  np.savez(path, **data)
+  return path
+
+
 def support_margins(motion: md.Motion, tol: float = 0.006) -> np.ndarray:
   """Per frame, how far the centre of mass is inside the feet that are down [m].
 
@@ -198,7 +221,7 @@ def main() -> None:
   margins = support_margins(motion)
   print(f"{'min_com_support_margin_m':36} {margins.min():.4f}")
   print("wrote", motion.save_csv(HERE / "skate_mount.csv"))
-  print("wrote", motion.save_npz(HERE / "skate_mount.npz"))
+  print("wrote", write_npz(motion, HERE / "skate_mount.npz"))
   print("wrote", motion.save_robot_csv(HERE / "skate_mount_robot.csv"))
 
 

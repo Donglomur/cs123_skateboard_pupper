@@ -64,8 +64,27 @@ def test_mount_joint_limits_and_speeds(mount_motion):
 
 
 def test_committed_motion_file_matches_the_design(mount_motion):
+  # The joint reference (what the actor sees and the trick exports) is the
+  # commanded angles and their rate; resets start from the designed angles.
   data = np.load(skate_mount.HERE / "skate_mount.npz")
-  np.testing.assert_allclose(data["joint_pos"], mount_motion.joint_pos, atol=1e-5)
+  targets = skate_mount.pd_targets()
+  np.testing.assert_allclose(data["joint_pos"], targets, atol=1e-5)
+  rate = np.gradient(targets, 1.0 / skate_mount.FPS, axis=0)
+  np.testing.assert_allclose(data["joint_vel"], rate, atol=1e-4)
+  np.testing.assert_allclose(
+    data["joint_pos_kinematic"], mount_motion.joint_pos, atol=1e-5
+  )
+
+
+def test_commanded_angles_stay_inside_limits_and_speeds(mount_motion):
+  k = md.kinematics()
+  targets = skate_mount.pd_targets()
+  assert (targets > k.lower + 0.02).all()
+  assert (targets < k.upper - 0.02).all()
+  speed = np.abs(np.diff(targets, axis=0)) * skate_mount.FPS
+  assert speed.max() < 15.0
+  # At the stand the feed-forward is small: resets use the designed angles.
+  assert np.abs(targets[0] - mount_motion.joint_pos[0]).max() < 0.08
 
 
 def test_deck_feet_land_near_the_centre_line_and_stay(mount_motion):

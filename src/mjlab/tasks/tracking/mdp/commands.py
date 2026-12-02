@@ -40,6 +40,14 @@ class MotionLoader:
     data = np.load(motion_file)
     self.joint_pos = torch.tensor(data["joint_pos"], dtype=torch.float32, device=device)
     self.joint_vel = torch.tensor(data["joint_vel"], dtype=torch.float32, device=device)
+    # The joint angles the body arrays were made from, when ``joint_pos`` is a
+    # commanded reference that differs from them (e.g. a gravity feed-forward
+    # added); resets put the robot here. Defaults to ``joint_pos``.
+    self.reset_joint_pos = (
+      torch.tensor(data["joint_pos_kinematic"], dtype=torch.float32, device=device)
+      if "joint_pos_kinematic" in data
+      else self.joint_pos
+    )
     self._body_pos_w = torch.tensor(
       data["body_pos_w"], dtype=torch.float32, device=device
     )
@@ -354,7 +362,7 @@ class MotionCommand(CommandTerm):
     root_lin_vel += rand_samples[:, :3]
     root_ang_vel += rand_samples[:, 3:]
 
-    joint_pos = self.joint_pos[env_ids].clone()
+    joint_pos = self.motion.reset_joint_pos[self.time_steps[env_ids]].clone()
     joint_vel = self.joint_vel[env_ids]
 
     joint_pos += sample_uniform(
@@ -577,7 +585,7 @@ class MotionCommand(CommandTerm):
       self.body_quat_w[env_ids, 0],
       self.body_lin_vel_w[env_ids, 0],
       self.body_ang_vel_w[env_ids, 0],
-      self.joint_pos[env_ids],
+      self.motion.reset_joint_pos[self.time_steps[env_ids]],
       self.joint_vel[env_ids],
     )
 
