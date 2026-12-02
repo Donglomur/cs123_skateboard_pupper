@@ -1130,6 +1130,102 @@ Back-Carve run (`87l787d6`); caster ramp resumes from the forward caster run
 (`wckra62q`) once that has finished. 2500 iterations each, usual early checks
 and checkpoint rides.
 
+## Task 17: the board as built: one front caster, stock rear truck
+
+Ethan, 2026-12-01 about 16:10, with two photos: two swivel casters do not fit
+at the front, so the board now has ONE swivel caster (Everbilt 4334024EB) at
+the front on a white printed adapter block bolted through the four original
+front-truck holes, and the stock rear truck with its two wheels. A
+three-wheeled board. The two-caster front layout (Tasks 15 and 16) is no
+longer the hardware; its tasks stay in the code.
+
+What changes physically, and so in the model:
+
+- The front is a single point on the centre line. The support under the board
+  is a triangle (front caster, two rear wheels 0.104 apart), and the caster's
+  contact point moves up to the trail (0.024) to either side as it swivels.
+- Nothing at the front stops the deck leaning any more. The deck rolls on the
+  rear truck's bushings alone, and a lean steers the rear truck as before. So
+  on this layout the `deck_roll` joint is LIVE again (not locked), with the
+  rear truck's steer equality kept, and the roll stiffness is one truck's
+  share: half the two-truck value.
+
+**Files:**
+- Modify: `src/mjlab/asset_zoo/robots/mini_cruiser/skateboard_constants.py`,
+  `src/mjlab/tasks/pupper_skate/pupper_skate_split_env_cfg.py`,
+  `src/mjlab/tasks/pupper_skate/config/__init__.py`,
+  `skateboard/tools/make_notebook.py` and the regenerated notebook
+- Test: `tests/test_pupper_skateboard.py`, `tests/test_pupper_skate_split.py`,
+  `tests/test_skate_notebook.py`
+
+**Interfaces, produces:**
+- `running_gear` gains `"front_caster_single"`: one caster named `caster_f`
+  with hinge `caster_f_swivel` on the centre line at `x = +wheelbase / 2`
+  (the adapter uses the front truck's bolt holes, so the swivel axis is taken
+  to be where the front axle was), carrying one wheel. The tasks address four
+  wheels by name (`wheel_{fl,fr,rl,rr}_collision`, `wheel_.*_spin`): find
+  every place those names are used (the split configs' sensors and events,
+  `WHEEL_GEOM_NAMES`, the tools) and choose the smallest sound way to give
+  this layout one front wheel: either a layout-aware list of wheel names used
+  by the configs, or keeping the name `wheel_fl` for the single wheel and
+  making the consumers tolerate a missing `wheel_fr`. State which and why. Do
+  not fake a second front wheel.
+- The single caster hangs from the DECK body if the solver is stable that way
+  (it bolts to the deck); if not, from the board body, and say what that
+  costs in fidelity.
+- Rear: the stock rear truck exactly as on the trucks board, WITH its steer
+  equality, and the `deck_roll` joint live with stiffness
+  `0.5 * roll_stiffness`, damping `0.5 * roll_damping`, the stock roll limit.
+- `caster_riser` such that the deck is level at 0.103: preset
+  `CASTER_SINGLE_PARAMS`. Mass: stock board less one truck and two wheels
+  (0.45 kg, assumed) plus one caster (0.177) plus the adapter block (assume
+  0.05 kg, say so).
+- Ride tasks through the existing `_on_casters` helper with a new layout
+  value `"single"`, which on this layout KEEPS the `truck_stiffness` event
+  (the deck leans again) and keeps everything else the helper does:
+  - `Mjlab-SkateSplit-Steer-Caster1-Pupper-v3` (forward with steering)
+  - `Mjlab-SkateSplit-Steer-Back-Carve-Caster1-Pupper-v3`
+  - `Mjlab-SkateSplit-Steer-Hold-Ramp-Caster1-Pupper-v3`
+  The notebook's caster branch (`"Caster" in TASK`) already covers them; add
+  rows and pick lines.
+
+- [ ] **Step 1: failing tests (model).** Names; default board hash unchanged;
+  rest (deck top 0.103 within 2 mm, three wheels on the floor); pushes (+x
+  rolls; +y at the deck centre pivots about the rear, rear slip in the board
+  frame under 0.03 m, yaw change at least 0.3 rad); yaw under 0.4 N*m
+  recorded; the deck leans under a side load and the rear truck steers with
+  it (sign as on the trucks board).
+- [ ] **Step 2: tip and lean table (report, with one robust assertion).** A
+  steady 15 N down on the deck top at x = +0.10, 0.0 and -0.10 (about where
+  the front left foot, the middle and the back left foot stand) and y = 0,
+  +0.01, +0.02, +0.03, +0.04, for caster angles 0, +pi/2 and -pi/2: record
+  the deck roll angle and which wheels stay on the floor. Same table for the
+  trucks board and the two-caster front board. Assert only what is robustly
+  true.
+- [ ] **Step 3: failing tests (tasks)**, then implement: configs equal their
+  two-caster counterparts except the board preset and the kept
+  `truck_stiffness` event; every other task unchanged; registration; notebook
+  weight loop gives each new id the same weights as its two-caster
+  counterpart.
+- [ ] **Step 4: build check** for the three tasks (play env builds, resets,
+  100 zero-action steps, no NaN; feet where the split stance expects; closest
+  approach between the caster wheel, its brake lever side excluded, and any
+  robot link).
+- [ ] **Step 5: untrained rides on the single-caster forward task** (scratch
+  probe in `eval/`, 16 envs, seed 0, 0.3 m/s, 20 s, x3 wheel drag; sticks 0,
+  +0.5, -0.5): steer v10
+  (`skateboard/policies/split_steer_v10_max0.3_policy.json`) and the
+  two-caster checkpoint at
+  `.superpowers/sdd/PLAN_COURSE/eval/ckpt/caster2_latest.pt` if that file
+  exists. Report resets by termination, end speed, heading change, board yaw
+  rate, and the largest deck roll angle reached.
+- [ ] **Step 6:** run `FORCE_CPU=1 uv run pytest tests/test_pupper_skateboard.py tests/test_pupper_skate_split.py tests/test_skate_notebook.py`; all pass.
+- [ ] **Step 7:** commit: `feat: add the single front caster board and its ride tasks`
+
+**Training (controller):** forward first, from whichever start rides the
+single-caster board better untrained (v10 or the two-caster run), then
+backward and ramp.
+
 ## Accounting
 
 - **Skipped:** tight turns (board limit); ramp transitions in sim (gravity
