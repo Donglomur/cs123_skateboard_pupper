@@ -1226,6 +1226,80 @@ What changes physically, and so in the model:
 single-caster board better untrained (v10 or the two-caster run), then
 backward and ramp.
 
+## Task 18: mount tasks on the single-caster board
+
+Ethan, 2026-12-01: train Nicholas's reverse-curriculum mount policy (draft PR
+#1, branch `feat/teleop-board-mount`, head af802dd) for the single-caster
+board. Research: `.superpowers/sdd/PLAN_COURSE/mount-on-caster1.md` (git-ignored
+workspace). Decisions taken from it:
+
+- Use the PR's proprioceptive actor (its "contract 3" tasks: the actor sees the
+  same 48 x 20 frame as the ride, only the critic sees the privileged mount
+  state). The PR's qualified policy (contract 4, 268 inputs) reads the deck
+  pose and support flags from the simulator and cannot run on the robot.
+- Do not merge the PR (244 files). Bring in only what the mount tasks need,
+  with Nicholas credited in the commit message body as the author of the
+  approach and the copied files.
+- Train from scratch through the PR's stages: settle, one foot on the deck,
+  floor start. No checkpoint ships with the PR.
+
+**Files:**
+- Create (copied from the PR at af802dd, then adapted):
+  `src/mjlab/tasks/pupper_skate/pupper_skate_mount_env_cfg.py`,
+  `src/mjlab/tasks/pupper_skate/mdp/mount.py`, and any module those two import
+  that is not on our branch (`mount_curriculum.py`, runner config), nothing
+  else
+- Modify: `src/mjlab/tasks/pupper_skate/pupper_skate_split_env_cfg.py` (a
+  board-only caster helper), `src/mjlab/tasks/pupper_skate/config/__init__.py`,
+  `src/mjlab/tasks/pupper_skate/mdp/__init__.py` if terms are exported there,
+  `skateboard/tools/make_notebook.py` and the regenerated notebook
+- Test: `tests/test_pupper_skate_mount.py` (new; bring the PR's mount tests
+  that still apply), `tests/test_skate_notebook.py`
+
+**Interfaces, produces:**
+- `_caster_board(cfg, layout)`: the board-only half of `_on_casters` (board
+  entity from the preset, `wheel_friction` on `wheel_geom_names`, swivel drag
+  randomisation, `truck_stiffness` kept on `"single"`), with no reward edits;
+  `_on_casters` calls it and then does its reward edits, behaviour unchanged.
+- The mount reset must leave the caster swivel at a random angle in
+  (-pi, pi): the PR's reset zeroes it; apply the swivel reset after the mount
+  reset.
+- Task ids, each the PR's contract-3 task on `CASTER_SINGLE_PARAMS`:
+  `Mjlab-SkateSplit-MountSettle-Caster1-Pupper-v3`,
+  `Mjlab-SkateSplit-MountOneFoot-Caster1-Pupper-v3`,
+  `Mjlab-SkateSplit-Mount-Caster1-Pupper-v3` (floor start, free board).
+  Any fixed-board stage must build the single-caster board, not the default.
+- Success window: the PR's, with the board fore-aft bound tightened to 0.03 m
+  so a mounted state is inside the Caster1 ride's start spread.
+- `board_tipped` terminates the mount tasks.
+- Notebook: a `-Mount` branch so the split branch does not overwrite the mount
+  tasks' own weights (`action_rate_l2`, `torque_saturation`, `board_still`);
+  rows and pick lines for the three ids, with RESUME_FROM guidance (stage N
+  resumes from stage N-1's run).
+
+- [ ] **Step 1:** fetch the PR (`git fetch team pull/1/head`), copy the files
+  with `git show FETCH_HEAD:<path> > <path>`, list every import that does not
+  resolve on our branch and bring or replace it.
+- [ ] **Step 2: failing tests:** the three ids are registered and build; the
+  actor observation is the ride's 48 x 20 proprio frame and no actor term
+  reads the board; the critic has the privileged mount state; the board is
+  the single-caster preset with three wheels; swivel angle after reset spans
+  more than 3 rad over 64 envs; `board_tipped` is a termination; success
+  bound 0.03; `_on_casters` configs fingerprint-identical to before; every
+  other task unchanged; notebook weight loop leaves the mount weights alone.
+- [ ] **Step 3:** implement; run failing tests to green.
+- [ ] **Step 4: smoke test on CPU:** each task: 16 envs, reset, 200
+  zero-action steps, no NaN; report termination counts, how many envs start
+  inside the success window per stage, and the share that tips at zero action.
+- [ ] **Step 5:** `FORCE_CPU=1 uv run pytest tests/test_pupper_skate_mount.py tests/test_pupper_skate_split.py tests/test_skate_notebook.py`; all pass.
+- [ ] **Step 6:** commit: `feat: add mount tasks on the single front caster board`
+  with a body line `Mount tasks and reverse curriculum by Nicholas (PR #1).`
+
+**Training (controller):** settle about 300 iterations, one-foot about 800,
+floor 2000+, each resumed from the stage before; audit each stage before the
+next. Go/no-go for the demo on 2026-12-02 evening: under about half of sim
+mounts succeeding means the dog is placed on the board by hand.
+
 ## Accounting
 
 - **Skipped:** tight turns (board limit); ramp transitions in sim (gravity
