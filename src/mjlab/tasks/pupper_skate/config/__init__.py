@@ -6,6 +6,7 @@ from mjlab.tasks.pupper_skate.pupper_skate_env_cfg import (
 )
 from mjlab.tasks.pupper_skate.pupper_skate_mount_env_cfg import (
   pupper_skate_mount_caster1_env_cfg,
+  pupper_skate_mount_settle_wide_caster1_env_cfg,
 )
 from mjlab.tasks.pupper_skate.pupper_skate_split_env_cfg import (
   pupper_skate_split_back_carve_env_cfg,
@@ -221,3 +222,16 @@ for _stage, _task in enumerate(
     rl_cfg=_mount_runner_cfg(_stage),
     runner_cls=PupperOnPolicyRunner,
   )
+
+# Between the settle and one-foot stages on the single-caster board: the settle
+# start with the board up to 4 cm further out (the one-foot start's is 6.9 cm).
+# Resume it from the settle run; the one-foot stage then resumes from it.
+_wide_runner_cfg = _mount_runner_cfg(0)
+_wide_runner_cfg.experiment_name = "pupper_skate_mount_settle_wide_caster1"
+register_mjlab_task(
+  task_id="Mjlab-SkateSplit-MountSettleWide-Caster1-Pupper-v3",
+  env_cfg=pupper_skate_mount_settle_wide_caster1_env_cfg(),
+  play_env_cfg=pupper_skate_mount_settle_wide_caster1_env_cfg(play=True),
+  rl_cfg=_wide_runner_cfg,
+  runner_cls=PupperOnPolicyRunner,
+)

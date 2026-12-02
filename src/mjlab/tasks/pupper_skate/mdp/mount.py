@@ -510,6 +510,28 @@ def mount_yaw(env: ManagerBasedRlEnv) -> torch.Tensor:
   return support.float() * torch.exp(-(m["yaw_error"] / 0.08).square())
 
 
+def reset_mount_mixed(
+  env: ManagerBasedRlEnv,
+  env_ids: torch.Tensor | None,
+  starts: tuple[dict, ...],
+  shares: tuple[float, ...],
+) -> None:
+  """``reset_mount_layout`` from one of ``starts``, drawn per env by ``shares``.
+
+  Each start is a full ``reset_mount_layout`` parameter set; ``shares`` are
+  relative weights. Every selected env is reset by exactly one start.
+  """
+  if len(starts) != len(shares) or not starts or min(shares) < 0 or sum(shares) <= 0:
+    raise ValueError("reset_mount_mixed needs one non-negative share per start")
+  ids = resolve_env_ids(env, env_ids)
+  weights = torch.tensor(shares, device=env.device, dtype=torch.float)
+  pick = torch.multinomial(weights, len(ids), replacement=True)
+  for index, params in enumerate(starts):
+    chosen = ids[pick == index]
+    if len(chosen):
+      reset_mount_layout(env, chosen, **params)
+
+
 class mount_success_within(mount_success):
   """``mount_success`` with the board's fore-aft offset within ``max_board_x``.
 

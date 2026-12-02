@@ -32,9 +32,11 @@ from mjlab.tasks.pupper_skate.mdp import mount
 from mjlab.tasks.pupper_skate.pupper_skate_mount_env_cfg import (
   CASTER1_MOUNT_BOARD_X_TOLERANCE,
   CASTER1_MOUNT_TRAIN_ANG_SPEED,
+  CASTER1_MOUNT_WIDE_BOARD_DY,
   CASTER1_MOUNT_YAW_WEIGHT,
   pupper_skate_mount_caster1_env_cfg,
   pupper_skate_mount_env_cfg,
+  pupper_skate_mount_settle_wide_caster1_env_cfg,
 )
 from mjlab.tasks.pupper_skate.pupper_skate_split_env_cfg import (
   CASTER_SWIVEL_START_RANGE,
@@ -287,6 +289,7 @@ CASTER1_MOUNT_TASKS = (
   "Mjlab-SkateSplit-MountOneFoot-Caster1-Pupper-v3",
   "Mjlab-SkateSplit-Mount-Caster1-Pupper-v3",
 )
+WIDE_TASK = "Mjlab-SkateSplit-MountSettleWide-Caster1-Pupper-v3"
 CASTER1_RIDE_TASKS = (
   "Mjlab-SkateSplit-Steer-Caster1-Pupper-v3",
   "Mjlab-SkateSplit-Steer-Back-Carve-Caster1-Pupper-v3",
@@ -508,7 +511,7 @@ def test_mount_yaw_is_on_the_caster1_mount_tasks_alone():
       assert term.weight == 2.0
     for task in list_tasks():
       rewards = load_env_cfg(task, play=play).rewards
-      if task in CASTER1_MOUNT_TASKS:
+      if task in (*CASTER1_MOUNT_TASKS, WIDE_TASK):
         assert rewards["mount_yaw"].weight == 2.0, task
       else:
         assert "mount_yaw" not in rewards, task
@@ -566,11 +569,16 @@ def test_caster1_mount_tasks_leave_the_other_tasks_as_they_were(play):
     "balance": pupper_skate_split_balance_env_cfg,
     "steer": pupper_skate_split_steer_env_cfg,
     "mount": pupper_skate_mount_env_cfg,
+    "mount_settle": lambda play: pupper_skate_mount_env_cfg(play=play, stage=0),
+    "mount_settle_caster1": lambda play: pupper_skate_mount_caster1_env_cfg(
+      play=play, stage=0
+    ),
   }
   before = {name: _cfg_text(make(play=play)) for name, make in makers.items()}
   # Built in between, so a shared dict or range object would show.
   for stage in (0, 1, 2):
     pupper_skate_mount_caster1_env_cfg(play=play, stage=stage)
+  pupper_skate_mount_settle_wide_caster1_env_cfg(play=play)
   for name, make in makers.items():
     assert _cfg_text(make(play=play)) == before[name], name
 
@@ -658,5 +666,117 @@ def test_caster1_nominal_terminal_pose_can_complete():
         completed = True
         break
     assert completed, "The terminal stance never met the Caster1 success dwell"
+  finally:
+    env.close()
+
+
+##
+# Caster1 MountSettleWide: the settle start with the board further out.
+##
+
+
+def test_settle_wide_task_is_registered_after_the_settle_stage():
+  assert WIDE_TASK in list_tasks()
+  assert load_runner_cls(WIDE_TASK) is PupperOnPolicyRunner
+  rl = load_rl_cfg(WIDE_TASK)
+  settle = load_rl_cfg(CASTER1_MOUNT_TASKS[0])
+  assert isinstance(rl, RslRlOnPolicyRunnerCfg)
+  assert rl.experiment_name == "pupper_skate_mount_settle_wide_caster1"
+  rl.experiment_name = settle.experiment_name
+  assert repr(rl) == repr(settle)
+  for play in (False, True):
+    assert _cfg_text(load_env_cfg(WIDE_TASK, play=play)) == _cfg_text(
+      pupper_skate_mount_settle_wide_caster1_env_cfg(play=play)
+    ), play
+
+
+@pytest.mark.parametrize("play", [False, True])
+def test_settle_wide_differs_from_the_settle_stage_only_in_its_board_offset(play):
+  wide = pupper_skate_mount_settle_wide_caster1_env_cfg(play=play)
+  stage = pupper_skate_mount_caster1_env_cfg(play=play, stage=0)
+  a, b = _cfg_text(wide), _cfg_text(stage)
+  for key in a:
+    if key != "events":
+      assert a[key] == b[key], key
+  assert list(wide.events) == list(stage.events)
+  for name in wide.events:
+    if name != "reset_mount":
+      assert repr(wide.events[name]) == repr(stage.events[name]), name
+  reset = wide.events["reset_mount"]
+  assert reset.func is mount.reset_mount_mixed and reset.mode == "reset"
+  settle = stage.events["reset_mount"].params
+  x, y = settle["board_offset"]
+  assert reset.params["starts"] == tuple(
+    {**settle, "board_offset": (x, y + dy)} for dy in CASTER1_MOUNT_WIDE_BOARD_DY
+  )
+  assert reset.params["shares"] == (1.0,) * 5
+  assert CASTER1_MOUNT_WIDE_BOARD_DY == (0.0, 0.01, 0.02, 0.03, 0.04)
+  # The stage's own start is one of them; success still asks for its offset.
+  assert reset.params["starts"][0] == settle
+  assert repr(wide.terminations) == repr(stage.terminations)
+
+
+def test_settle_wide_left_feet_stay_inside_the_deck_outline():
+  """At every offset both left foot centres are inside the success inset."""
+  _, _, data = _seed_geometry(0)
+  board_x, board_y = (
+    pupper_skate_mount_env_cfg(stage=0).events["reset_mount"].params["board_offset"]
+  )
+  for dy in CASTER1_MOUNT_WIDE_BOARD_DY:
+    for leg in ("front_l", "back_l"):
+      foot = data.site(f"leg_{leg}_3_foot_site").xpos
+      x = torch.tensor([foot[0] - board_x])
+      lateral = abs(foot[1] - (board_y + dy))
+      assert lateral <= float(mount._half_width(x)) - mount.MOUNT_DECK_INSET, (dy, leg)
+
+
+def test_reset_mount_mixed_resets_each_env_once_by_share(monkeypatch):
+  calls = []
+  monkeypatch.setattr(
+    mount, "reset_mount_layout", lambda env, ids, **p: calls.append((ids, p))
+  )
+  env = cast(ManagerBasedRlEnv, SimpleNamespace(num_envs=4000, device="cpu"))
+  torch.manual_seed(0)
+  mount.reset_mount_mixed(env, None, starts=({"k": 0}, {"k": 1}), shares=(1, 3))
+  assert [p for _, p in calls] == [{"k": 0}, {"k": 1}]
+  ids = torch.cat([i for i, _ in calls])
+  assert sorted(ids.tolist()) == list(range(4000))
+  assert len(calls[0][0]) == pytest.approx(1000, abs=120)
+  calls.clear()
+  subset = torch.tensor([3, 7])
+  mount.reset_mount_mixed(env, subset, starts=({"k": 0}, {"k": 1}), shares=(0, 1))
+  assert len(calls) == 1 and calls[0][0].tolist() == [3, 7]
+  with pytest.raises(ValueError):
+    mount.reset_mount_mixed(env, None, starts=({"k": 0},), shares=(1, 1))
+
+
+@pytest.mark.slow
+def test_settle_wide_task_builds_steps_and_spreads_its_board():
+  cfg = load_env_cfg(WIDE_TASK)
+  cfg.scene.num_envs = 40
+  cfg.seed = 0
+  env = ManagerBasedRlEnv(cfg=cfg, device=get_test_device())
+  try:
+    obs, _ = env.reset()
+    actor = obs["actor"]
+    assert isinstance(actor, torch.Tensor) and actor.shape == (40, 48 * 20)
+    lateral = (
+      env.scene["board"].data.root_link_pos_w[:, 1]
+      - env.scene["robot"].data.root_link_pos_w[:, 1]
+    ).cpu()
+    # Board offset 0.146 + dy, robot xy noise 3 mm, scene yaw 0.02 rad.
+    dy = (
+      lateral
+      - pupper_skate_mount_env_cfg(stage=0)
+      .events["reset_mount"]
+      .params["board_offset"][1]
+    )
+    levels = torch.tensor(CASTER1_MOUNT_WIDE_BOARD_DY)
+    nearest = (dy[:, None] - levels[None]).abs().min(dim=1)
+    assert (nearest.values < 0.006).all()
+    assert len(set(nearest.indices.tolist())) >= 4
+    for _ in range(5):
+      obs, reward, _, _, _ = env.step(torch.zeros(40, 12, device=env.device))
+      assert torch.isfinite(reward).all()
   finally:
     env.close()

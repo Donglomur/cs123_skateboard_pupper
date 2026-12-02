@@ -642,3 +642,19 @@ def test_only_the_caster1_back_table_carries_the_wide_line_term():
       assert rewards["board_heading_wide"].weight == 2.0
     else:
       assert "board_heading_wide" not in weights, task
+
+
+def test_notebook_offers_the_settle_wide_mount_at_the_settle_weights():
+  task = "Mjlab-SkateSplit-MountSettleWide-Caster1-Pupper-v3"
+  settings = [c for c in _code_cells() if "NUM_ENVS = " in c]
+  assert len(settings) == 1
+  assert f"#   {task}" in settings[0]
+  row = [ln for ln in NOTEBOOK.read_text().splitlines() if f"| `{task}` |" in ln]
+  assert len(row) == 1 and "RESUME_FROM" in row[0]
+  scope: dict = {"TASK": task}
+  exec(_reward_weights_cell(), scope)
+  rewards = load_env_cfg(task).rewards
+  assert set(scope["REWARD_WEIGHTS"]) == set(rewards)
+  for name, weight in scope["REWARD_WEIGHTS"].items():
+    assert weight == pytest.approx(rewards[name].weight), name
+  assert repr(rewards) == repr(load_env_cfg(MOUNT_TASKS[0]).rewards)

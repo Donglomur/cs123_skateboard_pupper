@@ -317,3 +317,40 @@ def pupper_skate_mount_caster1_env_cfg(
     func=mount.mount_yaw, weight=CASTER1_MOUNT_YAW_WEIGHT
   )
   return cfg
+
+
+# The settle start with the board moved away from the robot (+y) by one of
+# these, equal shares. The PR's one-foot start puts the board 6.9 cm further
+# out than the split stance (0.215 vs 0.146): from there the settle policy
+# splays its front-left leg and rolls past fell_over's 0.6 rad within 0.3 s, on
+# this board and the stock one. From the settle start it succeeds 16/16 at
+# 0 cm, 8/16 at 2 cm and 0/16 at 3.5 cm (14/16 still standing at 4 s).
+# Beyond about 4 cm the left feet leave the deck's inset outline.
+CASTER1_MOUNT_WIDE_BOARD_DY = (0.0, 0.01, 0.02, 0.03, 0.04)
+
+
+def pupper_skate_mount_settle_wide_caster1_env_cfg(
+  play: bool = False,
+) -> ManagerBasedRlEnvCfg:
+  """Caster1 stage 0 (settle) with the board further out, a bridge to stage 1.
+
+  ``pupper_skate_mount_caster1_env_cfg(stage=0)`` with its ``reset_mount``
+  replaced by ``mount.reset_mount_mixed`` over stage 0's own reset at each
+  board offset of CASTER1_MOUNT_WIDE_BOARD_DY. Success still asks for the
+  split stance's offset (2.5 cm laterally), so the wider starts must close the
+  gap. Everything else, the event order included, is the settle task's.
+  """
+  cfg = pupper_skate_mount_caster1_env_cfg(play=play, stage=0)
+  settle = cfg.events["reset_mount"].params
+  x, y = settle["board_offset"]
+  cfg.events["reset_mount"] = EventTermCfg(
+    func=mount.reset_mount_mixed,
+    mode="reset",
+    params={
+      "starts": tuple(
+        {**settle, "board_offset": (x, y + dy)} for dy in CASTER1_MOUNT_WIDE_BOARD_DY
+      ),
+      "shares": tuple(1.0 for _ in CASTER1_MOUNT_WIDE_BOARD_DY),
+    },
+  )
+  return cfg
