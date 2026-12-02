@@ -76,6 +76,9 @@ from mjlab.tasks.pupper_skate.pupper_skate_split_env_cfg import (
   BOARD_SLIDE_STD,
   CASTER1_BACK_HEADING_WIDE_STD,
   CASTER1_BACK_HEADING_WIDE_WEIGHT,
+  CASTER1_ROBUST_BOARD_Y_RANGE,
+  CASTER1_ROBUST_BOARD_YAW_RANGE,
+  CASTER1_ROBUST_PUSH_RANGE,
   CASTER_BOARD_HEADING_HOLD_WEIGHT,
   CASTER_BOARD_YAW_STD,
   CASTER_CARVE_GAIN,
@@ -105,6 +108,7 @@ from mjlab.tasks.pupper_skate.pupper_skate_split_env_cfg import (
   pupper_skate_split_back_carve_env_cfg,
   pupper_skate_split_back_env_cfg,
   pupper_skate_split_balance_env_cfg,
+  pupper_skate_split_caster1_robust_env_cfg,
   pupper_skate_split_caster_back_carve_env_cfg,
   pupper_skate_split_caster_env_cfg,
   pupper_skate_split_caster_ramp_env_cfg,
@@ -4311,3 +4315,95 @@ def test_caster1_back_carve_command_clip():
   assert clip is not None
   assert clip["vx"] == (-0.3, 0.0)
   assert clip["wz"] == (-0.6, 0.6)
+
+
+##
+# Caster1 Robust: the Caster1 steer task with a wider start in training.
+##
+
+CASTER1_ROBUST_TASK = "Mjlab-SkateSplit-Steer-Caster1-Robust-Pupper-v3"
+
+
+def test_caster1_robust_constants_cover_the_audit_rows():
+  # The ride audit's start rows on v19, with the robot's own reset noise
+  # (+-1 cm, +-0.05 rad) on top: board_y_+2cm pins the board 2 cm out,
+  # board_yaw_0.15 shifts the task's +-0.15 rad by 0.15, and shove_fwd_0.5
+  # kicks 0.5 m/s. Each lies inside the new range with room to spare.
+  assert CASTER1_ROBUST_BOARD_Y_RANGE == (-0.03, 0.04)
+  assert CASTER1_ROBUST_BOARD_YAW_RANGE == (-0.35, 0.35)
+  assert CASTER1_ROBUST_PUSH_RANGE == (-0.6, 0.6)
+  steer = pupper_skate_split_caster_env_cfg(layout="single")
+  pose = steer.events["reset_board"].params["pose_range"]
+  assert pose["y"] == (-0.02, 0.02) and pose["yaw"] == (-0.15, 0.15)
+  assert 0.02 + 0.01 < CASTER1_ROBUST_BOARD_Y_RANGE[1]
+  assert CASTER1_ROBUST_BOARD_Y_RANGE[0] <= -0.03
+  assert pose["yaw"][1] + 0.15 < CASTER1_ROBUST_BOARD_YAW_RANGE[1]
+  assert 0.5 < CASTER1_ROBUST_PUSH_RANGE[1]
+  push = steer.events["push_robot"].params["velocity_range"]
+  assert push == {"x": (-0.35, 0.35), "y": (-0.35, 0.35)}
+
+
+@pytest.mark.parametrize("play", (False, True))
+def test_caster1_robust_is_caster1_but_the_start_ranges(play):
+  cfg = pupper_skate_split_caster1_robust_env_cfg(play=play)
+  expected = pupper_skate_split_caster_env_cfg(play=play, layout="single")
+  if not play:
+    board = expected.events["reset_board"]
+    board.params["pose_range"] = {
+      "x": (-0.03, 0.03),
+      "y": (-0.03, 0.04),
+      "yaw": (-0.35, 0.35),
+    }
+    kick = {"x": (-0.6, 0.6), "y": (-0.6, 0.6)}
+    expected.events["push_robot"].params["velocity_range"] = kick
+  _assert_fingerprint(_fingerprint(expected), cfg)
+  # The pin on the parent still holds: Caster1 is steer through the changes.
+  _assert_fingerprint(
+    _expected_on_single_caster(pupper_skate_split_steer_env_cfg(play=play)),
+    pupper_skate_split_caster_env_cfg(play=play, layout="single"),
+  )
+
+
+@pytest.mark.parametrize("play", (False, True))
+def test_caster1_robust_leaves_every_other_task_as_it_was(play):
+  makers = {
+    "steer": pupper_skate_split_steer_env_cfg,
+    "ride": pupper_skate_split_ride_env_cfg,
+    "balance": pupper_skate_split_balance_env_cfg,
+    "back_carve": pupper_skate_split_back_carve_env_cfg,
+    "caster_front": pupper_skate_split_caster_env_cfg,
+    "caster_back_carve": pupper_skate_split_caster_back_carve_env_cfg,
+    "caster_ramp": pupper_skate_split_caster_ramp_env_cfg,
+    **{
+      f"caster1_{kind}": lambda play, kind=kind: _caster1_cfg(kind, play)
+      for kind in CASTER1_TASKS
+    },
+  }
+  before = {name: _fingerprint(make(play=play)) for name, make in makers.items()}
+  pupper_skate_split_caster1_robust_env_cfg(play=play)
+  for name, make in makers.items():
+    assert _fingerprint(make(play=play)) == before[name], name
+  # And through the registry: every other skate task is its own config.
+  for kind, task in CASTER1_TASKS.items():
+    assert _fingerprint(load_env_cfg(task, play=play)) == before[f"caster1_{kind}"]
+
+
+def test_caster1_robust_task_is_registered():
+  assert CASTER1_ROBUST_TASK in list_tasks()
+  for play in (False, True):
+    assert _fingerprint(load_env_cfg(CASTER1_ROBUST_TASK, play=play)) == _fingerprint(
+      pupper_skate_split_caster1_robust_env_cfg(play=play)
+    ), play
+
+
+@pytest.mark.slow
+def test_caster1_robust_task_builds_and_steps():
+  cfg = load_env_cfg(CASTER1_ROBUST_TASK)
+  cfg.scene.num_envs = 2
+  env = ManagerBasedRlEnv(cfg=cfg, device=get_test_device())
+  obs, _ = env.reset()
+  _, reward, _, _, _ = env.step(torch.zeros(2, 12, device=env.device))
+  actor = obs["actor"]
+  assert isinstance(actor, torch.Tensor) and actor.shape == (2, 48 * 20)
+  assert torch.isfinite(reward).all()
+  env.close()

@@ -680,3 +680,23 @@ def test_notebook_offers_the_wide2_and_mix_mounts_at_their_stage_weights(task, b
   for name, weight in scope["REWARD_WEIGHTS"].items():
     assert weight == pytest.approx(rewards[name].weight), name
   assert repr(rewards) == repr(load_env_cfg(MOUNT_TASKS[base]).rewards)
+
+
+def test_notebook_offers_the_caster1_robust_task_at_the_caster1_weights():
+  task = "Mjlab-SkateSplit-Steer-Caster1-Robust-Pupper-v3"
+  settings = [c for c in _code_cells() if "NUM_ENVS = " in c]
+  assert len(settings) == 1
+  assert f"#   {task}" in settings[0]
+  row = [ln for ln in NOTEBOOK.read_text().splitlines() if f"| `{task}` |" in ln]
+  assert len(row) == 1 and "RESUME_FROM" in row[0]
+  scope: dict = {"TASK": task}
+  exec(_reward_weights_cell(), scope)
+  caster1: dict = {"TASK": "Mjlab-SkateSplit-Steer-Caster1-Pupper-v3"}
+  exec(_reward_weights_cell(), caster1)
+  assert scope["REWARD_WEIGHTS"] == caster1["REWARD_WEIGHTS"]
+  rewards = load_env_cfg(task).rewards
+  assert set(scope["REWARD_WEIGHTS"]) == set(rewards)
+  for name, weight in scope["REWARD_WEIGHTS"].items():
+    assert weight == pytest.approx(rewards[name].weight), name
+  caster1_rewards = load_env_cfg("Mjlab-SkateSplit-Steer-Caster1-Pupper-v3").rewards
+  assert repr(rewards) == repr(caster1_rewards)

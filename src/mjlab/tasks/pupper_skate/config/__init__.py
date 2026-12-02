@@ -14,6 +14,7 @@ from mjlab.tasks.pupper_skate.pupper_skate_split_env_cfg import (
   pupper_skate_split_back_carve_env_cfg,
   pupper_skate_split_back_env_cfg,
   pupper_skate_split_balance_env_cfg,
+  pupper_skate_split_caster1_robust_env_cfg,
   pupper_skate_split_caster_back_carve_env_cfg,
   pupper_skate_split_caster_env_cfg,
   pupper_skate_split_caster_ramp_env_cfg,
@@ -167,6 +168,15 @@ register_mjlab_task(
   task_id="Mjlab-SkateSplit-Steer-Caster1-Pupper-v3",
   env_cfg=pupper_skate_split_caster_env_cfg(layout="single"),
   play_env_cfg=pupper_skate_split_caster_env_cfg(play=True, layout="single"),
+  rl_cfg=_skate_runner_cfg(),
+  runner_cls=PupperOnPolicyRunner,
+)
+
+# The same, with a wider hand placement and harder shoves in training.
+register_mjlab_task(
+  task_id="Mjlab-SkateSplit-Steer-Caster1-Robust-Pupper-v3",
+  env_cfg=pupper_skate_split_caster1_robust_env_cfg(),
+  play_env_cfg=pupper_skate_split_caster1_robust_env_cfg(play=True),
   rl_cfg=_skate_runner_cfg(),
   runner_cls=PupperOnPolicyRunner,
 )

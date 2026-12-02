@@ -293,6 +293,20 @@ CASTER_BOARD_HEADING_HOLD_WEIGHT = 1.0
 # at 60. The deploy contract (clip, threshold, gains) is unchanged.
 CASTER1_BACK_HEADING_WIDE_STD = 0.5
 CASTER1_BACK_HEADING_WIDE_WEIGHT = 2.0
+# Caster1 Robust only, in training: a wider hand placement and harder shoves.
+# Steer v19 on the Caster1 board tipped boards in the first 2 s of the ride
+# audit's board_y_+2cm (board fixed 2 cm further out, the edge of steer's
+# +-2 cm), board_yaw_0.15 (the board 0 to 0.3 rad off, past steer's 0.15) and
+# kp_x0.7 rows, and on shove_fwd_0.5 (past steer's 0.35 m/s shoves). These
+# ranges hold those rows well inside, plus the robot's own +-1 cm and +-0.05
+# rad. Toward the robot (-y) the stance cannot hold a wide start: with zero
+# actions for 1 s (64 envs) 18 of 64 boards ended (tipped or drifted) at -3
+# cm and 37 at -4 cm, against 3 at +3 or +4 cm and none at 0.35 rad alone, so
+# the -y side stops at 3 cm. Play keeps the Caster1 task's ranges, so play
+# tools and the audit see the same starts on either id.
+CASTER1_ROBUST_BOARD_Y_RANGE: tuple[float, float] = (-0.03, 0.04)
+CASTER1_ROBUST_BOARD_YAW_RANGE: tuple[float, float] = (-0.35, 0.35)
+CASTER1_ROBUST_PUSH_RANGE: tuple[float, float] = (-0.6, 0.6)
 
 # Split tasks: strict friction on the contacts. MuJoCo's soft contacts let a
 # loaded foot slip slowly under a steady sideways load; real grip tape holds.
@@ -1187,6 +1201,32 @@ def pupper_skate_split_caster_env_cfg(
   """
   cfg = pupper_skate_split_steer_env_cfg(play=play)
   _on_casters(cfg, layout)
+  return cfg
+
+
+def pupper_skate_split_caster1_robust_env_cfg(
+  play: bool = False,
+) -> ManagerBasedRlEnvCfg:
+  """The Caster1 steer task with a wider start, for a hand-placed board.
+
+  In training only, ``reset_board`` draws the board's sideways offset from
+  CASTER1_ROBUST_BOARD_Y_RANGE and its yaw from CASTER1_ROBUST_BOARD_YAW_RANGE,
+  and ``push_robot`` kicks at up to CASTER1_ROBUST_PUSH_RANGE in x and y (see
+  the constants). Everything else, and the whole play config, is the Caster1
+  task's.
+  """
+  cfg = pupper_skate_split_caster_env_cfg(play=play, layout="single")
+  if not play:
+    board = cfg.events["reset_board"]
+    pose = {
+      **board.params["pose_range"],
+      "y": CASTER1_ROBUST_BOARD_Y_RANGE,
+      "yaw": CASTER1_ROBUST_BOARD_YAW_RANGE,
+    }
+    board.params = {**board.params, "pose_range": pose}
+    push = cfg.events["push_robot"]
+    kick = {"x": CASTER1_ROBUST_PUSH_RANGE, "y": CASTER1_ROBUST_PUSH_RANGE}
+    push.params = {**push.params, "velocity_range": kick}
   return cfg
 
 
