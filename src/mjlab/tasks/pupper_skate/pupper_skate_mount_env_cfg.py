@@ -264,6 +264,12 @@ def pupper_skate_mount_env_cfg(
 # The Caster1 ride resets its board within +-3 cm fore-aft of the stance, so a
 # mount only counts as done inside that spread (PR #1: 4 cm).
 CASTER1_MOUNT_BOARD_X_TOLERANCE = 0.03
+# Robot-to-board yaw shaping (``mount.mount_yaw``). The env's own weight, so a
+# notebook cell without the line still trains with it.
+CASTER1_MOUNT_YAW_WEIGHT = 2.0
+# Training only: the success dwell's robot and board angular-speed bound
+# (mount_metrics: 0.3 rad/s), so sampled actions can still complete it.
+CASTER1_MOUNT_TRAIN_ANG_SPEED = 0.8
 
 
 def pupper_skate_mount_caster1_env_cfg(
@@ -279,13 +285,16 @@ def pupper_skate_mount_caster1_env_cfg(
     ``reset_caster_swivel`` added after ``reset_mount``, which zeroes every
     board joint, so the caster starts each episode at any angle.
   * ``mount_success`` bounds the board's fore-aft offset to
-    CASTER1_MOUNT_BOARD_X_TOLERANCE.
+    CASTER1_MOUNT_BOARD_X_TOLERANCE; in training (not play) its robot and
+    board angular-speed bounds are CASTER1_MOUNT_TRAIN_ANG_SPEED, not 0.3.
+  * ``mount_yaw`` (CASTER1_MOUNT_YAW_WEIGHT) rewards yaw alignment with the
+    board while all four feet are on their supports.
   * Training only: ``mount_joint_limit_violation`` ends an episode whose
     measured joint crosses a hard limit, just before ``mount_success``, as
     PR #1's ``train_mount.py`` installs it (``uv run train`` does not).
 
-  Rewards, the actor (48 x 20, no board terms), the critic's ``mount_state``,
-  the resets and ``board_tipped`` (inherited) are the stage's.
+  The other rewards, the actor (48 x 20, no board terms), the critic's
+  ``mount_state``, the resets and ``board_tipped`` (inherited) are the stage's.
   """
   cfg = pupper_skate_mount_env_cfg(play=play, stage=stage)
   _caster_board(cfg, "single")
@@ -296,6 +305,15 @@ def pupper_skate_mount_caster1_env_cfg(
     )
   cfg.terminations["mount_success"] = TerminationTermCfg(
     func=mount.mount_success_within,
-    params={**success.params, "max_board_x": CASTER1_MOUNT_BOARD_X_TOLERANCE},
+    params={
+      **success.params,
+      "max_board_x": CASTER1_MOUNT_BOARD_X_TOLERANCE,
+      "max_angular_speed": (
+        mount.MOUNT_STABLE_ANGULAR_SPEED if play else CASTER1_MOUNT_TRAIN_ANG_SPEED
+      ),
+    },
+  )
+  cfg.rewards["mount_yaw"] = RewardTermCfg(
+    func=mount.mount_yaw, weight=CASTER1_MOUNT_YAW_WEIGHT
   )
   return cfg

@@ -31,6 +31,8 @@ from mjlab.tasks.pupper.rl import PupperOnPolicyRunner
 from mjlab.tasks.pupper_skate.mdp import mount
 from mjlab.tasks.pupper_skate.pupper_skate_mount_env_cfg import (
   CASTER1_MOUNT_BOARD_X_TOLERANCE,
+  CASTER1_MOUNT_TRAIN_ANG_SPEED,
+  CASTER1_MOUNT_YAW_WEIGHT,
   pupper_skate_mount_caster1_env_cfg,
   pupper_skate_mount_env_cfg,
 )
@@ -346,7 +348,11 @@ def test_caster1_mount_reset_is_the_prs_stage(stage):
   cfg = pupper_skate_mount_caster1_env_cfg(stage=stage)
   pr = pupper_skate_mount_env_cfg(stage=stage)
   assert cfg.events["reset_mount"].params == pr.events["reset_mount"].params
-  assert repr(cfg.rewards) == repr(pr.rewards)
+  # The PR's rewards, plus the yaw term.
+  rewards = dict(cfg.rewards)
+  assert list(rewards).pop() == "mount_yaw"
+  rewards.pop("mount_yaw")
+  assert repr(rewards) == repr(pr.rewards)
   assert cfg.episode_length_s == pr.episode_length_s
 
 
@@ -412,8 +418,15 @@ def test_caster1_mount_terminations(stage, play):
   assert list(terms)[-1] == "mount_success"
   success = terms["mount_success"]
   assert success.func is mount.mount_success_within
-  assert success.params == {"dwell_s": 1.5, "max_board_x": 0.03}
+  # Training loosens the angular-speed bounds against exploration noise;
+  # play (the audits) keeps mount_metrics' strict 0.3 rad/s.
+  assert success.params == {
+    "dwell_s": 1.5,
+    "max_board_x": 0.03,
+    "max_angular_speed": 0.3 if play else 0.8,
+  }
   assert CASTER1_MOUNT_BOARD_X_TOLERANCE == 0.03
+  assert CASTER1_MOUNT_TRAIN_ANG_SPEED == 0.8
   # Training only, as PR #1's train_mount installs it.
   if play:
     assert "mount_joint_limit_violation" not in terms
@@ -444,6 +457,85 @@ def test_mount_success_within_bounds_the_board_fore_aft_offset(monkeypatch):
   metrics["stable"] = torch.tensor([False, True, True])
   assert not success(env, dwell_s=1.0, max_board_x=0.03).any()
   assert success.stable_time.tolist() == [0.0, 0.0, 0.0]
+
+
+def _stub_env(num_envs: int) -> ManagerBasedRlEnv:
+  stub = SimpleNamespace(num_envs=num_envs, device="cpu", step_dt=0.5)
+  stub.termination_manager = SimpleNamespace(
+    active_terms=["mount_success"],
+    get_term_cfg=lambda name: SimpleNamespace(time_out=False),
+    get_term=lambda name: torch.zeros(num_envs, dtype=torch.bool),
+  )
+  return cast(ManagerBasedRlEnv, stub)
+
+
+def _settled_metrics(num_envs: int) -> dict[str, torch.Tensor]:
+  """``mount_metrics`` fields of a robot at rest in the split stance."""
+  zeros = torch.zeros(num_envs)
+  return {
+    "deck_contacts": torch.ones(num_envs, 2, dtype=torch.bool),
+    "ground_contacts": torch.ones(num_envs, 2, dtype=torch.bool),
+    "offset_error": torch.zeros(num_envs, 2),
+    "yaw_error": zeros.clone(),
+    "joint_rms": zeros.clone(),
+    "body_tilt": torch.zeros(num_envs, 2),
+    "board_speed": zeros.clone(),
+    "robot_speed": zeros.clone(),
+    "robot_angular_speed": zeros.clone(),
+    "board_angular_speed": zeros.clone(),
+    "body_collision": torch.zeros(num_envs, dtype=torch.bool),
+    "stable": torch.ones(num_envs, dtype=torch.bool),
+  }
+
+
+def test_mount_yaw_pays_for_yaw_alignment_on_four_valid_contacts(monkeypatch):
+  metrics = _settled_metrics(5)
+  metrics["yaw_error"] = torch.tensor([0.0, 0.08, -0.16, 0.0, 0.0])
+  metrics["deck_contacts"][3, 1] = False
+  metrics["ground_contacts"][4, 0] = False
+  monkeypatch.setattr(mount, "mount_metrics", lambda _: metrics)
+  value = mount.mount_yaw(_stub_env(5))
+  expected = [1.0, math.exp(-1.0), math.exp(-4.0), 0.0, 0.0]
+  assert value.tolist() == pytest.approx(expected)
+
+
+def test_mount_yaw_is_on_the_caster1_mount_tasks_alone():
+  for play in (False, True):
+    for stage in (0, 1, 2):
+      cfg = pupper_skate_mount_caster1_env_cfg(play=play, stage=stage)
+      term = cfg.rewards["mount_yaw"]
+      assert term.func is mount.mount_yaw
+      assert term.weight == 2.0
+    for task in list_tasks():
+      rewards = load_env_cfg(task, play=play).rewards
+      if task in CASTER1_MOUNT_TASKS:
+        assert rewards["mount_yaw"].weight == 2.0, task
+      else:
+        assert "mount_yaw" not in rewards, task
+  assert CASTER1_MOUNT_YAW_WEIGHT == 2.0
+
+
+def test_mount_success_within_loosens_only_the_angular_speed_bounds(monkeypatch):
+  # Env 0 spins at 0.5 rad/s, env 1's board at 0.5, env 2 at 0.9, env 3 is
+  # still but 0.1 rad off in yaw. mount_metrics marks only stillness stable.
+  metrics = _settled_metrics(4)
+  metrics["robot_angular_speed"] = torch.tensor([0.5, 0.0, 0.9, 0.0])
+  metrics["board_angular_speed"] = torch.tensor([0.0, 0.5, 0.0, 0.0])
+  metrics["yaw_error"] = torch.tensor([0.0, 0.0, 0.0, 0.1])
+  metrics["stable"] = torch.zeros(4, dtype=torch.bool)
+  monkeypatch.setattr(mount, "mount_metrics", lambda _: metrics)
+  env = _stub_env(4)
+  cfg = TerminationTermCfg(func=mount.mount_success_within)
+  strict = mount.mount_success_within(cfg, env)
+  loose = mount.mount_success_within(cfg, env)
+  for _ in range(2):
+    done_strict = strict(env, dwell_s=1.0, max_board_x=0.03, max_angular_speed=0.3)
+    done_loose = loose(env, dwell_s=1.0, max_board_x=0.03, max_angular_speed=0.8)
+  assert done_strict.tolist() == [False, False, False, False]
+  assert done_loose.tolist() == [True, True, False, False]
+  # The loose check still bounds the board's fore-aft offset.
+  metrics["offset_error"][0, 0] = 0.035
+  assert not loose(env, dwell_s=1.0, max_board_x=0.03, max_angular_speed=0.8)[0]
 
 
 def test_caster_board_touches_only_the_board_and_its_events():

@@ -471,6 +471,45 @@ def mount_stability(env: ManagerBasedRlEnv) -> torch.Tensor:
 ##
 
 
+# ``mount_metrics``' bound on the robot's and the board's angular speed.
+MOUNT_STABLE_ANGULAR_SPEED = 0.3
+
+
+def _stable_at_angular_speed(
+  m: dict[str, torch.Tensor], max_angular_speed: float
+) -> torch.Tensor:
+  """``m["stable"]`` with ``max_angular_speed`` for both angular-speed bounds.
+
+  The other bounds are ``mount_metrics``' own, restated from its fields.
+  """
+  return (
+    m["deck_contacts"].all(dim=1)
+    & m["ground_contacts"].all(dim=1)
+    & (m["yaw_error"].abs() < 0.08)
+    & (m["offset_error"][:, 0].abs() < 0.04)
+    & (m["offset_error"][:, 1].abs() < 0.025)
+    & (m["joint_rms"] < 0.3)
+    & (m["body_tilt"].abs().amax(dim=1) < 0.15)
+    & (m["board_speed"] < 0.08)
+    & (m["robot_speed"] < 0.10)
+    & (m["robot_angular_speed"] < max_angular_speed)
+    & (m["board_angular_speed"] < max_angular_speed)
+    & ~m["body_collision"]
+  )
+
+
+def mount_yaw(env: ManagerBasedRlEnv) -> torch.Tensor:
+  """Robot-to-board yaw alignment, gated by four valid supporting contacts.
+
+  ``exp(-(yaw_error / 0.08)^2)``: 1 aligned, exp(-1) at the success bound.
+  ``mount_progress`` has no yaw term and ``mount_stability`` is one product
+  that any large error zeroes, so nothing else pulls on the yaw alone.
+  """
+  m = mount_metrics(env)
+  support = m["deck_contacts"].all(dim=1) & m["ground_contacts"].all(dim=1)
+  return support.float() * torch.exp(-(m["yaw_error"] / 0.08).square())
+
+
 class mount_success_within(mount_success):
   """``mount_success`` with the board's fore-aft offset within ``max_board_x``.
 
@@ -480,15 +519,28 @@ class mount_success_within(mount_success):
   ``mount_success``: the same readiness, the same veto by a failure on the
   same step, and the same ``stable_time``. Register it as "mount_success" so
   ``mount_completion`` and ``_failed`` find it.
+
+  ``max_angular_speed`` replaces the 0.3 rad/s robot and board angular-speed
+  bounds (training: sampled actions spin the torso past 0.3 on most steps,
+  so the unbroken dwell would never complete). At 0.3 the check is
+  ``mount_metrics``' own ``stable``, unchanged.
   """
 
   def __call__(
-    self, env: ManagerBasedRlEnv, dwell_s: float = 0.5, max_board_x: float = 0.04
+    self,
+    env: ManagerBasedRlEnv,
+    dwell_s: float = 0.5,
+    max_board_x: float = 0.04,
+    max_angular_speed: float = MOUNT_STABLE_ANGULAR_SPEED,
   ) -> torch.Tensor:
     if dwell_s <= 0:
       raise ValueError("mount success dwell_s must be positive")
     m = mount_metrics(env)
-    ready = m["stable"] & (m["offset_error"][:, 0].abs() < max_board_x)
+    if max_angular_speed == MOUNT_STABLE_ANGULAR_SPEED:
+      stable = m["stable"]
+    else:
+      stable = _stable_at_angular_speed(m, max_angular_speed)
+    ready = stable & (m["offset_error"][:, 0].abs() < max_board_x)
     self.stable_time = torch.where(
       ready & ~_failed(env), self.stable_time + env.step_dt, 0.0
     )

@@ -167,6 +167,7 @@ if MOUNT:
   REWARD_WEIGHTS = {
     "mount_progress": 3.0,
     "mount_stability": 2.0,
+    "mount_yaw": 2.0,
     "right_support": 0.5,
     "board_still": -1.0,
     "knees_on_deck": -1.0,

@@ -592,6 +592,8 @@ def test_notebook_offers_the_mount_tasks_at_their_own_weights(stage, task):
   weights = scope["REWARD_WEIGHTS"]
   rewards = pupper_skate_mount_caster1_env_cfg(stage=stage).rewards
   assert set(weights) == set(rewards)
+  # Also the env's own default, for a run started from an older cell.
+  assert weights["mount_yaw"] == rewards["mount_yaw"].weight == 2.0
   for name, weight in weights.items():
     assert weight == pytest.approx(rewards[name].weight), name
   # The train cell's own loop leaves the mount weights alone; the split
