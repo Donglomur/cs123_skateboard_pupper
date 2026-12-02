@@ -12,6 +12,9 @@ from mjlab.tasks.pupper_skate.pupper_skate_env_cfg import (
   pupper_skate_balance_env_cfg,
   pupper_skate_ride_env_cfg,
 )
+from mjlab.tasks.pupper_skate.pupper_skate_mount_env_cfg import (
+  pupper_skate_mount_caster1_env_cfg,
+)
 from mjlab.tasks.pupper_skate.pupper_skate_split_env_cfg import (
   pupper_skate_split_back_carve_env_cfg,
   pupper_skate_split_back_env_cfg,
@@ -565,3 +568,52 @@ def test_notebook_offers_the_single_caster_tasks(task, layout_task, make_cfg, ex
   for name, weight in weights.items():
     assert trained[name].weight == pytest.approx(weight), name
   assert trained["track_board_yaw_rate"].params["std"] == 0.05
+
+
+MOUNT_TASKS = (
+  "Mjlab-SkateSplit-MountSettle-Caster1-Pupper-v3",
+  "Mjlab-SkateSplit-MountOneFoot-Caster1-Pupper-v3",
+  "Mjlab-SkateSplit-Mount-Caster1-Pupper-v3",
+)
+
+
+@pytest.mark.parametrize("stage, task", list(enumerate(MOUNT_TASKS)))
+def test_notebook_offers_the_mount_tasks_at_their_own_weights(stage, task):
+  settings = [c for c in _code_cells() if "NUM_ENVS = " in c]
+  assert len(settings) == 1
+  assert f"#   {task}" in settings[0]
+  assert f"| `{task}` |" in NOTEBOOK.read_text()
+  scope: dict = {"TASK": task}
+  exec(_reward_weights_cell(), scope)
+  weights = scope["REWARD_WEIGHTS"]
+  rewards = pupper_skate_mount_caster1_env_cfg(stage=stage).rewards
+  assert set(weights) == set(rewards)
+  for name, weight in weights.items():
+    assert weight == pytest.approx(rewards[name].weight), name
+  # The train cell's own loop leaves the mount weights alone; the split
+  # balance table would set these three to its own numbers.
+  train = [c for c in _code_cells() if "launch_training(" in c]
+  assert len(train) == 1
+  lines = train[0].splitlines()
+  start = lines.index("for name, weight in REWARD_WEIGHTS.items():")
+  apply = "\n".join(lines[start : start + 3])
+  scope["env_cfg"] = load_env_cfg(task)
+  exec(apply, scope)
+  trained = scope["env_cfg"].rewards
+  for name, term in rewards.items():
+    assert trained[name].weight == pytest.approx(term.weight), name
+  assert trained["action_rate_l2"].weight == -0.03
+  assert trained["torque_saturation"].weight == -1.5
+  assert trained["board_still"].weight == -1.0
+  balance: dict = {"TASK": "Mjlab-SkateSplit-Balance-Pupper-v3"}
+  exec(_reward_weights_cell(), balance)
+  assert balance["REWARD_WEIGHTS"]["board_still"] == -2.0
+
+
+def test_settings_cell_says_how_the_mount_stages_chain():
+  settings = [c for c in _code_cells() if "NUM_ENVS = " in c]
+  assert len(settings) == 1
+  assert "stage 2 resumes from stage 1's run" in settings[0]
+  for task in MOUNT_TASKS[1:]:
+    row = [ln for ln in NOTEBOOK.read_text().splitlines() if f"| `{task}` |" in ln]
+    assert len(row) == 1 and "RESUME_FROM" in row[0]

@@ -4,6 +4,9 @@ from mjlab.tasks.pupper_skate.pupper_skate_env_cfg import (
   pupper_skate_balance_env_cfg,
   pupper_skate_ride_env_cfg,
 )
+from mjlab.tasks.pupper_skate.pupper_skate_mount_env_cfg import (
+  pupper_skate_mount_caster1_env_cfg,
+)
 from mjlab.tasks.pupper_skate.pupper_skate_split_env_cfg import (
   pupper_skate_split_back_carve_env_cfg,
   pupper_skate_split_back_env_cfg,
@@ -180,3 +183,41 @@ register_mjlab_task(
   rl_cfg=_skate_runner_cfg(),
   runner_cls=PupperOnPolicyRunner,
 )
+
+
+def _mount_runner_cfg(stage: int):
+  """PR #1's mount runner settings, one log dir per stage, on Caster1.
+
+  The PR registers its contract-3 stages with MountOnPolicyRunner and
+  MountRunnerCfg; at their defaults those add nothing to PupperOnPolicyRunner
+  for these tasks, so the stock runner and cfg carry the PR's values.
+  """
+  cfg = _skate_runner_cfg()
+  cfg.experiment_name = (
+    "pupper_skate_mount_settle_caster1",
+    "pupper_skate_mount_one_foot_caster1",
+    "pupper_skate_mount_caster1",
+  )[stage]
+  cfg.algorithm.gamma = 0.99
+  assert cfg.actor.distribution_cfg is not None
+  cfg.actor.distribution_cfg["init_std"] = 0.35
+  return cfg
+
+
+# Mount reverse curriculum (PR #1) on the single front caster board: settle on
+# the board, place the second left foot, then mount from the floor. Train each
+# stage from the one before's checkpoint.
+for _stage, _task in enumerate(
+  (
+    "Mjlab-SkateSplit-MountSettle-Caster1-Pupper-v3",
+    "Mjlab-SkateSplit-MountOneFoot-Caster1-Pupper-v3",
+    "Mjlab-SkateSplit-Mount-Caster1-Pupper-v3",
+  )
+):
+  register_mjlab_task(
+    task_id=_task,
+    env_cfg=pupper_skate_mount_caster1_env_cfg(stage=_stage),
+    play_env_cfg=pupper_skate_mount_caster1_env_cfg(play=True, stage=_stage),
+    rl_cfg=_mount_runner_cfg(_stage),
+    runner_cls=PupperOnPolicyRunner,
+  )

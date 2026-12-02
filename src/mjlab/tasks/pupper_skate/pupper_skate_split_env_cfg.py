@@ -1194,6 +1194,28 @@ def _on_casters(cfg: ManagerBasedRlEnvCfg, layout: CasterLayout = "front") -> No
   it. Its board has three wheels, so ``wheel_friction`` names those
   (``wheel_geom_names``); on the other layouts that is the same four names.
   """
+  _caster_board(cfg, layout)
+
+  r = cfg.rewards
+  for term in r.values():
+    if "carve_gain" in term.params:
+      term.params = {**term.params, "carve_gain": CASTER_CARVE_GAIN}
+  yaw = r["track_board_yaw_rate"]
+  yaw.params = {**yaw.params, "std": CASTER_BOARD_YAW_STD}
+  r["board_heading_hold"].weight = CASTER_BOARD_HEADING_HOLD_WEIGHT
+
+
+def _caster_board(cfg: ManagerBasedRlEnvCfg, layout: CasterLayout = "front") -> None:
+  """The board half of ``_on_casters``: put ``cfg``'s board on casters, in place.
+
+  The layout's board entity where ``cfg`` places its board, ``wheel_friction``
+  on the layout's wheels, ``truck_stiffness`` dropped (kept on "single"), and
+  ``swivel_drag`` and ``reset_caster_swivel`` added. No reward, command,
+  observation or termination is touched, so it fits any split task with a
+  board, ``wheel_friction`` and ``truck_stiffness`` (the mount tasks too).
+  ``reset_caster_swivel`` is appended to the events, so it runs after every
+  reset event ``cfg`` already has.
+  """
   params = CASTER_LAYOUTS[layout]
   stock = cfg.scene.entities["board"]
   board = get_skateboard_cfg(params)
@@ -1230,14 +1252,6 @@ def _on_casters(cfg: ManagerBasedRlEnvCfg, layout: CasterLayout = "front") -> No
       "asset_cfg": SceneEntityCfg("board", joint_names=(r"caster_.*_swivel",)),
     },
   )
-
-  r = cfg.rewards
-  for term in r.values():
-    if "carve_gain" in term.params:
-      term.params = {**term.params, "carve_gain": CASTER_CARVE_GAIN}
-  yaw = r["track_board_yaw_rate"]
-  yaw.params = {**yaw.params, "std": CASTER_BOARD_YAW_STD}
-  r["board_heading_hold"].weight = CASTER_BOARD_HEADING_HOLD_WEIGHT
 
 
 def pupper_skate_split_caster_back_carve_env_cfg(

@@ -158,9 +158,27 @@ REWARD_CELL = """\
 STEER = "-Steer-" in TASK
 RIDE = "-Ride-" in TASK or STEER
 SPLIT = "SkateSplit" in TASK
+MOUNT = "-Mount" in TASK
 
 # These are the shipped defaults. Change a number, then rerun from here.
-if SPLIT:
+if MOUNT:
+  # The mount stages (PR #1's weights), not the split balance's: the split
+  # table would overwrite action_rate_l2, torque_saturation and board_still.
+  REWARD_WEIGHTS = {
+    "mount_progress": 3.0,
+    "mount_stability": 2.0,
+    "right_support": 0.5,
+    "board_still": -1.0,
+    "knees_on_deck": -1.0,
+    "shell_on_deck": -2.0,
+    "action_rate_l2": -0.03,
+    "joint_vel_l2": -1e-3,
+    "joint_speed_limit": -0.3,
+    "torque_saturation": -1.5,
+    "mount_completion": 50.0,
+    "mount_failure": -10.0,
+  }
+elif SPLIT:
   REWARD_WEIGHTS = {
     "feet_on_deck": 1.0,
     "feet_on_ground": 0.1 if RIDE else 0.5,
@@ -364,7 +382,19 @@ out = [
     " holding the line. |\n"
     "| `Mjlab-SkateSplit-Steer-Hold-Ramp-Caster1-Pupper-v3` | Steer Hold-Ramp on"
     " the Caster1 board. Hold's reward weights plus the board paid for holding"
-    " the line. |\n\n"
+    " the line. |\n"
+    "| `Mjlab-SkateSplit-MountSettle-Caster1-Pupper-v3` | Mount, stage 1 of 3"
+    " (PR #1's reverse curriculum, on the Caster1 board): start just above the"
+    " split stance and settle onto the deck. Train from scratch, about 300"
+    " iterations. Ends on success (both left feet on the deck, right feet on"
+    " the floor, the board within 3 cm fore-aft, held 1.5 s) or a tipped"
+    " board. |\n"
+    "| `Mjlab-SkateSplit-MountOneFoot-Caster1-Pupper-v3` | Mount, stage 2 of 3:"
+    " start with only the front left foot on the deck. About 800 iterations,"
+    " `RESUME_FROM` the settle run. |\n"
+    "| `Mjlab-SkateSplit-Mount-Caster1-Pupper-v3` | Mount, stage 3 of 3: stand"
+    " on the floor beside the board and step onto it. 2000+ iterations,"
+    " `RESUME_FROM` the one-foot run. |\n\n"
     "Train a stance's balance task before its ride task.\n"
   ),
   code(
@@ -398,6 +428,12 @@ out = [
     " backward with carves, one front caster\n"
     "#   Mjlab-SkateSplit-Steer-Hold-Ramp-Caster1-Pupper-v3  split: steer on"
     " slopes, loaded deck feet, one front caster\n"
+    "#   Mjlab-SkateSplit-MountSettle-Caster1-Pupper-v3  mount 1/3: settle on"
+    " the deck (fresh, ~300 it)\n"
+    "#   Mjlab-SkateSplit-MountOneFoot-Caster1-Pupper-v3  mount 2/3: one foot"
+    " on (~800 it, resume 1/3)\n"
+    "#   Mjlab-SkateSplit-Mount-Caster1-Pupper-v3  mount 3/3: from the floor"
+    " (2000+ it, resume 2/3)\n"
     'TASK = "Mjlab-Skate-Balance-Pupper-v3"\n'
     "NUM_ENVS = 4096  # halve it if you hit GPU OOM\n"
     "ITERATIONS = 1500\n"
@@ -405,6 +441,8 @@ out = [
     "OPEN_VIEWER = True  # False: skip the interactive viewer at the end\n"
     "# A W&B run path, <entity>/mjlab/<run-id>, starts from that run's last\n"
     "# checkpoint; empty starts fresh.\n"
+    "# Mount stages: stage 1 starts fresh; stage 2 resumes from stage 1's run,\n"
+    "# stage 3 from stage 2's.\n"
     'RESUME_FROM = ""\n'
   ),
   md(
