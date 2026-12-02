@@ -2,6 +2,7 @@
 
 import dataclasses
 import hashlib
+import re
 
 import mujoco
 import numpy as np
@@ -12,6 +13,7 @@ from mjlab.asset_zoo.robots.mini_cruiser.skateboard_constants import (
   CASTER4_WIDE_PARAMS,
   CASTER_FRONT_WIDE_PARAMS,
   CASTER_PARAMS,
+  CASTER_SINGLE_PARAMS,
   CASTER_WIDE_Y,
   DECK_GEOM_NAME,
   DECK_ROLL_JOINT_NAME,
@@ -22,6 +24,7 @@ from mjlab.asset_zoo.robots.mini_cruiser.skateboard_constants import (
   deck_half_width_at,
   get_skateboard_cfg,
   get_skateboard_spec,
+  wheel_geom_names,
 )
 from mjlab.asset_zoo.robots.pupper_v3.pupper_constants import PUPPER_MUJOCO_OPTIONS
 from mjlab.entity import Entity
@@ -484,9 +487,15 @@ def test_casters_free_the_board_to_yaw() -> None:
 _TIP_LOAD = 15.0  # N straight down, about half of Pupper's weight.
 
 
+def _wheel_geoms(model: mujoco.MjModel) -> set[int]:
+  """Every wheel's collision geom: four on most layouts, three on one caster."""
+  names = [model.geom(i).name for i in range(model.ngeom)]
+  return {i for i, n in enumerate(names) if re.fullmatch(r"wheel_.*_collision", n)}
+
+
 def _wheels_on_floor(model: mujoco.MjModel, data: mujoco.MjData) -> int:
   floor = model.geom("floor").id
-  wheels = {model.geom(name).id for name in WHEEL_GEOM_NAMES}
+  wheels = _wheel_geoms(model)
   touching = set()
   for contact in data.contact[: data.ncon]:
     pair = {int(contact.geom1), int(contact.geom2)}
@@ -705,3 +714,183 @@ def test_wide_caster_board_holds_half_of_pupper_4_cm_off_centre(p) -> None:
   for swivel in _TIP_ANGLES:
     wheels, roll = _tip(p, 0.04, swivel)
     assert wheels == 4 and abs(roll) < 0.05, swivel
+
+
+##
+# The board as built: one swivel caster at the front, the stock rear truck.
+##
+
+_SINGLE = CASTER_SINGLE_PARAMS
+
+
+def test_single_caster_board_names_and_joints() -> None:
+  p = _SINGLE
+  assert p.running_gear == "front_caster_single"
+  model = get_skateboard_spec(p).compile()
+  for name in ("board_free", DECK_ROLL_JOINT_NAME, "truck_r_yaw", "caster_f_swivel"):
+    model.joint(name)
+  model.geom(DECK_GEOM_NAME)
+  model.site("deck_site")
+  for name in ("caster_f", "wheel_f", "truck_r", "wheel_rl", "wheel_rr"):
+    model.body(name)
+  # One front wheel, not a faked pair: the layout's own wheel list.
+  names = (
+    "wheel_f_collision",
+    "wheel_rl_collision",
+    "wheel_rr_collision",
+  )
+  assert wheel_geom_names(p) == names
+  assert {model.geom(n).id for n in names} == _wheel_geoms(model)
+  joints = [model.joint(i).name for i in range(model.njnt)]
+  spins = [n for n in joints if re.fullmatch(r"wheel_.*_spin", n)]
+  assert spins == ["wheel_f_spin", "wheel_rl_spin", "wheel_rr_spin"]
+  assert "truck_f_yaw" not in joints
+  assert not [n for n in joints if n.startswith("caster_") and n != "caster_f_swivel"]
+  # The other layouts keep the four names.
+  for other in (None, FRONT_CASTER_PARAMS, CASTER_FRONT_WIDE_PARAMS, CASTER_PARAMS):
+    assert wheel_geom_names(other) == WHEEL_GEOM_NAMES
+  # The deck rolls live on the rear truck's bushings: one truck's share of
+  # the two-truck stiffness and damping, and the stock limit.
+  stock = SkateboardParams()
+  roll = model.joint(DECK_ROLL_JOINT_NAME)
+  assert roll.stiffness[0] == pytest.approx(0.5 * stock.roll_stiffness)
+  assert model.dof_damping[roll.dofadr[0]] == pytest.approx(0.5 * stock.roll_damping)
+  np.testing.assert_allclose(roll.range, (-stock.roll_limit, stock.roll_limit))
+  # The rear truck steers with the lean, as on the trucks board.
+  yaw = stock.steer_gain * stock.roll_limit + 0.05
+  np.testing.assert_allclose(model.joint("truck_r_yaw").range, (-yaw, yaw))
+  assert model.neq == 1
+  eq = model.eq("steer_r")
+  assert eq.obj1id[0] == model.joint("truck_r_yaw").id
+  assert eq.obj2id[0] == roll.id
+  np.testing.assert_allclose(eq.data[:5], (0.0, stock.steer_gain, 0.0, 0.0, 0.0))
+
+
+def test_single_caster_sits_on_the_front_bolt_pattern() -> None:
+  p = _SINGLE
+  # The plate is centred on the front truck's bolt pattern, the trace's 0.339
+  # m spacing (see SkateboardParams.caster_single_x), not the old axle.
+  assert p.caster_single_x == pytest.approx(0.339 / 2)
+  assert p.caster_single_y == 0.0
+  model, data = _settled(p)
+  # It bolts to the deck, so it hangs from the deck body.
+  caster = model.body("caster_f")
+  assert model.body(caster.parentid[0]).name == "deck"
+  board = data.body("board")
+  rel = board.xmat.reshape(3, 3).T @ (data.body("caster_f").xpos - board.xpos)
+  assert rel[0] == pytest.approx(p.caster_single_x, abs=1e-3)
+  assert rel[1] == pytest.approx(0.0, abs=1e-3)
+  # The rear truck stays where the stock board has it.
+  stock = get_skateboard_spec().compile()
+  np.testing.assert_allclose(model.body("truck_r").pos, stock.body("truck_r").pos)
+  off = dataclasses.replace(p, caster_single_y=0.01)
+  moved = get_skateboard_spec(off).compile()
+  assert moved.body("caster_f").pos[1] == pytest.approx(0.01)
+
+
+def test_single_caster_board_mass_and_riser() -> None:
+  p = _SINGLE
+  model = Entity(get_skateboard_cfg(p)).compile()
+  # Stock board less one truck and its wheels (0.45 kg, assumed), plus one
+  # caster and the printed adapter block (0.05 kg, assumed).
+  assert p.caster_adapter_mass == 0.05
+  assert p.mass == pytest.approx(1.523 - 0.45 + 0.177 + 0.05)
+  assert model.body_subtreemass[1] == pytest.approx(p.mass, rel=1e-6)
+  assert p.caster_riser == pytest.approx(0.103 - 0.0635 - 0.012)
+  assert p.deck_top_height == SkateboardParams().deck_top_height
+  assert p.wheel_radius == SkateboardParams().wheel_radius
+  stock = get_skateboard_spec().compile()
+  for name in ("wheel_rl", "wheel_rr", "truck_r"):
+    assert model.body(name).mass[0] == pytest.approx(stock.body(name).mass[0])
+
+
+def test_single_caster_board_rests_level_on_three_wheels() -> None:
+  model, data = _settled(_SINGLE)
+  assert data.site("deck_site").xpos[2] == pytest.approx(0.103, abs=0.002)
+  assert _wheels_on_floor(model, data) == 3
+  deck = data.body("deck").xmat.reshape(3, 3)
+  assert abs(np.arcsin(deck[2, 0])) < 0.01  # Level in pitch.
+  assert abs(np.arctan2(deck[2, 1], deck[2, 2])) < 0.01  # And in roll.
+  assert np.abs(data.qvel).max() < 1e-2
+
+
+def test_single_caster_board_rolls_and_pivots_about_the_rear_truck() -> None:
+  assert _moved_along(_SINGLE, (1.0, 0.0)) > 0.15
+  model, data = _settled(_SINGLE)
+  yaws, slip = _push(model, data, (0.0, _PUSH, 0.0))
+  assert np.isfinite(data.qpos).all()
+  assert slip < 0.03
+  assert abs(np.unwrap(yaws)[-1] - yaws[0]) >= 0.3
+
+
+def test_single_caster_board_turns_under_a_yaw_torque() -> None:
+  # Recorded in the task 17 report; the front-caster board turns 1.48 rad.
+  assert _yawed(_SINGLE) >= 0.5
+
+
+def test_single_caster_deck_leans_and_the_rear_truck_steers_with_it() -> None:
+  p = _SINGLE
+  model, data = _settled(p)
+  deck = model.body("deck").id
+  # Right of centre, over the back left foot's x: inside the support triangle
+  # (the front contact to the rear wheels), which is 0.039 m wide there. At the
+  # deck centre a 15 N load 2 cm off the line already tips the board over.
+  edge = np.array([-0.10, -0.03, 0.0])
+  force, torque = np.array([0.0, 0.0, -15.0]), np.zeros(3)
+  for _ in range(500):  # 2 s.
+    data.qfrc_applied[:] = 0.0
+    rot = data.body("deck").xmat.reshape(3, 3)
+    point = data.site("deck_site").xpos + rot @ edge
+    mujoco.mj_applyFT(model, data, force, torque, point, deck, data.qfrc_applied)
+    mujoco.mj_step(model, data)
+  assert np.isfinite(data.qpos).all()
+  roll = data.joint(DECK_ROLL_JOINT_NAME).qpos[0]
+  rear = data.joint("truck_r_yaw").qpos[0]
+  # Right side down is +roll, as on the trucks board, and the rear truck yaws
+  # with it by steer_gain * roll (test_leaning_right_steers_right).
+  assert _wheels_on_floor(model, data) == 3
+  assert roll > 0.02  # Measured 0.051.
+  assert rear == pytest.approx(p.steer_gain * roll, rel=0.02)
+
+
+def _steady_load(
+  params: SkateboardParams | None, x: float, y: float, swivel: float = 0.0
+) -> tuple[int, float]:
+  """15 N down on the deck top at (``x``, ``y``), ramped in over 0.5 s and held
+  1.5 s, from rest with the casters at ``swivel``. Returns the wheels on the
+  floor and the deck's world roll."""
+  model, data = _board_on_floor(get_skateboard_spec(params))
+  for i in range(model.njnt):
+    if model.joint(i).name.endswith("_swivel"):
+      data.qpos[model.jnt_qposadr[i]] = swivel
+  _step(model, data, 1.0)
+  deck = model.body("deck").id
+  ramp = round(0.5 / model.opt.timestep)
+  torque = np.zeros(3)
+  for k in range(round(2.0 / model.opt.timestep)):
+    force = np.array([0.0, 0.0, -_TIP_LOAD * min(1.0, (k + 1) / ramp)])
+    data.qfrc_applied[:] = 0.0
+    rot = data.body("deck").xmat.reshape(3, 3)
+    point = data.site("deck_site").xpos + rot @ np.array([x, y, 0.0])
+    mujoco.mj_applyFT(model, data, force, torque, point, deck, data.qfrc_applied)
+    mujoco.mj_step(model, data)
+  rot = data.body("deck").xmat.reshape(3, 3)
+  return _wheels_on_floor(model, data), float(np.arctan2(rot[2, 1], rot[2, 2]))
+
+
+def test_single_caster_board_tips_where_its_support_triangle_is_narrow() -> None:
+  # The support is a triangle: the front wheel's contact (trailing 0.024 behind
+  # the swivel at 0.1695, so at 0.1455 when it trails) and the rear wheels
+  # 0.104 apart. 0.10 ahead of centre it is 0.007 wide either side, at the back
+  # left foot's x (-0.10) 0.039. Full table (three boards, three swivel angles,
+  # three x, y to 0.04) in the task 17 report; asserted here only where the
+  # outcome has margin. The trucks and two-caster boards hold all of it.
+  for swivel in (0.0, np.pi / 2, -np.pi / 2):
+    wheels, roll = _steady_load(_SINGLE, -0.10, 0.02, swivel)
+    assert wheels == 3 and abs(roll) < 0.06, swivel  # Measured <= 0.038.
+  # 0.10 ahead and 4 cm left, the wheel trailing: over it goes.
+  wheels, roll = _steady_load(_SINGLE, 0.10, 0.04, 0.0)
+  assert abs(roll) > 0.5
+  for p in (None, CASTER_FRONT_WIDE_PARAMS):
+    wheels, roll = _steady_load(p, 0.10, 0.04)
+    assert wheels == 4 and abs(roll) < 0.03  # Measured 0.021, 0.012.

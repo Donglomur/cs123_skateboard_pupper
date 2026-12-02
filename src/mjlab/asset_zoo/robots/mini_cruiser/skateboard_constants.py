@@ -16,6 +16,11 @@ The deck outline is a teammate's trace of a top-down photo of the board
 deck, so the board turns and slides sideways freely: Everbilt model 4334024EB,
 a 2 inch gray TPR (rubber-like) wheel on a swivel plate with a wheel brake.
 Its dimensions are the retailer's listing; the trail is estimated.
+
+`CASTER_SINGLE_PARAMS` is the board as built: one such caster at the front on a
+printed adapter block bolted through the front truck's holes, and the stock
+rear truck. The deck rolls on the rear truck's bushings alone and the lean
+steers the rear truck.
 """
 
 import json
@@ -60,6 +65,12 @@ WHEEL_GEOM_NAMES: tuple[str, ...] = (
   "wheel_rr_collision",
 )
 DECK_ROLL_JOINT_NAME = "deck_roll"
+SINGLE_CASTER_WHEEL_GEOM_NAMES: tuple[str, ...] = (
+  "wheel_f_collision",
+  "wheel_rl_collision",
+  "wheel_rr_collision",
+)
+"""The single-caster board's wheels: its one front wheel and the rear truck's."""
 
 
 @dataclass(frozen=True)
@@ -102,11 +113,15 @@ class SkateboardParams:
   deck_friction: tuple[float, float, float] = (1.0, 0.02, 0.01)
   wheel_friction: tuple[float, float, float] = (0.9, 0.005, 0.0001)
 
-  running_gear: Literal["trucks", "casters", "front_casters"] = "trucks"
+  running_gear: Literal["trucks", "casters", "front_casters", "front_caster_single"] = (
+    "trucks"
+  )
   """"trucks": the stock board. "casters": four swivel plate casters bolted to
   the deck's underside (`CASTER_PARAMS`). "front_casters": two swivel casters
   in place of the front truck, with the stock rear truck kept as a fixed axle
-  (`FRONT_CASTER_PARAMS`). With casters the fields below apply, and
+  (`FRONT_CASTER_PARAMS`). "front_caster_single": one swivel caster in place of
+  the front truck and the stock rear truck, steering with the lean
+  (`CASTER_SINGLE_PARAMS`). With casters the fields below apply, and
   `wheel_radius`, `deck_top_height` and `mass` must match them."""
   caster_wheel_radius: float = 0.0254
   """Listed by the retailer: 2 inch wheel."""
@@ -169,6 +184,21 @@ class SkateboardParams:
   `deck_top_height`."""
   caster_wheel_friction: tuple[float, float, float] = (1.0, 0.005, 0.0001)
   """Assumed. Soft rubber on the floor."""
+  caster_single_x: float = 0.339 / 2
+  """The single caster's swivel axis, this far ahead of the deck centre. Its
+  plate is centred on the front truck's four-bolt pattern (owner's photo), so
+  the axis is at that pattern's centre: half the traced 0.339 m spacing of the
+  two trucks' bolt patterns (`assets/board_geometry.json`, `bolt_holes`). The
+  trace's own front pattern centre, measured from its nose tip, is 0.1744 m
+  ahead of centre, but the trace is about 5 mm asymmetric (assumed length) and
+  the model places both trucks symmetrically, so half the spacing keeps the
+  traced axle-to-caster distance from the rear truck (0.352 m)."""
+  caster_single_y: float = 0.0
+  """The single caster's swivel axis off the centre line (+y left). To be
+  measured: the photo shows the plate about centred, possibly 1 cm off."""
+  caster_adapter_mass: float = 0.05
+  """Assumed, not weighed: the printed block between the single caster's
+  plate and the deck."""
 
 
 # The centred stance and tripod layouts were solved on this box and do not fit
@@ -256,6 +286,23 @@ _KEPT_TRUCK_MODEL_MASS = 0.01 + 2 * _STOCK_WHEEL_MASS
 rest of the truck's assumed mass is carried by the deck and chassis, so the
 board still totals `mass` (1.427 kg for `FRONT_CASTER_PARAMS`)."""
 
+CASTER_SINGLE_PARAMS = SkateboardParams(
+  running_gear="front_caster_single",
+  # The same 0.0275 m block as the front-caster board: deck level at 0.103 m.
+  caster_riser=FRONT_CASTER_PARAMS.caster_riser,
+  # The stock board less one truck and its wheels (0.45 kg, assumed) plus one
+  # 0.177 kg caster and the adapter block (0.05 kg, assumed): 1.300 kg.
+  mass=_CASTER_DEFAULTS.mass
+  - _TRUCK_AND_WHEELS_MASS
+  + _CASTER_DEFAULTS.caster_mass
+  + _CASTER_DEFAULTS.caster_adapter_mass,
+)
+"""The board as built: one swivel caster on the front truck's bolt pattern
+(`caster_single_x`), on a printed adapter block that keeps the deck level at
+0.103 m, and the stock rear truck with its steer coupling. Three wheels. The
+deck rolls on the rear truck's bushings alone: half the two-truck roll
+stiffness and damping, the stock roll limit."""
+
 _CASTER_WHEEL_MASS_FRACTION = 1 / 3
 """Assumed. Share of `caster_mass` in the wheel; the rest is plate and fork."""
 _CASTER_CHASSIS_SHARE = 0.1
@@ -289,6 +336,7 @@ def get_skateboard_spec(
 ) -> mujoco.MjSpec:
   p = params or SkateboardParams()
   casters = p.running_gear != "trucks"
+  single = p.running_gear == "front_caster_single"
   # The mass left for the chassis and deck once the running gear is taken out.
   body_mass = p.mass
   if casters:
@@ -317,17 +365,23 @@ def get_skateboard_spec(
   # bolt straight to the deck, so there the roll is locked by a tiny range.
   # They hang from the board body, though, as the trucks do: with the deck
   # carrying them, the board body floats on the roll joint with almost no
-  # inertia and the roll damping blew up under explicit Euler in 3 steps.
+  # inertia and the roll damping blew up under explicit Euler in 3 steps. The
+  # single caster is the exception: the board body keeps the rear truck and
+  # its wheels, and the caster rides on the deck without trouble.
   deck_z = p.deck_top_height - p.deck_thickness / 2 - p.wheel_radius
   deck = board.add_body(name="deck", pos=(0, 0, deck_z))
-  roll_limit = _CASTER_ROLL_LIMIT if casters else p.roll_limit
+  # The single caster leaves the deck free to roll on the rear truck alone:
+  # that truck's share (half) of the two-truck bushing.
+  locked = casters and not single
+  share = 0.5 if single else 1.0
+  roll_limit = _CASTER_ROLL_LIMIT if locked else p.roll_limit
   deck.add_joint(
     name=DECK_ROLL_JOINT_NAME,
     type=hinge,
     axis=(1, 0, 0),
     pos=(0, 0, -deck_z),
-    stiffness=0.0 if casters else p.roll_stiffness,
-    damping=0.0 if casters else p.roll_damping,
+    stiffness=0.0 if locked else share * p.roll_stiffness,
+    damping=0.0 if locked else share * p.roll_damping,
     range=(-roll_limit, roll_limit),
     limited=True,
   )
@@ -367,6 +421,37 @@ def get_skateboard_spec(
 
   if p.running_gear == "casters":
     _add_casters(spec, board, p, ("f", "r"))
+    return spec
+  if single:
+    # Bolted to the deck, it hangs from the deck body (deck_z below the board
+    # frame), so it rolls with the deck.
+    plate_z = p.caster_mount_height - p.wheel_radius - deck_z
+    pos = (p.caster_single_x, p.caster_single_y, plate_z)
+    _add_caster(spec, deck, p, "f", pos)
+    # The printed block between plate and deck: no contacts, the plate's
+    # footprint (the block's own size is not measured).
+    across, along = p.caster_plate_size
+    deck.add_geom(
+      name="caster_f_adapter",
+      type=box,
+      size=(along / 2, across / 2, max(p.caster_riser, 1e-3) / 2),
+      pos=(pos[0], pos[1], plate_z + p.caster_riser / 2),
+      mass=p.caster_adapter_mass,
+      contype=0,
+      conaffinity=0,
+      rgba=(0.95, 0.95, 0.95, 1.0),
+    )
+    # The stock rear truck, steering with the lean as on the trucks board.
+    yaw_limit = p.steer_gain * p.roll_limit + 0.05
+    _add_truck(spec, board, p, "r", yaw_limit, _STOCK_WHEEL_MASS)
+    steer = spec.add_equality(
+      name="steer_r",
+      type=mujoco.mjtEq.mjEQ_JOINT,
+      name1="truck_r_yaw",
+      name2=DECK_ROLL_JOINT_NAME,
+      objtype=mujoco.mjtObj.mjOBJ_JOINT,
+    )
+    steer.data[:5] = [0.0, p.steer_gain, 0.0, 0.0, 0.0]
     return spec
   if p.running_gear == "front_casters":
     _add_casters(spec, board, p, ("f",))
@@ -447,6 +532,8 @@ def _caster_board_body_mass(p: SkateboardParams) -> float:
   """The chassis and deck mass: the board's less its casters and kept truck."""
   if p.running_gear == "casters":
     return p.mass - 4 * p.caster_mass
+  if p.running_gear == "front_caster_single":
+    return p.mass - p.caster_mass - p.caster_adapter_mass - _KEPT_TRUCK_MODEL_MASS
   return p.mass - 2 * p.caster_mass - _KEPT_TRUCK_MODEL_MASS
 
 
@@ -488,56 +575,78 @@ def _add_casters(
   # The board frame is at axle height (wheel_radius) above the floor. A riser
   # sits between the plate and the deck; it is not modelled as a part.
   plate_z = p.caster_mount_height - p.wheel_radius
-  drop = p.caster_mount_height - p.caster_wheel_radius
-  wheel_mass = _CASTER_WHEEL_MASS_FRACTION * p.caster_mass
   for end in ends:
     x = p.caster_x if end == "f" else -p.caster_x
     for side, y in (("l", p.caster_y), ("r", -p.caster_y)):
-      corner = f"{end}{side}"
-      caster = board.add_body(name=f"caster_{corner}", pos=(x, y, plate_z))
-      if end == "f" or p.caster_rear_swivel:
-        caster.add_joint(
-          name=f"caster_{corner}_swivel",
-          type=mujoco.mjtJoint.mjJNT_HINGE,
-          axis=(0, 0, 1),
-          damping=p.caster_swivel_damping,
-          frictionloss=p.caster_swivel_frictionloss,
-        )
-      # Plate and fork, visual only: from the plate down to the axle.
-      caster.add_geom(
-        name=f"caster_{corner}_fork",
-        type=mujoco.mjtGeom.mjGEOM_BOX,
-        size=(p.caster_trail / 2 + 0.005, 0.012, drop / 2),
-        pos=(-p.caster_trail / 2, 0, -drop / 2),
-        mass=p.caster_mass - wheel_mass,
-        contype=0,
-        conaffinity=0,
-        rgba=(0.6, 0.6, 0.65, 1.0),
-      )
-      wheel = caster.add_body(name=f"wheel_{corner}", pos=(-p.caster_trail, 0, -drop))
-      wheel.add_joint(
-        name=f"wheel_{corner}_spin",
-        type=mujoco.mjtJoint.mjJNT_HINGE,
-        axis=(0, 1, 0),
-        damping=p.wheel_damping,
-        frictionloss=p.wheel_frictionloss,
-      )
-      wheel.add_geom(
-        name=f"wheel_{corner}_collision",
-        type=mujoco.mjtGeom.mjGEOM_SPHERE,
-        size=(p.caster_wheel_radius, 0, 0),
-        mass=wheel_mass,
-        friction=p.caster_wheel_friction,
-        rgba=(0.2, 0.2, 0.25, 1.0),
-      )
-      # The thickened deck box reaches down past the wheel tops.
-      spec.add_exclude(bodyname1="deck", bodyname2=f"wheel_{corner}")
+      _add_caster(spec, board, p, f"{end}{side}", (x, y, plate_z))
     # The spheres (0.0508 across) overlap at 2 * caster_y = 0.050; without this
     # the left and right wheels jammed together and the board barely slid
     # sideways. The real wheels (0.0218 wide) clear each other there only near
     # zero swivel: turned sideways they overlap about 0.8 mm, turned toward each
     # other about 48 mm (see caster_y). With the exclusion they pass through.
     spec.add_exclude(bodyname1=f"wheel_{end}l", bodyname2=f"wheel_{end}r")
+
+
+def _add_caster(
+  spec: mujoco.MjSpec,
+  parent: mujoco.MjsBody,
+  p: SkateboardParams,
+  corner: str,
+  pos: tuple[float, float, float],
+) -> mujoco.MjsBody:
+  """One caster, `caster_{corner}` at ``pos`` in ``parent``'s frame (the plate's
+  top face on the swivel axis), with its wheel `wheel_{corner}`."""
+  drop = p.caster_mount_height - p.caster_wheel_radius
+  wheel_mass = _CASTER_WHEEL_MASS_FRACTION * p.caster_mass
+  caster = parent.add_body(name=f"caster_{corner}", pos=pos)
+  if corner[0] == "f" or p.caster_rear_swivel:
+    caster.add_joint(
+      name=f"caster_{corner}_swivel",
+      type=mujoco.mjtJoint.mjJNT_HINGE,
+      axis=(0, 0, 1),
+      damping=p.caster_swivel_damping,
+      frictionloss=p.caster_swivel_frictionloss,
+    )
+  # Plate and fork, visual only: from the plate down to the axle.
+  caster.add_geom(
+    name=f"caster_{corner}_fork",
+    type=mujoco.mjtGeom.mjGEOM_BOX,
+    size=(p.caster_trail / 2 + 0.005, 0.012, drop / 2),
+    pos=(-p.caster_trail / 2, 0, -drop / 2),
+    mass=p.caster_mass - wheel_mass,
+    contype=0,
+    conaffinity=0,
+    rgba=(0.6, 0.6, 0.65, 1.0),
+  )
+  wheel = caster.add_body(name=f"wheel_{corner}", pos=(-p.caster_trail, 0, -drop))
+  wheel.add_joint(
+    name=f"wheel_{corner}_spin",
+    type=mujoco.mjtJoint.mjJNT_HINGE,
+    axis=(0, 1, 0),
+    damping=p.wheel_damping,
+    frictionloss=p.wheel_frictionloss,
+  )
+  wheel.add_geom(
+    name=f"wheel_{corner}_collision",
+    type=mujoco.mjtGeom.mjGEOM_SPHERE,
+    size=(p.caster_wheel_radius, 0, 0),
+    mass=wheel_mass,
+    friction=p.caster_wheel_friction,
+    rgba=(0.2, 0.2, 0.25, 1.0),
+  )
+  # The thickened deck box reaches down past the wheel tops.
+  spec.add_exclude(bodyname1="deck", bodyname2=f"wheel_{corner}")
+  return caster
+
+
+def wheel_geom_names(params: SkateboardParams | None = None) -> tuple[str, ...]:
+  """The board's wheel collision geoms: `WHEEL_GEOM_NAMES` on every layout
+  but the single caster's, which has one front wheel
+  (`SINGLE_CASTER_WHEEL_GEOM_NAMES`)."""
+  p = params or SkateboardParams()
+  if p.running_gear == "front_caster_single":
+    return SINGLE_CASTER_WHEEL_GEOM_NAMES
+  return WHEEL_GEOM_NAMES
 
 
 def get_skateboard_cfg(params: SkateboardParams | None = None) -> EntityCfg:
