@@ -1,0 +1,22 @@
+PASS  nominal_10s     resets  0/0  -                        deck 1.000(1.00)/1.000(1.00)  speed 0.98 [0.93,1.03]  lat 0.121..0.156 m  drift 0.18 (0.05) rad
+PASS  nominal_30s     resets  1/1  board_slid:1             deck 1.000(1.00)/1.000(1.00)  speed 0.98 [0.94,1.03]  lat 0.126..0.156 m  drift 0.19 (0.06) rad
+PASS  deck_grip_0.4   resets  0/0  -                        deck 1.000(1.00)/1.000(1.00)  speed 0.98 [0.90,1.03]  lat 0.131..0.157 m  drift 0.13 (0.06) rad
+PASS  floor_grip_0.4  resets  0/0  -                        deck 1.000(1.00)/1.000(1.00)  speed 0.98 [0.92,1.04]  lat 0.122..0.159 m  drift 0.11 (0.05) rad
+PASS  floor_grip_1.6  resets  0/0  -                        deck 1.000(1.00)/1.000(1.00)  speed 0.98 [0.91,1.03]  lat 0.126..0.158 m  drift 0.11 (0.04) rad
+PASS  board_y_+2cm    resets  0/0  -                        deck 1.000(1.00)/1.000(1.00)  speed 0.98 [0.92,1.02]  lat 0.140..0.162 m  drift 0.18 (0.08) rad
+PASS  board_y_-2cm    resets  0/0  -                        deck 1.000(1.00)/1.000(0.99)  speed 0.99 [0.94,1.06]  lat 0.117..0.152 m  drift 0.06 (0.03) rad
+PASS  board_yaw_0.15  resets  0/0  -                        deck 1.000(1.00)/1.000(1.00)  speed 0.98 [0.92,1.02]  lat 0.126..0.159 m  drift 0.31 (0.09) rad
+PASS  shove_side_0.5  resets  0/0  -                        deck 1.000(1.00)/0.999(0.99)  speed 0.98 [0.93,1.04]  lat 0.119..0.156 m  drift 0.18 (0.05) rad
+PASS  shove_fwd_0.5   resets  0/0  -                        deck 1.000(1.00)/1.000(1.00)  speed 0.98 [0.91,1.06]  lat 0.122..0.155 m  drift 0.19 (0.05) rad
+PASS  wheel_drag_x2   resets  0/0  -                        deck 1.000(1.00)/1.000(1.00)  speed 0.99 [0.91,1.06]  lat 0.114..0.153 m  drift 0.11 (0.06) rad
+PASS  wheel_drag_x3   resets  0/0  -                        deck 1.000(1.00)/1.000(0.99)  speed 0.97 [0.91,1.02]  lat 0.111..0.148 m  drift 0.11 (0.06) rad
+PASS  wheel_drag_x6   resets  1/1  board_drifted:1          deck 1.000(1.00)/0.996(0.95)  speed 0.85 [0.64,0.96]  lat 0.114..0.159 m  drift 0.45 (0.09) rad
+FAIL  wheel_drag_x10  resets  1/1  board_drifted:1          deck 1.000(1.00)/0.994(0.91)  speed 0.56 [0.29,0.76]  lat 0.126..0.163 m  drift 0.67 (0.22) rad
+FAIL  wheel_drag_x15  resets  3/5  board_tipped:2,board_drifted:1,board_slid:2 deck 0.998(0.98)/0.995(0.94)  speed 0.30 [0.14,0.52]  lat 0.107..0.165 m  drift 0.92 (0.41) rad
+FAIL  wheel_drag_x25  resets  8/16 board_tipped:3,board_drifted:7,board_slid:6 deck 0.994(0.95)/0.993(0.94)  speed 0.13 [0.05,0.20]  lat 0.120..0.167 m  drift 1.13 (0.50) rad
+PASS  truck_x0.5      resets  0/0  -                        deck 1.000(1.00)/1.000(1.00)  speed 0.98 [0.93,1.04]  lat 0.118..0.158 m  drift 0.19 (0.05) rad
+PASS  truck_x4        resets  0/0  -                        deck 1.000(1.00)/1.000(1.00)  speed 0.98 [0.94,1.04]  lat 0.113..0.164 m  drift 0.13 (0.04) rad
+PASS  deck_93mm       resets  0/0  -                        deck 1.000(1.00)/1.000(1.00)  speed 0.98 [0.94,1.03]  lat 0.124..0.163 m  drift 0.22 (0.06) rad
+PASS  deck_113mm      resets  0/0  -                        deck 1.000(1.00)/1.000(1.00)  speed 0.97 [0.92,1.02]  lat 0.122..0.163 m  drift 0.17 (0.05) rad
+PASS  kp_x0.7         resets  0/0  -                        deck 1.000(1.00)/1.000(1.00)  speed 0.96 [0.92,1.01]  lat 0.124..0.157 m  drift 0.16 (0.05) rad
+RIDE AUDIT: FAIL (3 rows)
