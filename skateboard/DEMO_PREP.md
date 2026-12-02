@@ -84,11 +84,13 @@ whether square is still needed after options is not established. Watch the
 legs rather than counting: place Pupper only once they have stopped in the
 split pose.
 
-### Proposal, not applied: triangle as a "split hold"
+### Triangle as a "split hold" (applied on the robot, 2026-12-02)
 
-This needs Ethan's and a TA's OK. It has not been applied or tested. It
-changes the robot's own config, `~/pupper_gait_deploy/config.yaml`, not
-anything in this repo.
+Applied by Ethan on the robot on 2026-12-02 and reported working ("that's
+perfect"); the robot's previous config is kept there as
+`config.yaml.before_hold`. Whether options must be pressed before triangle
+after an e-stop is still not written down. It changes the robot's own
+config, `~/pupper_gait_deploy/config.yaml`, not anything in this repo.
 
 Point triangle's `neural_controller` slot at the same skate policy as square,
 with a fade-in so long that the policy never comes on. Triangle then eases the
