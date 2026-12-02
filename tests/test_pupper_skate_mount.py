@@ -31,11 +31,15 @@ from mjlab.tasks.pupper.rl import PupperOnPolicyRunner
 from mjlab.tasks.pupper_skate.mdp import mount
 from mjlab.tasks.pupper_skate.pupper_skate_mount_env_cfg import (
   CASTER1_MOUNT_BOARD_X_TOLERANCE,
+  CASTER1_MOUNT_ONE_FOOT_MIX_DY,
+  CASTER1_MOUNT_ONE_FOOT_MIX_SHARE,
   CASTER1_MOUNT_TRAIN_ANG_SPEED,
+  CASTER1_MOUNT_WIDE2_BOARD_DY,
   CASTER1_MOUNT_WIDE_BOARD_DY,
   CASTER1_MOUNT_YAW_WEIGHT,
   pupper_skate_mount_caster1_env_cfg,
   pupper_skate_mount_env_cfg,
+  pupper_skate_mount_one_foot_mix_caster1_env_cfg,
   pupper_skate_mount_settle_wide_caster1_env_cfg,
 )
 from mjlab.tasks.pupper_skate.pupper_skate_split_env_cfg import (
@@ -290,6 +294,8 @@ CASTER1_MOUNT_TASKS = (
   "Mjlab-SkateSplit-Mount-Caster1-Pupper-v3",
 )
 WIDE_TASK = "Mjlab-SkateSplit-MountSettleWide-Caster1-Pupper-v3"
+WIDE2_TASK = "Mjlab-SkateSplit-MountSettleWide2-Caster1-Pupper-v3"
+MIX_TASK = "Mjlab-SkateSplit-MountOneFootMix-Caster1-Pupper-v3"
 CASTER1_RIDE_TASKS = (
   "Mjlab-SkateSplit-Steer-Caster1-Pupper-v3",
   "Mjlab-SkateSplit-Steer-Back-Carve-Caster1-Pupper-v3",
@@ -511,7 +517,7 @@ def test_mount_yaw_is_on_the_caster1_mount_tasks_alone():
       assert term.weight == 2.0
     for task in list_tasks():
       rewards = load_env_cfg(task, play=play).rewards
-      if task in (*CASTER1_MOUNT_TASKS, WIDE_TASK):
+      if task in (*CASTER1_MOUNT_TASKS, WIDE_TASK, WIDE2_TASK, MIX_TASK):
         assert rewards["mount_yaw"].weight == 2.0, task
       else:
         assert "mount_yaw" not in rewards, task
@@ -573,12 +579,20 @@ def test_caster1_mount_tasks_leave_the_other_tasks_as_they_were(play):
     "mount_settle_caster1": lambda play: pupper_skate_mount_caster1_env_cfg(
       play=play, stage=0
     ),
+    "mount_one_foot_caster1": lambda play: pupper_skate_mount_caster1_env_cfg(
+      play=play, stage=1
+    ),
+    "mount_settle_wide_caster1": pupper_skate_mount_settle_wide_caster1_env_cfg,
   }
   before = {name: _cfg_text(make(play=play)) for name, make in makers.items()}
   # Built in between, so a shared dict or range object would show.
   for stage in (0, 1, 2):
     pupper_skate_mount_caster1_env_cfg(play=play, stage=stage)
   pupper_skate_mount_settle_wide_caster1_env_cfg(play=play)
+  pupper_skate_mount_settle_wide_caster1_env_cfg(
+    play=play, board_dy=CASTER1_MOUNT_WIDE2_BOARD_DY
+  )
+  pupper_skate_mount_one_foot_mix_caster1_env_cfg(play=play)
   for name, make in makers.items():
     assert _cfg_text(make(play=play)) == before[name], name
 
@@ -777,6 +791,106 @@ def test_settle_wide_task_builds_steps_and_spreads_its_board():
     assert len(set(nearest.indices.tolist())) >= 4
     for _ in range(5):
       obs, reward, _, _, _ = env.step(torch.zeros(40, 12, device=env.device))
+      assert torch.isfinite(reward).all()
+  finally:
+    env.close()
+
+
+##
+# Caster1 MountSettleWide2 and MountOneFootMix.
+##
+
+
+def test_wide2_and_mix_tasks_are_registered_with_their_own_log_dirs():
+  for task, cfg_fn, base, log in (
+    (
+      WIDE2_TASK,
+      lambda play: pupper_skate_mount_settle_wide_caster1_env_cfg(
+        play=play, board_dy=CASTER1_MOUNT_WIDE2_BOARD_DY
+      ),
+      CASTER1_MOUNT_TASKS[0],
+      "pupper_skate_mount_settle_wide2_caster1",
+    ),
+    (
+      MIX_TASK,
+      pupper_skate_mount_one_foot_mix_caster1_env_cfg,
+      CASTER1_MOUNT_TASKS[1],
+      "pupper_skate_mount_one_foot_mix_caster1",
+    ),
+  ):
+    assert task in list_tasks()
+    assert load_runner_cls(task) is PupperOnPolicyRunner
+    rl = load_rl_cfg(task)
+    assert isinstance(rl, RslRlOnPolicyRunnerCfg)
+    assert rl.experiment_name == log
+    rl.experiment_name = load_rl_cfg(base).experiment_name
+    assert repr(rl) == repr(load_rl_cfg(base))
+    for play in (False, True):
+      assert _cfg_text(load_env_cfg(task, play=play)) == _cfg_text(cfg_fn(play)), (
+        task,
+        play,
+      )
+
+
+def test_wide2_overlaps_the_first_bridge_and_reaches_the_one_foot_gap():
+  assert CASTER1_MOUNT_WIDE2_BOARD_DY == (0.03, 0.04, 0.05, 0.06, 0.07)
+  assert CASTER1_MOUNT_WIDE2_BOARD_DY[0] < CASTER1_MOUNT_WIDE_BOARD_DY[-1]
+  wide2 = load_env_cfg(WIDE2_TASK)
+  settle = pupper_skate_mount_caster1_env_cfg(stage=0).events["reset_mount"].params
+  x, y = settle["board_offset"]
+  starts = wide2.events["reset_mount"].params["starts"]
+  assert starts == tuple(
+    {**settle, "board_offset": (x, y + dy)} for dy in CASTER1_MOUNT_WIDE2_BOARD_DY
+  )
+  # The top start is within 1 mm of the one-foot start's lateral gap.
+  one_foot = pupper_skate_mount_env_cfg(stage=1).events["reset_mount"].params
+  assert one_foot["board_offset"][1] - starts[-1]["board_offset"][1] == (
+    pytest.approx(-0.001)
+  )
+
+
+@pytest.mark.parametrize("play", [False, True])
+def test_one_foot_mix_differs_from_the_one_foot_stage_only_in_its_reset(play):
+  mix = pupper_skate_mount_one_foot_mix_caster1_env_cfg(play=play)
+  stage = pupper_skate_mount_caster1_env_cfg(play=play, stage=1)
+  a, b = _cfg_text(mix), _cfg_text(stage)
+  for key in a:
+    if key != "events":
+      assert a[key] == b[key], key
+  assert list(mix.events) == list(stage.events)
+  for name in mix.events:
+    if name != "reset_mount":
+      assert repr(mix.events[name]) == repr(stage.events[name]), name
+  reset = mix.events["reset_mount"]
+  assert reset.func is mount.reset_mount_mixed
+  wide, one_foot = reset.params["starts"]
+  assert one_foot == stage.events["reset_mount"].params
+  settle = pupper_skate_mount_env_cfg(play=play, stage=0).events["reset_mount"].params
+  assert wide == {
+    **settle,
+    "board_offset": (
+      settle["board_offset"][0],
+      settle["board_offset"][1] + CASTER1_MOUNT_ONE_FOOT_MIX_DY,
+    ),
+  }
+  assert reset.params["shares"] == (0.5, 0.5)
+  assert CASTER1_MOUNT_ONE_FOOT_MIX_SHARE == 0.5
+  assert CASTER1_MOUNT_ONE_FOOT_MIX_DY == 0.06
+
+
+@pytest.mark.slow
+@pytest.mark.parametrize("task", [WIDE2_TASK, MIX_TASK])
+def test_wide2_and_mix_tasks_build_and_step(task):
+  cfg = load_env_cfg(task)
+  cfg.scene.num_envs = 16
+  cfg.seed = 0
+  env = ManagerBasedRlEnv(cfg=cfg, device=get_test_device())
+  try:
+    obs, _ = env.reset()
+    actor = obs["actor"]
+    assert isinstance(actor, torch.Tensor) and actor.shape == (16, 48 * 20)
+    for _ in range(5):
+      obs, reward, _, _, _ = env.step(torch.zeros(16, 12, device=env.device))
       assert torch.isfinite(reward).all()
   finally:
     env.close()

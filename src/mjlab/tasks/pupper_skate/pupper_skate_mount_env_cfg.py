@@ -331,12 +331,13 @@ CASTER1_MOUNT_WIDE_BOARD_DY = (0.0, 0.01, 0.02, 0.03, 0.04)
 
 def pupper_skate_mount_settle_wide_caster1_env_cfg(
   play: bool = False,
+  board_dy: tuple[float, ...] = CASTER1_MOUNT_WIDE_BOARD_DY,
 ) -> ManagerBasedRlEnvCfg:
   """Caster1 stage 0 (settle) with the board further out, a bridge to stage 1.
 
   ``pupper_skate_mount_caster1_env_cfg(stage=0)`` with its ``reset_mount``
   replaced by ``mount.reset_mount_mixed`` over stage 0's own reset at each
-  board offset of CASTER1_MOUNT_WIDE_BOARD_DY. Success still asks for the
+  board offset of ``board_dy`` (equal shares). Success still asks for the
   split stance's offset (2.5 cm laterally), so the wider starts must close the
   gap. Everything else, the event order included, is the settle task's.
   """
@@ -347,10 +348,48 @@ def pupper_skate_mount_settle_wide_caster1_env_cfg(
     func=mount.reset_mount_mixed,
     mode="reset",
     params={
-      "starts": tuple(
-        {**settle, "board_offset": (x, y + dy)} for dy in CASTER1_MOUNT_WIDE_BOARD_DY
-      ),
-      "shares": tuple(1.0 for _ in CASTER1_MOUNT_WIDE_BOARD_DY),
+      "starts": tuple({**settle, "board_offset": (x, y + dy)} for dy in board_dy),
+      "shares": tuple(1.0 for _ in board_dy),
+    },
+  )
+  return cfg
+
+
+# The second wide bridge, overlapping the first's top and reaching the one-foot
+# start's 6.9 cm. Holding the settle pose survives 14/14 at 3-4 cm, 13/15 at
+# 5-6 cm and only 4/11 at 7 cm (the left feet are then 3 to 6 cm outside the
+# caster-to-rear edge), but the MountSettleWide policy keeps 11/11 standing at
+# 7 cm for 5 s, so the 7 cm start is in reach of training.
+CASTER1_MOUNT_WIDE2_BOARD_DY = (0.03, 0.04, 0.05, 0.06, 0.07)
+# MountOneFootMix: the share of resets in the PR's one-foot start; the rest are
+# the wide settle start with the board out by CASTER1_MOUNT_ONE_FOOT_MIX_DY,
+# the widest offset at which holding the pose survives (20/20 for 1 s).
+CASTER1_MOUNT_ONE_FOOT_MIX_DY = 0.06
+CASTER1_MOUNT_ONE_FOOT_MIX_SHARE = 0.5
+
+
+def pupper_skate_mount_one_foot_mix_caster1_env_cfg(
+  play: bool = False, one_foot_share: float = CASTER1_MOUNT_ONE_FOOT_MIX_SHARE
+) -> ManagerBasedRlEnvCfg:
+  """Caster1 stage 1 (one foot), with a share of starts it can already solve.
+
+  ``pupper_skate_mount_caster1_env_cfg(stage=1)`` with its ``reset_mount``
+  replaced by ``mount.reset_mount_mixed``: ``one_foot_share`` of the resets are
+  stage 1's own, the rest stage 0's reset with the board out by
+  CASTER1_MOUNT_ONE_FOOT_MIX_DY. Everything else, the event order included,
+  is the one-foot task's.
+  """
+  cfg = pupper_skate_mount_caster1_env_cfg(play=play, stage=1)
+  one_foot = cfg.events["reset_mount"].params
+  settle = pupper_skate_mount_env_cfg(play=play, stage=0).events["reset_mount"].params
+  x, y = settle["board_offset"]
+  wide = {**settle, "board_offset": (x, y + CASTER1_MOUNT_ONE_FOOT_MIX_DY)}
+  cfg.events["reset_mount"] = EventTermCfg(
+    func=mount.reset_mount_mixed,
+    mode="reset",
+    params={
+      "starts": (wide, dict(one_foot)),
+      "shares": (1.0 - one_foot_share, one_foot_share),
     },
   )
   return cfg

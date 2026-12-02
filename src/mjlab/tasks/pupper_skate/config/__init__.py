@@ -5,7 +5,9 @@ from mjlab.tasks.pupper_skate.pupper_skate_env_cfg import (
   pupper_skate_ride_env_cfg,
 )
 from mjlab.tasks.pupper_skate.pupper_skate_mount_env_cfg import (
+  CASTER1_MOUNT_WIDE2_BOARD_DY,
   pupper_skate_mount_caster1_env_cfg,
+  pupper_skate_mount_one_foot_mix_caster1_env_cfg,
   pupper_skate_mount_settle_wide_caster1_env_cfg,
 )
 from mjlab.tasks.pupper_skate.pupper_skate_split_env_cfg import (
@@ -233,5 +235,30 @@ register_mjlab_task(
   env_cfg=pupper_skate_mount_settle_wide_caster1_env_cfg(),
   play_env_cfg=pupper_skate_mount_settle_wide_caster1_env_cfg(play=True),
   rl_cfg=_wide_runner_cfg,
+  runner_cls=PupperOnPolicyRunner,
+)
+
+# The second wide bridge (board 3 to 7 cm out), then the one-foot stage with
+# half its starts the 6 cm wide settle start. Each resumes from the one before.
+_wide2_runner_cfg = _mount_runner_cfg(0)
+_wide2_runner_cfg.experiment_name = "pupper_skate_mount_settle_wide2_caster1"
+register_mjlab_task(
+  task_id="Mjlab-SkateSplit-MountSettleWide2-Caster1-Pupper-v3",
+  env_cfg=pupper_skate_mount_settle_wide_caster1_env_cfg(
+    board_dy=CASTER1_MOUNT_WIDE2_BOARD_DY
+  ),
+  play_env_cfg=pupper_skate_mount_settle_wide_caster1_env_cfg(
+    play=True, board_dy=CASTER1_MOUNT_WIDE2_BOARD_DY
+  ),
+  rl_cfg=_wide2_runner_cfg,
+  runner_cls=PupperOnPolicyRunner,
+)
+_mix_runner_cfg = _mount_runner_cfg(1)
+_mix_runner_cfg.experiment_name = "pupper_skate_mount_one_foot_mix_caster1"
+register_mjlab_task(
+  task_id="Mjlab-SkateSplit-MountOneFootMix-Caster1-Pupper-v3",
+  env_cfg=pupper_skate_mount_one_foot_mix_caster1_env_cfg(),
+  play_env_cfg=pupper_skate_mount_one_foot_mix_caster1_env_cfg(play=True),
+  rl_cfg=_mix_runner_cfg,
   runner_cls=PupperOnPolicyRunner,
 )
