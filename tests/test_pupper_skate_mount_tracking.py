@@ -5,7 +5,10 @@ import numpy as np
 from mjlab.tasks.tracking.config.pupper.export_trick import TRICK_OBS_COMPONENTS
 from mjlab.tasks.tracking.config.pupper.skate_mount_env_cfg import (
   SKATE_MOUNT_MOTION,
+  WHEEL_STOP_HEIGHT,
+  WHEEL_STOP_HEIGHT_RANGE,
   pupper_skate_mount_tracking_env_cfg,
+  wheel_stop_spec,
 )
 from mjlab.tasks.tracking.config.pupper.tricks import skate_mount
 from mjlab.tasks.tracking.mdp import MotionCommandCfg
@@ -27,7 +30,7 @@ def test_tracking_task_keeps_the_trick_contract():
   assert isinstance(motion, MotionCommandCfg)
   assert motion.sampling_mode == "start"
   assert motion.motion_file == SKATE_MOUNT_MOTION
-  assert set(cfg.scene.entities) == {"robot", "board"}
+  assert set(cfg.scene.entities) == {"robot", "board", "wheel_stop"}
   assert "board_tipped" in cfg.terminations
   assert cfg.rewards["mounted"].weight > 0
 
@@ -43,3 +46,33 @@ def test_tracking_play_cfg_builds():
   cfg = pupper_skate_mount_tracking_env_cfg(play=True)
   assert "push_robot" not in cfg.events
   assert cfg.events["reset_board"].params["board_offset"] == skate_mount.BOARD_START
+
+
+def test_wheel_stop_is_off_unless_asked_for():
+  make = pupper_skate_mount_tracking_env_cfg
+  off = make().events["reset_board"].params["stop_height_range"]
+  assert max(off) < 0.0  # the strips are under the floor
+  train = make(wheel_stop=True).events["reset_board"].params["stop_height_range"]
+  play = make(play=True, wheel_stop=True).events["reset_board"].params
+  assert train == WHEEL_STOP_HEIGHT_RANGE
+  assert train[0] < 0.0 < WHEEL_STOP_HEIGHT < train[1]  # some floors have no stop
+  assert play["stop_height_range"] == (WHEEL_STOP_HEIGHT, WHEEL_STOP_HEIGHT)
+
+
+def test_tracking_floor_is_carpet_first():
+  cfg = pupper_skate_mount_tracking_env_cfg()
+  low, high = cfg.events["wheel_drag"].params["scale_range"]
+  assert low <= 1.0 and high >= 10.0
+  board = cfg.events["reset_board"].params
+  assert board["x_range"] == (-0.02, 0.02) and board["y_range"] == (-0.02, 0.02)
+  assert board["yaw_range"] == (-0.1, 0.1)
+  caster = cfg.events["reset_caster_swivel"].params["position_range"]
+  assert caster[0] < -3.1 and caster[1] > 3.1
+
+
+def test_wheel_stop_is_two_strips_with_tops_at_the_body_origin():
+  model = wheel_stop_spec().compile()
+  assert model.ngeom == 2
+  tops = model.geom_pos[:, 2] + model.geom_size[:, 2]
+  np.testing.assert_allclose(tops, 0.0, atol=1e-9)
+  assert model.geom_pos[0, 0] == -model.geom_pos[1, 0] > 0.0

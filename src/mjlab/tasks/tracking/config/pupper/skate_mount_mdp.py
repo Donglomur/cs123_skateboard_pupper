@@ -33,12 +33,22 @@ def reset_board_beside_robot(
   x_range: tuple[float, float] = (0.0, 0.0),
   y_range: tuple[float, float] = (0.0, 0.0),
   yaw_range: tuple[float, float] = (0.0, 0.0),
+  stop_name: str | None = None,
+  stop_x: float = 0.0,
+  stop_height_range: tuple[float, float] = (0.0, 0.0),
+  stop_slack: float = 0.0,
 ) -> None:
   """Put the board at ``board_offset`` from the env origin, level and at rest.
 
   ``x_range``, ``y_range`` and ``yaw_range`` are the placement error (m, m,
   rad), drawn uniformly per env. Every board joint is zeroed; a caster-angle
   event that runs after this one sets the swivel.
+
+  With ``stop_name`` (a fixed entity whose origin is the wheel stop's notch,
+  top faces at its z), the stop goes under the board's rear axle (``stop_x``
+  along the board from its centre), turned with the board, off by up to
+  ``stop_slack`` along it, at a height drawn from ``stop_height_range``. A
+  height at or below zero leaves a bare floor.
   """
   if env_ids is None:
     env_ids = torch.arange(env.num_envs, device=env.device)
@@ -59,6 +69,18 @@ def reset_board_beside_robot(
   )
   joints = torch.zeros_like(board.data.joint_pos[env_ids])
   board.write_joint_state_to_sim(joints, joints, env_ids=env_ids)
+  if stop_name is None:
+    return
+  along = stop_x + sample_uniform(-stop_slack, stop_slack, (n,), env.device)
+  stop = pos.clone()
+  stop[:, 0] += along * torch.cos(noise[:, 2])
+  stop[:, 1] += along * torch.sin(noise[:, 2])
+  stop[:, 2] = env.scene.env_origins[env_ids, 2] + sample_uniform(
+    stop_height_range[0], stop_height_range[1], (n,), env.device
+  )
+  env.scene[stop_name].write_mocap_pose_to_sim(
+    torch.cat((stop, quat), dim=1), env_ids=env_ids
+  )
 
 
 def mounted_while_settling(
