@@ -1,6 +1,7 @@
 """The skate notebook's REWARD_WEIGHTS cell matches the env configs."""
 
 import json
+import re
 import subprocess
 import sys
 from pathlib import Path
@@ -526,7 +527,7 @@ def test_notebook_offers_the_new_caster_tasks(task, make_cfg, extra):
       "Mjlab-SkateSplit-Steer-Back-Carve-Caster1-Pupper-v3",
       "Mjlab-SkateSplit-Steer-Back-Carve-CasterFront-Pupper-v3",
       lambda: pupper_skate_split_caster_back_carve_env_cfg(layout="single"),
-      {"board_progress": 4.0},
+      {"board_progress": 4.0, "board_heading_wide": 2.0},
     ),
     (
       "Mjlab-SkateSplit-Steer-Hold-Ramp-Caster1-Pupper-v3",
@@ -549,13 +550,16 @@ def test_notebook_offers_the_single_caster_tasks(task, layout_task, make_cfg, ex
   for name, weight in weights.items():
     assert weight == pytest.approx(rewards[name].weight), name
   # Steer's table, the board paid for the line, and the parent's extra term:
-  # the same weights as the two-caster counterpart.
+  # the same weights as the two-caster counterpart, but for the backward
+  # task's wide line term, which only the Caster1 backward task carries.
   steer: dict = {"TASK": "Mjlab-SkateSplit-Steer-Pupper-v3"}
   exec(_reward_weights_cell(), steer)
   assert weights == {**steer["REWARD_WEIGHTS"], "board_heading_hold": 1.0, **extra}
   other: dict = {"TASK": layout_task}
   exec(_reward_weights_cell(), other)
-  assert weights == other["REWARD_WEIGHTS"]
+  assert "board_heading_wide" not in other["REWARD_WEIGHTS"]
+  wide = {k: v for k, v in extra.items() if k == "board_heading_wide"}
+  assert weights == {**other["REWARD_WEIGHTS"], **wide}
   # The train cell's own loop, on the registered cfg.
   train = [c for c in _code_cells() if "launch_training(" in c]
   assert len(train) == 1
@@ -617,3 +621,22 @@ def test_settings_cell_says_how_the_mount_stages_chain():
   for task in MOUNT_TASKS[1:]:
     row = [ln for ln in NOTEBOOK.read_text().splitlines() if f"| `{task}` |" in ln]
     assert len(row) == 1 and "RESUME_FROM" in row[0]
+
+
+def test_only_the_caster1_back_table_carries_the_wide_line_term():
+  # Every task the settings cell lists: the wide term is in the Caster1
+  # backward table alone, at the env's weight.
+  settings = [c for c in _code_cells() if "NUM_ENVS = " in c]
+  assert len(settings) == 1
+  tasks = re.findall(r"^#   (Mjlab-\S+)", settings[0], flags=re.M)
+  assert "Mjlab-SkateSplit-Steer-Back-Carve-Caster1-Pupper-v3" in tasks
+  for task in tasks:
+    scope: dict = {"TASK": task}
+    exec(_reward_weights_cell(), scope)
+    weights = scope["REWARD_WEIGHTS"]
+    if task == "Mjlab-SkateSplit-Steer-Back-Carve-Caster1-Pupper-v3":
+      assert weights["board_heading_wide"] == 2.0
+      rewards = load_env_cfg(task).rewards
+      assert rewards["board_heading_wide"].weight == 2.0
+    else:
+      assert "board_heading_wide" not in weights, task

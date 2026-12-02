@@ -237,6 +237,10 @@ elif SPLIT:
     # Caster boards only (every caster task): they can be steered, so the board
     # is paid for holding the heading hold's line.
     REWARD_WEIGHTS["board_heading_hold"] = 1.0
+  if "-Steer-Back-" in TASK and "Caster1" in TASK:
+    # Caster1 backward only: the line paid again at a wide width, so a board
+    # 10 to 40 degrees off it still has a gradient back.
+    REWARD_WEIGHTS["board_heading_wide"] = 2.0
 else:
   REWARD_WEIGHTS = {
     "feet_on_deck": 0.5 if RIDE else 1.0,
@@ -379,7 +383,8 @@ out = [
     " holding the line. |\n"
     "| `Mjlab-SkateSplit-Steer-Back-Carve-Caster1-Pupper-v3` | Steer Back-Carve"
     " on the Caster1 board. Back's reward weights plus the board paid for"
-    " holding the line. |\n"
+    " holding the line, narrowly and (`board_heading_wide`) widely: rolling"
+    " backward the board turns off its line by itself. |\n"
     "| `Mjlab-SkateSplit-Steer-Hold-Ramp-Caster1-Pupper-v3` | Steer Hold-Ramp on"
     " the Caster1 board. Hold's reward weights plus the board paid for holding"
     " the line. |\n"

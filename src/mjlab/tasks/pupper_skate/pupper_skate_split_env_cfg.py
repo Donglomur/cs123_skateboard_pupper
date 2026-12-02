@@ -279,6 +279,20 @@ CASTER_BOARD_YAW_STD = 0.05
 # line in 20 s at a zero stick, and the board can now be steered, so holding the
 # line is paid. Same params as steer's term.
 CASTER_BOARD_HEADING_HOLD_WEIGHT = 1.0
+# Caster1 Back-Carve only: board_heading_hold again at a wide std, so the line
+# is paid well past the narrow term's 1.7 degrees. Rolling backward the rear
+# truck leads and the caster trails off its line: pushed backward at 0.15 m/s
+# with a 1.5 kg load the board alone kept turning at 0.05 to 0.14 rad/s, and
+# forward the turn died out. Resumed from the trucks policy for 850 iterations
+# the backward ride (38100, stick centred, 15 s, 6 boards) drifted 18 to 70
+# degrees off the hold's target, which never moved (one board reached 103 and
+# reset), and the narrow term paid 0.06 of 1. The
+# hold's correction is pinned at its 0.1 clip from 6 degrees on, where the
+# narrow term already pays nothing, so nothing graded a board 10 or 40 degrees
+# off. At a 0.5 rad std the term pays 0.89 at 10 degrees, 0.33 at 30 and 0.01
+# at 60. The deploy contract (clip, threshold, gains) is unchanged.
+CASTER1_BACK_HEADING_WIDE_STD = 0.5
+CASTER1_BACK_HEADING_WIDE_WEIGHT = 2.0
 
 # Split tasks: strict friction on the contacts. MuJoCo's soft contacts let a
 # loaded foot slip slowly under a steady sideways load; real grip tape holds.
@@ -1261,10 +1275,19 @@ def pupper_skate_split_caster_back_carve_env_cfg(
 
   ``pupper_skate_split_back_carve_env_cfg`` through ``_on_casters``: the
   backward speeds, the steer carves and board_progress are Back-Carve's, and
-  the board and the caster changes are the CasterFront task's.
+  the board and the caster changes are the CasterFront task's. On the
+  "single" board (the Caster1 id) ``board_heading_wide`` is added as well:
+  ``board_heading_hold`` at CASTER1_BACK_HEADING_WIDE_STD (see the constant).
   """
   cfg = pupper_skate_split_back_carve_env_cfg(play=play)
   _on_casters(cfg, layout)
+  if layout == "single":
+    hold = cfg.rewards["board_heading_hold"]
+    cfg.rewards["board_heading_wide"] = RewardTermCfg(
+      func=mdp.board_heading_hold,
+      weight=CASTER1_BACK_HEADING_WIDE_WEIGHT,
+      params={**hold.params, "std": CASTER1_BACK_HEADING_WIDE_STD},
+    )
   return cfg
 
 

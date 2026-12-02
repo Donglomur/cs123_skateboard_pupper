@@ -40,6 +40,7 @@ from mjlab.envs import ManagerBasedRlEnv
 from mjlab.envs.mdp import dr
 from mjlab.managers.command_manager import CommandTerm
 from mjlab.managers.event_manager import EventTermCfg
+from mjlab.managers.reward_manager import RewardTermCfg
 from mjlab.managers.scene_entity_config import SceneEntityCfg
 from mjlab.sim import MujocoCfg
 from mjlab.tasks.pupper.export import command_clip_from_env
@@ -73,6 +74,8 @@ from mjlab.tasks.pupper_skate.pupper_skate_split_env_cfg import (
   BOARD_MAX_SLIDE_ABS,
   BOARD_SIDE_CREEP_WEIGHT,
   BOARD_SLIDE_STD,
+  CASTER1_BACK_HEADING_WIDE_STD,
+  CASTER1_BACK_HEADING_WIDE_WEIGHT,
   CASTER_BOARD_HEADING_HOLD_WEIGHT,
   CASTER_BOARD_YAW_STD,
   CASTER_CARVE_GAIN,
@@ -4124,14 +4127,15 @@ def _caster1_parent(kind: str, play: bool):
   return _trucks_ramp(play)
 
 
-def _expected_on_single_caster(cfg) -> dict[str, str]:
+def _expected_on_single_caster(cfg, wide: bool = False) -> dict[str, str]:
   """``cfg``'s fingerprint after the single-caster changes, written out by hand.
 
   The board is CASTER_SINGLE_PARAMS at the parent's x, y and the rear truck's
   axle height. Unlike the locked-deck caster boards, ``truck_stiffness`` stays
   (the deck leans on the rear truck's bushing), and ``wheel_friction`` names
   the board's three wheels. The swivel events and the carve, board-yaw std and
-  line-holding changes are the caster helper's.
+  line-holding changes are the caster helper's. With ``wide`` (the backward
+  task) ``board_heading_wide`` is added too: the hold term at the wide std.
   """
   preset = CASTER_SINGLE_PARAMS
   stock = cfg.scene.entities["board"]
@@ -4166,6 +4170,12 @@ def _expected_on_single_caster(cfg) -> dict[str, str]:
   yaw = r["track_board_yaw_rate"]
   yaw.params = {**yaw.params, "std": CASTER_BOARD_YAW_STD}
   r["board_heading_hold"].weight = CASTER_BOARD_HEADING_HOLD_WEIGHT
+  if wide:
+    r["board_heading_wide"] = RewardTermCfg(
+      func=mdp.board_heading_hold,
+      weight=2.0,
+      params={"command_name": "twist", "std": 0.5, "min_speed": 0.1},
+    )
   out = _fingerprint(cfg)
   board = get_skateboard_spec(preset).to_xml()
   out["board"] = board.replace(' content_type="model/stl"', "")
@@ -4177,7 +4187,55 @@ def _expected_on_single_caster(cfg) -> dict[str, str]:
 @pytest.mark.parametrize("kind", tuple(CASTER1_TASKS))
 def test_caster1_task_is_its_trucks_parent_through_the_caster_changes(kind, play):
   cfg = _caster1_cfg(kind, play)
-  _assert_fingerprint(_expected_on_single_caster(_caster1_parent(kind, play)), cfg)
+  parent = _caster1_parent(kind, play)
+  expected = _expected_on_single_caster(parent, wide=kind == "back_carve")
+  _assert_fingerprint(expected, cfg)
+
+
+def test_board_heading_wide_grades_a_board_far_off_the_line():
+  # The Caster1 backward task's wide term, on backward rides 0, 10, 30 and 60
+  # degrees off the hold's target (either side), then a carve, a standing env
+  # and a ride under the minimum speed, which pay 0.
+  term = load_env_cfg(CASTER1_BACK_CARVE_TASK).rewards["board_heading_wide"]
+  assert term.func is mdp.board_heading_hold
+  assert term.weight == CASTER1_BACK_HEADING_WIDE_WEIGHT == 2.0
+  assert term.params["std"] == CASTER1_BACK_HEADING_WIDE_STD == 0.5
+  degrees = (0.0, 10.0, -30.0, 60.0)
+  rows = [(-0.2, 0.0, True, 0.3, 0.3 + math.radians(d)) for d in degrees]
+  rows += [
+    (-0.2, 0.5, False, 0.3, 0.3),
+    (0.0, 0.0, False, 0.3, 0.3),
+    (-0.06, 0.0, True, 0.3, 0.3),
+  ]
+  wide = mdp.board_heading_hold(_fake_hold_env(rows), **term.params)
+  narrow = mdp.board_heading_hold(
+    _fake_hold_env(rows),
+    command_name="twist",
+    std=BOARD_HEADING_HOLD_STD,
+    min_speed=STEER_YAW_MIN_SPEED,
+  )
+  for i, d in enumerate(degrees):
+    expected = math.exp(-((math.radians(d) / 0.5) ** 2))
+    assert wide[i].item() == pytest.approx(expected, abs=1e-4), d
+  assert wide[1].item() == pytest.approx(0.885, abs=1e-3)
+  assert wide[2].item() == pytest.approx(0.334, abs=1e-3)
+  assert wide[3].item() == pytest.approx(0.012, abs=1e-3)
+  assert wide[4:].abs().max().item() == 0.0
+  # Past 10 degrees the narrow term pays nothing; the wide one still grades it.
+  assert narrow[1:4].abs().max().item() < 1e-6
+  assert wide[1] > wide[2] > wide[3] > 0.0
+
+
+def test_only_the_caster1_back_carve_task_has_the_wide_line_term():
+  skate = [t for t in list_tasks() if "-Skate" in t]
+  assert CASTER1_BACK_CARVE_TASK in skate
+  for task in skate:
+    for play in (False, True):
+      rewards = load_env_cfg(task, play=play).rewards
+      assert ("board_heading_wide" in rewards) == (task == CASTER1_BACK_CARVE_TASK), (
+        task,
+        play,
+      )
 
 
 @pytest.mark.parametrize("play", (False, True))
