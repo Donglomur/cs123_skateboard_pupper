@@ -1,0 +1,592 @@
+"""Bounded frozen-base residual PPO; no continuation beyond the selected dose.
+
+Signals checkpoint at completed PPO updates. Native state restores optimizer,
+mask invariants, fixed replay targets/RNG, curriculum and global RNG; physics
+episodes deliberately restart and draw fresh resets from the restored state.
+"""
+
+from __future__ import annotations
+
+import argparse
+import hashlib
+import io
+import json
+import os
+import random
+import shutil
+import signal
+import sys
+import tarfile
+import time
+import traceback
+from pathlib import Path
+from typing import Any, cast
+
+if __package__ in (None, ""):
+  sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+
+from skateboard.caster_mount.train import atomic_json, file_sha256  # noqa: E402
+
+TASK = "Mjlab-Tracking-SkateMount-Caster1-Pupper-v3"
+CONTRACT = "caster_robust_mount_training_v1"
+SCHEDULE = (0, 40, 56, 104, 200)
+MOTION_SHA = "77ff9aa2d128295c94914167ab014f9cb0a18bd92b2d11a7d0e2f42ab7d74855"
+ANCHOR_SOURCES = (
+  (
+    "bc_cpu_nominal_fixed_s44/teacher_data.npz",
+    "observations",
+    3600,
+    "a3b28d5aa6aa26d18b70b0fb50d91694001eb32df68807650e322b6cefc0d63b",
+  ),
+  (
+    "bc_limit_teacher_cpu_s43/teacher_data.npz",
+    "observation",
+    1040,
+    "0793e355e7a1dbddafe4264504a9d38d5b5a5bd23d1f716623ee78c67a1884db",
+  ),
+  (
+    "bc_limit_teacher_approach_cpu_s44/teacher_data.npz",
+    "observation",
+    1040,
+    "652848710ef4da7b91b011239019c37e47fc1e2d5472f8e04f1697bafdfc9b9c",
+  ),
+)
+
+
+def build_anchor_bank(archive: Path, output: Path) -> dict[str, Any]:
+  """Read only the selected recorded rows; no model/physics execution."""
+  import numpy as np
+
+  if output.exists():
+    raise FileExistsError("Preserve immutable anchor banks; choose a fresh output")
+  arrays = []
+  sources = []
+  with tarfile.open(archive, "r:gz") as bundle:
+    for member, key, rows, expected in ANCHOR_SOURCES:
+      stream = bundle.extractfile(member)
+      if stream is None:
+        raise ValueError(f"Missing selected replay source: {member}")
+      raw = stream.read()
+      if hashlib.sha256(raw).hexdigest() != expected:
+        raise ValueError(f"Selected replay source changed: {member}")
+      with np.load(io.BytesIO(raw), allow_pickle=False) as data:
+        values = np.asarray(data[key], dtype=np.float32).copy()
+      if values.shape != (rows, 69) or not np.isfinite(values).all():
+        raise ValueError("Recorded replay shape/finiteness mismatch")
+      arrays.append(values)
+      sources.append({"path": member, "key": key, "rows": rows, "sha256": expected})
+  values = np.concatenate(arrays)
+  metadata = {
+    "contract": "caster_nominal_retention_replay_v1",
+    "sources": sources,
+    "rows": len(values),
+    "observation_sha256": hashlib.sha256(values.tobytes()).hexdigest(),
+    "archive_sha256": file_sha256(archive),
+    "target_source": "Qualified176dd31e base means recomputed at trainer initialization",
+    "prepared_failure_states_included": False,
+    "approach_teacher_role": "Nominal-hardware mount/hold/ride passed; approach parking failed. Retained as function-training observations, not qualification.",
+  }
+  output.parent.mkdir(parents=True, exist_ok=True)
+  np.savez_compressed(
+    output,
+    observations=values,
+    metadata_json=np.asarray(json.dumps(metadata, sort_keys=True)),
+  )
+  return {**metadata, "bank_sha256": file_sha256(output)}
+
+
+def validate_anchor_bank(path: Path) -> dict[str, Any]:
+  import numpy as np
+
+  with np.load(path, allow_pickle=False) as data:
+    metadata = json.loads(str(data["metadata_json"].item()))
+    values = np.asarray(data["observations"], dtype=np.float32)
+  expected_sources = [
+    {"path": path, "key": key, "rows": rows, "sha256": digest}
+    for path, key, rows, digest in ANCHOR_SOURCES
+  ]
+  if (
+    metadata.get("contract") != "caster_nominal_retention_replay_v1"
+    or metadata.get("sources") != expected_sources
+    or metadata.get("rows") != 5680
+    or metadata.get("prepared_failure_states_included") is not False
+    or values.shape != (5680, 69)
+    or not np.isfinite(values).all()
+    or metadata.get("observation_sha256")
+    != hashlib.sha256(values.tobytes()).hexdigest()
+  ):
+    raise ValueError(
+      "Replay bank does not match the selected nominal retention sources"
+    )
+  return metadata
+
+
+class CheckpointStop(Exception):
+  pass
+
+
+def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
+  p = argparse.ArgumentParser(description=__doc__)
+  p.add_argument("--base-checkpoint", type=Path, required=True)
+  p.add_argument("--anchors", type=Path, required=True)
+  p.add_argument("--entry-bank", type=Path, required=True)
+  p.add_argument("--run-dir", type=Path, required=True)
+  p.add_argument("--num-envs", type=int, default=512)
+  p.add_argument("--total-updates", type=int, default=200)
+  p.add_argument("--critic-warmup-updates", type=int, choices=(1, 40), default=40)
+  p.add_argument("--seed", type=int, default=42)
+  p.add_argument("--anchor-seed", type=int, default=4401)
+  p.add_argument("--device", default="cuda:0")
+  p.add_argument("--max-seconds", type=float, default=1200)
+  p.add_argument("--resume", type=Path)
+  p.add_argument("--stop-file", type=Path)
+  a = p.parse_args(argv)
+  if not 0 < a.total_updates <= 200 or not 0 < a.num_envs <= 512 or a.max_seconds <= 0:
+    p.error(
+      "selected dose permits1..200 updates,1..512 environments and a positive wall cap"
+    )
+  if a.critic_warmup_updates == 1 and (a.num_envs, a.total_updates) != (4, 2):
+    p.error(
+      "one-update critic warmup is only selected for the explicit4env/2update preflight"
+    )
+  return a
+
+
+def rng_state() -> dict[str, Any]:
+  import numpy as np
+  import torch
+
+  return {
+    "python": random.getstate(),
+    "numpy": np.random.get_state(),
+    "torch_cpu": torch.get_rng_state(),
+    "torch_cuda": torch.cuda.get_rng_state_all() if torch.cuda.is_available() else [],
+  }
+
+
+def restore_rng(state: dict[str, Any]) -> None:
+  import numpy as np
+  import torch
+
+  if set(state) != {"python", "numpy", "torch_cpu", "torch_cuda"}:
+    raise ValueError("Checkpoint RNG contract differs")
+  random.setstate(state["python"])
+  np.random.set_state(state["numpy"])
+  torch.set_rng_state(state["torch_cpu"].cpu())
+  if state["torch_cuda"]:
+    if not torch.cuda.is_available():
+      raise ValueError("CUDA RNG checkpoint cannot silently resume on CPU")
+    torch.cuda.set_rng_state_all([value.cpu() for value in state["torch_cuda"]])
+
+
+def actor_state_sha(actor: Any) -> str:
+  digest = hashlib.sha256()
+  for name, value in sorted(actor.state_dict().items()):
+    digest.update(name.encode())
+    digest.update(str((tuple(value.shape), str(value.dtype))).encode())
+    digest.update(value.detach().cpu().contiguous().numpy().tobytes())
+  return digest.hexdigest()
+
+
+def mirror_completed(run_dir: Path, durable: Path | None) -> None:
+  if durable is None:
+    return
+  durable.mkdir(parents=True, exist_ok=True)
+  for source in sorted(run_dir.iterdir()):
+    if (
+      not source.is_file()
+      or source.name.startswith(".")
+      or source.suffix not in (".pt", ".json", ".jsonl")
+    ):
+      continue
+    target = durable / source.name
+    if target.exists() and file_sha256(target) == file_sha256(source):
+      continue
+    temp = target.with_name("." + target.name + ".tmp")
+    shutil.copyfile(source, temp)
+    temp.replace(target)
+
+
+def save_checkpoint(
+  runner: Any,
+  env: Any,
+  run_dir: Path,
+  recipe: dict[str, Any],
+  durable: Path | None,
+  *,
+  reason: str,
+) -> None:
+  import numpy as np
+  import torch
+  from skateboard.caster_mount.robust_env import get_curriculum_state
+
+  from mjlab.tasks.pupper.export import json_forward
+  from mjlab.tasks.tracking.config.pupper.export_trick import (
+    export_trick_policy_from_env,
+  )
+
+  alg = runner.alg
+  alg.validate_invariants()
+  completed = alg.completed_updates
+  checkpoint = run_dir / f"model_{completed}.pt"
+  policy_path = run_dir / f"policy_{completed}.json"
+  manifest_path = run_dir / f"candidate_{completed}.json"
+  actor_sha = actor_state_sha(alg.get_policy())
+  if manifest_path.exists():
+    manifest = json.loads(manifest_path.read_text())
+    if (
+      manifest["actor_state_sha256"] != actor_sha
+      or manifest["checkpoint_sha256"] != file_sha256(checkpoint)
+      or manifest["policy_sha256"] != file_sha256(policy_path)
+    ):
+      raise ValueError("Published completed-update candidate changed")
+  else:
+    actor = alg.get_policy()
+    policy = export_trick_policy_from_env(actor, env, "skate_mount")
+    # Reference rows remain50fps although PPO/control run52Hz; stock controller
+    # uses this metadata to sample the same physical15s reference correctly.
+    policy["trick"]["fps"] = 50
+    policy["trick"]["duration_s"] = policy["trick"]["frames"] / 50
+    replay = alg.anchors[:32]
+    with torch.no_grad():
+      expected = actor.mlp(actor.obs_normalizer(replay)).cpu().numpy()
+    exported = json_forward(policy, replay.cpu().numpy())
+    parity = float(np.max(np.abs(expected - exported)))
+    if not np.isfinite(parity) or parity >= 1e-3:
+      raise RuntimeError(f"Robust policy export parity failed: {parity}")
+    alg.costs["export_native_samples"] = alg.costs.get(
+      "export_native_samples", 0
+    ) + len(replay)
+    alg.costs["export_json_samples"] = alg.costs.get("export_json_samples", 0) + len(
+      replay
+    )
+    info = {
+      "contract": CONTRACT,
+      "recipe_sha256": recipe["sha256"],
+      "completed_updates": completed,
+      "actor_hidden_dims": [384, 256, 256],
+      "actor_activation": "elu",
+      "actor_input_size": 69,
+      "actor_output_size": 12,
+      "actor_state_sha256": actor_sha,
+      "normalizer_until": actor.obs_normalizer.until,
+      "fresh_physics_on_resume": True,
+      "partial_rollout_resumed": False,
+    }
+    state = alg.save()
+    state.update(
+      iter=completed - 1,
+      rng_state=rng_state(),
+      recipe=recipe,
+      curriculum_state=get_curriculum_state(env),
+      infos={
+        "caster_robust_training": info,
+        "actor_hidden_dims": [384, 256, 256],
+        "actor_activation": "elu",
+        "env_state": {"common_step_counter": env.common_step_counter},
+      },
+    )
+    temporary = checkpoint.with_name("." + checkpoint.name + ".tmp")
+    with temporary.open("wb") as stream:
+      torch.save(state, stream)
+      stream.flush()
+      os.fsync(stream.fileno())
+    temporary.replace(checkpoint)
+    atomic_json(policy_path, policy)
+    manifest = {
+      **info,
+      "reason": reason,
+      "checkpoint": checkpoint.name,
+      "checkpoint_sha256": file_sha256(checkpoint),
+      "policy": policy_path.name,
+      "policy_sha256": file_sha256(policy_path),
+      "parity_max_abs_error": parity,
+      "motion_sha256": MOTION_SHA,
+      "curriculum_state": state["curriculum_state"],
+      "cumulative_algorithm_costs": dict(alg.costs),
+      "qualified": False,
+      "qualification_scope": "Export parity only; physical evaluation pending",
+    }
+    atomic_json(manifest_path, manifest)
+  for source, name in ((checkpoint, "latest.pt"), (policy_path, "policy.json")):
+    temp = run_dir / ("." + name + ".tmp")
+    temp.unlink(missing_ok=True)
+    os.link(source, temp)
+    temp.replace(run_dir / name)
+  atomic_json(run_dir / "latest.json", manifest)
+  mirror_completed(run_dir, durable)
+
+
+def main(argv: list[str] | None = None) -> int:
+  args = parse_args(argv)
+  started, cpu_started = time.monotonic(), time.process_time()
+  stop_reasons: list[str] = []
+
+  def request_stop(signum: int, _frame: Any) -> None:
+    stop_reasons.append(signal.Signals(signum).name)
+
+  for signum in (signal.SIGUSR1, signal.SIGTERM, signal.SIGINT):
+    signal.signal(signum, request_stop)
+
+  def stopping() -> bool:
+    if (
+      args.stop_file is not None
+      and args.stop_file.exists()
+      and "stop_file" not in stop_reasons
+    ):
+      stop_reasons.append("stop_file")
+    if (
+      time.monotonic() - started >= args.max_seconds and "wall_cap" not in stop_reasons
+    ):
+      stop_reasons.append("wall_cap")
+    return bool(stop_reasons)
+
+  run_dir = args.run_dir.expanduser().resolve()
+  run_dir.mkdir(parents=True, exist_ok=True)
+  if any(run_dir.iterdir()):
+    raise ValueError(
+      "Use a fresh training attempt directory, including explicit resume"
+    )
+  durable = (
+    Path(os.environ["CASTER_DURABLE_CHECKPOINT_DIR"])
+    if os.environ.get("CASTER_DURABLE_CHECKPOINT_DIR")
+    else None
+  )
+  env = runner = None
+  recipe: dict[str, Any] = {}
+  start_updates = start_common_step = 0
+  initial_costs: dict[str, int] = {}
+  status, error = "initializing", None
+  try:
+    import dataclasses
+
+    import numpy as np
+    import torch
+    from skateboard.caster_mount.robust_actor import configure_actor
+    from skateboard.caster_mount.robust_env import (
+      configure_robust_env,
+      set_curriculum_state,
+    )
+    from skateboard.caster_mount.robust_ppo import RobustPPO
+
+    import mjlab.tasks  # noqa: F401
+    from mjlab.envs import ManagerBasedRlEnv
+    from mjlab.rl import RslRlVecEnvWrapper
+    from mjlab.tasks.registry import load_env_cfg, load_rl_cfg
+    from mjlab.tasks.tracking.mdp.commands import MotionCommandCfg
+    from mjlab.tasks.tracking.rl import MotionTrackingOnPolicyRunner
+    from mjlab.utils.torch import configure_torch_backends
+
+    threads = int(
+      os.environ.get("SLURM_CPUS_PER_TASK", os.environ.get("OMP_NUM_THREADS", "4"))
+    )
+    torch.set_num_threads(threads)
+    configure_torch_backends(allow_tf32=False)
+    if args.device.startswith("cuda"):
+      if not torch.cuda.is_available():
+        raise RuntimeError("CUDA requested; no silent CPU fallback")
+      torch.cuda.set_device(args.device)
+    random.seed(args.seed)
+    np.random.seed(args.seed)
+    torch.manual_seed(args.seed)
+    if torch.cuda.is_available():
+      torch.cuda.manual_seed_all(args.seed)
+    env_cfg = load_env_cfg(TASK)
+    env_cfg.scene.num_envs = args.num_envs
+    env_cfg.seed = args.seed
+    env_receipt = configure_robust_env(env_cfg, args.entry_bank)
+    anchor_receipt = validate_anchor_bank(args.anchors)
+    motion = Path(cast(MotionCommandCfg, env_cfg.commands["motion"]).motion_file)
+    if file_sha256(motion) != MOTION_SHA:
+      raise ValueError("Qualified motion reference changed")
+    rl_cfg = load_rl_cfg(TASK)
+    configure_actor(rl_cfg)
+    cfg = dataclasses.asdict(rl_cfg)
+    cfg.update(
+      seed=args.seed,
+      logger="tensorboard",
+      upload_model=False,
+      save_interval=10**9,
+      num_steps_per_env=24,
+      torch_compile_mode=None,
+    )
+    cfg["algorithm"].update(
+      class_name="skateboard.caster_mount.robust_ppo:RobustPPO",
+      clip_param=0.1,
+      gamma=0.995,
+      entropy_coef=0.0,
+      learning_rate=1e-3,
+      schedule="fixed",
+      max_grad_norm=0.5,
+      base_checkpoint=str(args.base_checkpoint.resolve()),
+      anchor_path=str(args.anchors.resolve()),
+      anchor_coefficient=100.0,
+      anchor_batch_size=256,
+      residual_seed=args.seed,
+      anchor_seed=args.anchor_seed,
+      critic_warmup_updates=args.critic_warmup_updates,
+      integration_preflight=args.critic_warmup_updates == 1,
+      resume_state_path=str(args.resume.resolve()) if args.resume else None,
+    )
+    sources = {
+      name: file_sha256(Path(__file__).with_name(name))
+      for name in (
+        "robust_train.py",
+        "robust_ppo.py",
+        "robust_actor.py",
+        "robust_env.py",
+        "robust_entry.py",
+        "robust_curriculum.py",
+      )
+    }
+    recipe = {
+      "contract": CONTRACT,
+      "base_sha256": file_sha256(args.base_checkpoint),
+      "anchor_sha256": file_sha256(args.anchors),
+      "entry_bank_sha256": file_sha256(args.entry_bank),
+      "motion_sha256": MOTION_SHA,
+      "source_sha256": sources,
+      "environment": env_receipt,
+      "anchor_sources": anchor_receipt,
+      "num_envs": args.num_envs,
+      "steps_per_env": 24,
+      "seed": args.seed,
+      "anchor_seed": args.anchor_seed,
+      "actor_hidden_dims": [384, 256, 256],
+      "fixed_raw_std": 0.005,
+      "actor_lr": 2e-6,
+      "critic_lr": 1e-3,
+      "critic_warmup_updates": args.critic_warmup_updates,
+      "maximum_updates": 2 if args.critic_warmup_updates == 1 else 200,
+      "integration_preflight": args.critic_warmup_updates == 1,
+      "anchor_coefficient": 100.0,
+      "anchor_batch_size": 256,
+      "checkpoints": list(SCHEDULE),
+      "control_hz": 52,
+      "physics_hz": 520,
+      "motion_fps": 50,
+      "fresh_physics_on_resume": True,
+    }
+    recipe["sha256"] = hashlib.sha256(
+      json.dumps(recipe, sort_keys=True).encode()
+    ).hexdigest()
+    atomic_json(run_dir / "recipe.json", recipe)
+    if stopping():
+      raise CheckpointStop()
+    env = ManagerBasedRlEnv(cfg=env_cfg, device=args.device)
+    wrapped = RslRlVecEnvWrapper(env, clip_actions=rl_cfg.clip_actions)
+    wrapped.get_observations = torch.inference_mode()(wrapped.get_observations)  # ty: ignore[invalid-assignment]
+    wrapped.reset = torch.inference_mode()(wrapped.reset)  # ty: ignore[invalid-assignment]
+
+    class Runner(MotionTrackingOnPolicyRunner):
+      @property
+      def robust_alg(self) -> RobustPPO:
+        if not isinstance(self.alg, RobustPPO):
+          raise TypeError("Robust trainer requires its selected PPO implementation")
+        return self.alg
+
+      def save(self, path: str, infos: Any = None) -> None:
+        if self.robust_alg.completed_updates in SCHEDULE:
+          save_checkpoint(self, env, run_dir, recipe, durable, reason="scheduled")
+
+    runner = Runner(wrapped, cfg, str(run_dir), args.device)
+    if len(runner.robust_alg.anchors) != 5680:
+      raise ValueError(
+        "Selected pilot replay bank must contain3600+1040+1040 nominal rows"
+      )
+    if args.resume is not None:
+      saved = torch.load(args.resume, map_location=args.device, weights_only=False)
+      if saved["recipe"]["sha256"] != recipe["sha256"]:
+        raise ValueError("Resume source/input/environment recipe differs")
+      runner.robust_alg.load(saved, None, True)
+      info = saved["infos"]["caster_robust_training"]
+      if (
+        info["contract"] != CONTRACT
+        or info["completed_updates"] != runner.robust_alg.completed_updates
+        or info["actor_state_sha256"] != actor_state_sha(runner.robust_alg.get_policy())
+      ):
+        raise ValueError("Native trainer/algorithm counters or actor hash disagree")
+      set_curriculum_state(env, saved["curriculum_state"])
+      env.common_step_counter = int(saved["infos"]["env_state"]["common_step_counter"])
+      restore_rng(saved["rng_state"])
+      wrapped.reset()  # Deliberate fresh episodes using restored curriculum/RNG.
+      del saved
+    start_updates = runner.robust_alg.completed_updates
+    runner.current_learning_iteration = start_updates
+    start_common_step = env.common_step_counter
+    initial_costs = dict(runner.robust_alg.costs) if args.resume is not None else {}
+    if start_updates > args.total_updates:
+      raise ValueError("Requested total is behind the completed checkpoint")
+    original_log = runner.logger.log
+
+    def boundary(*values: Any, **keywords: Any) -> None:
+      if runner.robust_alg.completed_updates != runner.current_learning_iteration + 1:
+        raise RuntimeError(
+          "RSL zero-based iteration and completed-update count disagree"
+        )
+      original_log(*values, **keywords)
+      if stopping():
+        raise CheckpointStop()
+      if runner.robust_alg.completed_updates in SCHEDULE:
+        save_checkpoint(runner, env, run_dir, recipe, durable, reason="scheduled")
+
+    runner.logger.log = boundary  # ty: ignore[invalid-assignment]
+    if args.resume is None:
+      save_checkpoint(runner, env, run_dir, recipe, durable, reason="initial")
+    if stopping():
+      raise CheckpointStop()
+    status = "training"
+    if args.total_updates > start_updates:
+      runner.learn(args.total_updates - start_updates, init_at_random_ep_len=False)
+    save_checkpoint(runner, env, run_dir, recipe, durable, reason="completed")
+    status = "completed"
+  except CheckpointStop:
+    status = "checkpointed_stop"
+    if runner is not None:
+      save_checkpoint(
+        runner, env, run_dir, recipe, durable, reason="preemption_or_wall_cap"
+      )
+  except BaseException:
+    status, error = "failed", traceback.format_exc()
+    print(error, file=sys.stderr, flush=True)
+  finally:
+    completed = runner.robust_alg.completed_updates if runner is not None else 0
+    vector_steps = (
+      max(0, env.common_step_counter - start_common_step) if env is not None else 0
+    )
+    costs = dict(runner.robust_alg.costs) if runner is not None else {}
+    curriculum_state = None
+    if env is not None:
+      from skateboard.caster_mount.robust_env import get_curriculum_state
+
+      curriculum_state = get_curriculum_state(env)
+    result = {
+      "state": status,
+      "error": error,
+      "stop_reasons": stop_reasons,
+      "completed_updates": completed,
+      "updates_this_invocation": completed - start_updates,
+      "environment_controls_this_invocation": vector_steps * args.num_envs,
+      "physics_substeps_this_invocation": vector_steps * args.num_envs * 10,
+      "sample_counts_complete": status != "failed",
+      "cumulative_algorithm_costs": costs,
+      "curriculum_state": curriculum_state,
+      "algorithm_costs_this_invocation": {
+        key: value - initial_costs.get(key, 0) for key, value in costs.items()
+      },
+      "wall_seconds": time.monotonic() - started,
+      "cpu_seconds": time.process_time() - cpu_started,
+      "recipe_sha256": recipe.get("sha256"),
+      "qualified": False,
+    }
+    atomic_json(run_dir / "result.json", result)
+    mirror_completed(run_dir, durable)
+    if runner is not None and runner.logger.writer is not None:
+      runner.logger.stop_logging_writer()
+    if env is not None:
+      env.close()
+  return {"completed": 0, "checkpointed_stop": 75}.get(status, 2)
+
+
+if __name__ == "__main__":
+  raise SystemExit(main())
