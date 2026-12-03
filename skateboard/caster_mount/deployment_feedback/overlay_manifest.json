@@ -1,0 +1,251 @@
+{
+  "schema_version": 1,
+  "kind": "exact_mount_feedback_and_fault_guard_overlay_v2",
+  "base_repository": "https://github.com/cs123-stanford/pupper_gait_deploy",
+  "base_commit": "70df56dd47e98195b7d51fe7ff7194a2581b0e0d",
+  "contains_policy_weights": false,
+  "default_launch_guard_enabled": false,
+  "files": [
+    {
+      "path": "EXACT_MOUNT_FEEDBACK.md",
+      "sha256": "b86601a045aec9fc1062f90254cb201a0729459ca060475bfdcfaadbce145918",
+      "bytes": 6392
+    },
+    {
+      "path": "FEEDBACK_GUARD_INTEGRATION.md",
+      "sha256": "90cc0bdfe78707a08f659a29d3e8f21edae4a910854a053b0f57260402b1162b",
+      "bytes": 6330
+    },
+    {
+      "path": "README.md",
+      "sha256": "8dfb492bb5ab9beb5283a09bdc42f78ba28074f9d06aa9d2d885b2fbac01f789",
+      "bytes": 8926
+    },
+    {
+      "path": "docs/MOUNT_SWITCH_GUARD.md",
+      "sha256": "d8d8a8cacf86890e4128298bad13d431463caa27b0d7ee01b1de9fccef006cec",
+      "bytes": 11472
+    },
+    {
+      "path": "download_policy.py",
+      "sha256": "341a0580d150c95713e7203ed2293e7028e1f4a36768f9114109d9b209abae03",
+      "bytes": 16699
+    },
+    {
+      "path": "exact_mount_feedback_validation.py",
+      "sha256": "e2f36526369ae6a26f9fde0ed20c8b94a0b0bddae367669c6959d5b08853e5d6",
+      "bytes": 14427
+    },
+    {
+      "path": "install.py",
+      "sha256": "b0756d2de27c2debe3721f41861079fdab2e0f3341afef3edd3458bb312900f3",
+      "bytes": 13320
+    },
+    {
+      "path": "launch.py",
+      "sha256": "8918d55b7a999ee41b38aac89c124a870217ab2b752a759e4b278ef66650378a",
+      "bytes": 10051
+    },
+    {
+      "path": "launch_mount_guard.py",
+      "sha256": "ef25fcf5a3306f1be2e3c17203a64f8d2c35997015c149f76c2a5bc9177c1f71",
+      "bytes": 3129
+    },
+    {
+      "path": "mount_guard_launch_check.py",
+      "sha256": "0a2815aeffcf1bdf929087a5a24e804d2b3147e4a7617ea27d4ea026910fafc4",
+      "bytes": 2112
+    },
+    {
+      "path": "mount_switch_guard_install.py",
+      "sha256": "fe1d1fb1f34ba413b1df51e3e5261e8a17729139b30102f5337acf0e5a3fa951",
+      "bytes": 24698
+    },
+    {
+      "path": "patches/LICENSE.pupperv3",
+      "sha256": "3972dc9744f6499f0f9b2dbf76696f2ae7ad8af9b23dde66d6af86c9dfb36986",
+      "bytes": 35149
+    },
+    {
+      "path": "patches/README.md",
+      "sha256": "5bf1d9c982a5a641c5f53f143fe551f4cd0c01a523ff9c14549839c84dbe47f2",
+      "bytes": 1012
+    },
+    {
+      "path": "patches/estop_mount_guard.patch",
+      "sha256": "9ca326cf26b5091b3e34356e5c2f4f4c8dc76fee2225ca59e617f75c0f8a9d89",
+      "bytes": 21592
+    },
+    {
+      "path": "patches/estop_mount_guard_manifest.json",
+      "sha256": "4a3c87003af62ea5e88461367f70a02ffcff7e8dd99adc63045f5eda485a9ac6",
+      "bytes": 2630
+    },
+    {
+      "path": "patches/joy_utils_guard_cmake.patch",
+      "sha256": "6e87d57bc5e4844cb0df4cfabd4ca7f543c7c24943891ddbe09f77d35468d38d",
+      "bytes": 514
+    },
+    {
+      "path": "src/CMakeLists.txt",
+      "sha256": "33ab79b7830f3de8aeeeef3798c3118d50395b5b2addcac97e0d20c3a66d2363",
+      "bytes": 4939
+    },
+    {
+      "path": "src/exact_controller_fault.hpp",
+      "sha256": "355afd4cee887f305e6275863f95c1a23ecdd04361df62f4a6edc72924d44bdf",
+      "bytes": 2015
+    },
+    {
+      "path": "src/exact_mount_feedback.hpp",
+      "sha256": "a86c1feba82f96600dfa2f0e37cbbeda7f3c8359be28aae9ae5c6edc2842eac4",
+      "bytes": 20436
+    },
+    {
+      "path": "src/mount_switch_guard.hpp",
+      "sha256": "96560b61e46231c722a7583462076af7ce4991c7edc5a79a676f4a1fca8e03ac",
+      "bytes": 2842
+    },
+    {
+      "path": "src/neural_controller.cpp",
+      "sha256": "8cffc6307c14b545294861ac768f55ed2106ca6e397fe3304a870e6dfe782c42",
+      "bytes": 59871
+    },
+    {
+      "path": "src/neural_controller.hpp",
+      "sha256": "164b64e7797b933f4de9c8cbb07ec8825cc8685c65ba74af9210a339debaf6c5",
+      "bytes": 10148
+    },
+    {
+      "path": "src/obs_spec.hpp",
+      "sha256": "ae6e566088b966baa67579fe8d071df2f3875ed8e2e69fa3c4e5adfe9f683679",
+      "bytes": 5508
+    },
+    {
+      "path": "test/fixtures/launch_before_optional_services.py",
+      "sha256": "d8f7fa5dd2b03ecaef2f81106f695fece9ca083f2c0d83998179c80f178eb427",
+      "bytes": 9105
+    },
+    {
+      "path": "test/mount_guard_stubs/controller_manager_msgs/srv/list_controllers.hpp",
+      "sha256": "3943fd8fa48f3ebc3aa921406f827adcc078bda8e2669a6d72de0ddfdc514b67",
+      "bytes": 358
+    },
+    {
+      "path": "test/mount_guard_stubs/controller_manager_msgs/srv/switch_controller.hpp",
+      "sha256": "d8d666b29040a205b17efc7b85d303cea22f22dd95aa0c51df4c1256ff21a116",
+      "bytes": 431
+    },
+    {
+      "path": "test/mount_guard_stubs/rclcpp/create_publisher.hpp",
+      "sha256": "fc3096f980ba291c8ec274d6da816e6ade739a3804f15dd30fd44fd324a63189",
+      "bytes": 42
+    },
+    {
+      "path": "test/mount_guard_stubs/rclcpp/rclcpp.hpp",
+      "sha256": "ac1c979c1b834cbe59a9ae8487fd7b9830a5108f1bab8125c0232167aced12c5",
+      "bytes": 7043
+    },
+    {
+      "path": "test/mount_guard_stubs/sensor_msgs/msg/joy.hpp",
+      "sha256": "01a460ec58783222ea4a2b567b3cd460a6eecc4202043808491c154f038009c8",
+      "bytes": 279
+    },
+    {
+      "path": "test/mount_guard_stubs/std_msgs/msg/empty.hpp",
+      "sha256": "93a8e698c7c95451ff3e48c1be08d4aac228ceb4deb791a6d1c2432fd541af73",
+      "bytes": 112
+    },
+    {
+      "path": "test/run_exact_controller_fault_test.sh",
+      "sha256": "ae7041b5e70c7f57116d28f8903e7261c3a900cdb95256346d20e8a8037a208c",
+      "bytes": 569
+    },
+    {
+      "path": "test/run_host_test.sh",
+      "sha256": "1b8a03a59b9b822e6c8e7d08716cb4a42046d4d126845d16f71b85fc9332e212",
+      "bytes": 2239
+    },
+    {
+      "path": "test/run_mount_guard_adapter_test.py",
+      "sha256": "8aa1c3816455569b63a279e385d568bf347c2518c775711afded5b706d9d67b6",
+      "bytes": 2913
+    },
+    {
+      "path": "test/run_mount_switch_guard_test.sh",
+      "sha256": "ee62582ad847a2985dfb1cfc2cbbfdede61417e097f9f3664ff0637cf139df81",
+      "bytes": 523
+    },
+    {
+      "path": "test/test_exact_controller_fault.cpp",
+      "sha256": "a2af661aa68781c8ebc048236222668514d5f13dc31fca69ecf284c27168a6d9",
+      "bytes": 4790
+    },
+    {
+      "path": "test/test_exact_controller_fault_source.py",
+      "sha256": "9df79169dd2fe81e9738caa149668aed440f19e85056db1febe1aebb923caa9c",
+      "bytes": 2630
+    },
+    {
+      "path": "test/test_exact_feedback_guard_integration.py",
+      "sha256": "d4e34c8c24e704278af0c84612f7f080b9a9fb4a71a5242750d142b10627af54",
+      "bytes": 3511
+    },
+    {
+      "path": "test/test_exact_mount_feedback.cpp",
+      "sha256": "7a34415db60ea80e47f92131f77aa0672108da1912b50a3dd978bdc6b4a1290c",
+      "bytes": 8675
+    },
+    {
+      "path": "test/test_exact_mount_feedback_validation.py",
+      "sha256": "84530318f1cb637f4341d0a526bdb64e2011f4ce4addeb0226aa679ab7e74893",
+      "bytes": 14021
+    },
+    {
+      "path": "test/test_launch_mount_guard.py",
+      "sha256": "b76c457d3622ce9f3db1673f189a903a7a5bdcb4c15a1dc415ff825f5eedbcc1",
+      "bytes": 6123
+    },
+    {
+      "path": "test/test_launch_optional_services.py",
+      "sha256": "b75cf358862cc4c671958587ac16b77637f892a54784deb4190a6ee1c9f75465",
+      "bytes": 9439
+    },
+    {
+      "path": "test/test_mount_guard_adapter.cpp",
+      "sha256": "6f3eb076105d3e8d6d24c136ec8a05746eaae757d8ad8f7665df56aa0615c485",
+      "bytes": 24314
+    },
+    {
+      "path": "test/test_mount_guard_launch_check.py",
+      "sha256": "04688050c11f0fc64a4c5133acd8965c7baf24f627655ded503b40aa908faf71",
+      "bytes": 4703
+    },
+    {
+      "path": "test/test_mount_switch_guard.cpp",
+      "sha256": "03a8378bba3b4a7695a3cf02b926740cb9f1d6d1a71bb7cc4b5f7af1f88f9a40",
+      "bytes": 6545
+    },
+    {
+      "path": "test/test_mount_switch_guard_install.py",
+      "sha256": "bab7673974322fa707a7d6869292af68a7fc1714d7f6d3487039b83852ba89ae",
+      "bytes": 17203
+    }
+  ],
+  "variant": "optional_services_v1",
+  "derived_from_overlay_sha256": "ccf8759e49ee8ce745bf7c0159517486ea6286718cf59e0dd34719cd7b5e941d",
+  "optional_service_defaults": {
+    "enable_camera": true,
+    "enable_foxglove": true
+  },
+  "disabled_service_behavior": "Do not construct or resolve the disabled ROS node; sim remains False by default.",
+  "components": {
+    "optional_services_guard_archive_sha256": "2eb5ca98b0672a3c34595ffb92969d1ddd5cb82d00b01e30f1d2e02bacf19045",
+    "feedback_patch_sha256": "188d6aa292cade9b510c405360a13c77ea50997f44587806250896da30de7246"
+  },
+  "integration_document": "FEEDBACK_GUARD_INTEGRATION.md",
+  "runtime_neural_library_attestation": false,
+  "fault_contract": "pupper_exact_mount_controller_fault_v1",
+  "required_guard_executable": "estop_controller_mount_guard_fault_v1",
+  "previous_combined_overlay_sha256": "effbb462a18e3786d50a89c89be4600340e79e9b9bd0d321504e49503c8c4617"
+}

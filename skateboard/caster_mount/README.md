@@ -36,6 +36,11 @@ See [compact evidence](release_evidence/nominal_development.json), the
 For the physical setup procedure and the limits of onboard sensing, see
 [manual placement and hardware setup](MANUAL_SETUP.md).
 
+The experimental [onboard feedback controller extension](deployment_feedback/README.md)
+adds attitude correction and blocks riding after covered controller faults. It
+requires updated controller software and a matching policy format. Its local simulation
+results are documented separately; the selected policy below is unchanged.
+
 The physical receipts retain their executed source hashes: controller sequence
 `71915695…55da` and runtime `6ba115fd…7b43`, on upstream base `d2cb7d7`. The
 reviewable source integrates upstream `c492fb3` and later formatting, typing and

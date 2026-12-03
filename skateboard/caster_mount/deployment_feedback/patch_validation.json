@@ -1,0 +1,15 @@
+{
+  "contract": "caster_exact_feedback_publication_patch_v2",
+  "upstream_commit": "70df56dd47e98195b7d51fe7ff7194a2581b0e0d",
+  "archive_sha256": "da58e6dd16f1e59aa56610916839de13eee8e204c908f3f5460b62f21a3411d8",
+  "full_patch_sha256": "417051d9ecaa82d116f10df706ab1da6151afc14a102e30e1a5caa80b2236990",
+  "overlay_manifest_sha256": "2648707c330d0b1186e9eaaa23fbd292ce90e2c16dd99c784ab8a9368ef5af75",
+  "archive_file_count": 46,
+  "source_hashes_verified": true,
+  "arithmetic_headers_unchanged": true,
+  "reverse_apply_check": true,
+  "patch_scope": "Full final overlay relative to pinned upstream; historical incremental patches remain private evidence.",
+  "scientific_execution": 0,
+  "forward_apply_check_against_fresh_base_index": true,
+  "diff_whitespace_note": "Nested patch context whitespace and unchanged historical launch fixture EOF retained verbatim; no production-source whitespace finding."
+}

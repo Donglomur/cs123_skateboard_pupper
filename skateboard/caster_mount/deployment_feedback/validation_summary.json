@@ -1,0 +1,176 @@
+{
+  "contract": "caster_exact_feedback_public_validation_summary_v1",
+  "document_status": "source_reviewed_prototype",
+  "summary_kind": "derived_summary_not_original_execution_receipt",
+  "policy_weights_included": false,
+  "new_policy_selected_for_public_deployment": false,
+  "controller_extension_required": true,
+  "unmodified_stock_controller_compatible": false,
+  "observation_contract": {
+    "width": 69,
+    "history": 1,
+    "orientation_provider_alias": "motion_anchor_ori_b_feedback_v1",
+    "orientation_numeric_definition_changed": false,
+    "camera_board_pose_contact_or_simulator_inputs": false
+  },
+  "prototype_artifact_identity": {
+    "policy_sha256": "0b9a9eba19e2a77dbf9a24f9a58a10fc445d8cf532364c1b85404889adc202e0",
+    "motion_sha256": "bf857191fd3ec6e95b7730a2964766e30f029c2d29c7af39a5e244b28b5a7d6a",
+    "feedback_header_sha256": "a86c1feba82f96600dfa2f0e37cbbeda7f3c8359be28aae9ae5c6edc2842eac4",
+    "description": "Identifies the separately tested prototype; neither weights nor deployment selection are supplied here."
+  },
+  "fixture_comparison": {
+    "rows": 12396,
+    "actual_compiled_cpp_expected_float32_bytes_equal": true,
+    "python_expected_float32_bytes_equal": true,
+    "native_max_absolute_error": 2.384185791015625e-07,
+    "total_model_evaluations_all_three_paths": 37188,
+    "mounting_attempts": 0,
+    "scope": "Saved-observation numerical fixture; compiled C++ bridge uses the shared feedback header. No ROS controller execution."
+  },
+  "local_simulation_cases": {
+    "nominal44": {
+      "source_report_sha256": "227a54b31f6d4982303ddee7aa96dbb45e38fb69ba2c62d44cb5de346caf33cd",
+      "restored_start_tick": 156,
+      "early_endpoint_tick": 240,
+      "early_controls": 84,
+      "early_pass": true,
+      "measured_controls": 241,
+      "physics_steps": 2410,
+      "longer_target_tick": 397,
+      "longer_pass": true,
+      "longer_outcome": "pass",
+      "cpp_python_raw_action_bytes_equal": true,
+      "first_failed_completed_tick": null,
+      "first_failed_checks": []
+    },
+    "fresh43": {
+      "source_report_sha256": "39eb389c820c0633160557fc867c3dba7b52c6538f23aa0278f7d9acfa34189b",
+      "restored_start_tick": 156,
+      "early_endpoint_tick": 240,
+      "early_controls": 84,
+      "early_pass": true,
+      "measured_controls": 139,
+      "physics_steps": 1390,
+      "longer_target_tick": 397,
+      "longer_pass": false,
+      "longer_outcome": "physical_failure",
+      "cpp_python_raw_action_bytes_equal": true,
+      "first_failed_completed_tick": 295,
+      "first_failed_checks": [
+        "no_shell"
+      ]
+    }
+  },
+  "local_costs": {
+    "controls": 380,
+    "physics_steps": 3800,
+    "cpp_neural_evaluations": 380,
+    "diagnostic_python_neural_evaluations": 380,
+    "optimizer_updates": 0
+  },
+  "local_restore_scope": "Two CPU simulations from recorded tick156 state; exact assembled state restoration, with reconstructed yaw latch/disabled-stop pose. No newly executed walking prefix, no bitwise continuation claim, and no placement success-rate estimate.",
+  "historical_controller_host_checks": {
+    "source_checks_sha256": "3355fe0c59f6ecdc82ab545e025e641e5c676fd4fd74d54a17ba36e753533b10",
+    "shared_header_sha256": "a86c1feba82f96600dfa2f0e37cbbeda7f3c8359be28aae9ae5c6edc2842eac4",
+    "cpp_feedback_pure_checks": 56,
+    "python_validator_tests": 86,
+    "neural_evaluations": 0,
+    "physics_steps": 0,
+    "ros_build": false
+  },
+  "historical_guard_integration": {
+    "source_receipt_sha256": "2881291b052a97b0a5fdc0d293567c451b781e99fa75f2bf678a3f99ed369e95",
+    "overlay_sha256": "effbb462a18e3786d50a89c89be4600340e79e9b9bd0d321504e49503c8c4617",
+    "source_status": "PASS_SOURCE_AND_PURE_TESTS",
+    "cpp_state_checks": 41,
+    "adapter_fake_service_checks": 97,
+    "new_synthetic_integration_tests": 9,
+    "known_limitation": "Local feedback stop can leave ROS controller mode active and guard countdown valid. This historical receipt does not validate feedback-fault invalidation.",
+    "final_fault_invalidation_review": "superseded_by_final_fault_signal_v2_below",
+    "neural_evaluations": 0,
+    "physics_steps": 0,
+    "ros_processes": 0
+  },
+  "qualification": {
+    "full_walk_mount_hold_v19": false,
+    "full_mount": false,
+    "learned_goal_pass": false,
+    "robot_ros_build": false,
+    "hardware_execution": false,
+    "hardware_qualified": false
+  },
+  "source_receipts": {
+    "completion.json": "0beffc52e6fe65e6fab548ec16c6ae1e9561bae89a84259a139371c5b8a631db",
+    "build_admission.json": "2265c7baebc028444745de21931be90a6badb85187769db4315365b770684c2b",
+    "controller_extension_manifest.json": "d551a8cc0aaa06b7236f033c2f1271c159973c093deebb1cfd1172998660e4c4"
+  },
+  "limits": [
+    "Numerical parity is not mounting success.",
+    "Nominal397 is a local endpoint, not the full mounting motion, final hold or ride.",
+    "Fresh43 later shell failure is retained despite its early-pass result.",
+    "Runtime SHA labels are not cryptographic artifact verification; guard receipts do not attest the installed neural-controller binary.",
+    "These prototype outcomes do not replace the separate published residual-v2 nominal-only evidence."
+  ],
+  "preparation": {
+    "activity": "Read saved JSON and compare artifact hashes; write this sanitized summary.",
+    "new_model_loads": 0,
+    "new_NN": 0,
+    "new_physics": 0,
+    "new_tests": 0,
+    "new_remote_or_robot_connections": 0
+  },
+  "final_fault_signal_v2": {
+    "status": "PASS_SOURCE_AND_PURE_TESTS",
+    "original_source_receipt_sha256": "64826db03809a965b1361030a0747a0aa186638d633633eb9018ccbc6bc785b0",
+    "public_sanitized_receipt": "source_validation.json",
+    "public_sanitized_receipt_sha256": "bee26b608a78dcb308bca0906671a04eb97300c43939e8f7b5cb4a8fbeae9dcb",
+    "archive_sha256": "da58e6dd16f1e59aa56610916839de13eee8e204c908f3f5460b62f21a3411d8",
+    "overlay_manifest_sha256": "2648707c330d0b1186e9eaaa23fbd292ce90e2c16dd99c784ab8a9368ef5af75",
+    "full_public_patch_sha256": "417051d9ecaa82d116f10df706ab1da6151afc14a102e30e1a5caa80b2236990",
+    "tests": {
+      "actual_fault_publisher_helper_checks": 27,
+      "actual_guard_adapter_checks": 146,
+      "python_installer_launch_integration_source_tests": 58,
+      "python_subtests": 24,
+      "python_framework_wall_seconds": 0.68,
+      "includes_controller_source_order_tests": 4,
+      "unchanged_pure_guard_state_checks_previously_passed": 41,
+      "historical_helper_adapter_test_receipt_sha256": "bf8402deaa5658075643b67e084aee2202541266c851fe560f2ee34428a04a18",
+      "additional_R3_recovery_regression_checks": 6
+    },
+    "covered_exact_policy_paths": [
+      "nonfinite IMU or zero quaternion before hardware tf2 construction",
+      "nonfinite observation before clipping",
+      "tilt-local stop",
+      "missing hardware-state out_of_range catch",
+      "explicit update ERROR returns",
+      "exact-feedback selection/inference/postprocessor exception"
+    ],
+    "fault_transport": {
+      "topic": "/exact_mount_controller_fault",
+      "message": "std_msgs/msg/Empty",
+      "ordinary_rclcpp_publisher": true,
+      "reliable": true,
+      "transient_local": true,
+      "publisher_survives_deactivation": true,
+      "publication_exception_retains_pending_retry": true,
+      "stop_only_events": true,
+      "all_delayed_or_replayed_events_stop": true,
+      "required_guard_executable": "estop_controller_mount_guard_fault_v1",
+      "recovery": "stop acknowledgment with no activation pending, then selection/Options buttons released, then fresh Circle, then new confirmed mount interval"
+    },
+    "arithmetic_headers_unchanged": true,
+    "independent_source_review": "PASS",
+    "limits": [
+      "ROS APIs and retained-message delivery tested with fake interfaces; no actual ROS build or transport execution.",
+      "Sensor finite/quaternion checks are in post-initialization inference path, not a sensor-health guarantee during initialization.",
+      "Ordinary legacy/v19 policy behavior unchanged; these do not emit exact-policy fault events.",
+      "No board-contact, mount-success, IMU-extrinsic or installed-neural-library attestation.",
+      "No claim of arbitrary crash or transport-outage coverage."
+    ],
+    "new_NN": 0,
+    "new_physics": 0,
+    "new_ROS_build_or_transport": false
+  }
+}

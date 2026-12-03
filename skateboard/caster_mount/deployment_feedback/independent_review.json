@@ -1,0 +1,33 @@
+{
+  "contract": "caster_exact_feedback_independent_public_review_v2",
+  "status": "PASS",
+  "upstream_commit": "70df56dd47e98195b7d51fe7ff7194a2581b0e0d",
+  "archive_sha256": "da58e6dd16f1e59aa56610916839de13eee8e204c908f3f5460b62f21a3411d8",
+  "overlay_manifest_sha256": "2648707c330d0b1186e9eaaa23fbd292ce90e2c16dd99c784ab8a9368ef5af75",
+  "full_patch_sha256": "417051d9ecaa82d116f10df706ab1da6151afc14a102e30e1a5caa80b2236990",
+  "source_validation_original_sha256": "64826db03809a965b1361030a0747a0aa186638d633633eb9018ccbc6bc785b0",
+  "source_validation_public_sha256": "bee26b608a78dcb308bca0906671a04eb97300c43939e8f7b5cb4a8fbeae9dcb",
+  "reviewed_source_files": 45,
+  "archive_files": 46,
+  "core_arithmetic_headers_unchanged": true,
+  "finding_resolved": "R3 while fault-latched now revokes previous stop acknowledgment, release and restart evidence; six added adapter assertions cover the recovery sequence.",
+  "scope": [
+    "exact-policy finite-before-clip and quaternion-before-tf2 checks",
+    "missing-state, tilt and update-error fault paths",
+    "fault retry and versioned stop-only topic",
+    "guard callback races, stale responses, replay and fresh-Circle recovery",
+    "versioned executable, installer mappings and documentation",
+    "archive/manifest/source hash agreement and privacy/weight exclusion"
+  ],
+  "remaining_limits": [
+    "ROS APIs and retained-message delivery tested with fake interfaces; no actual ROS build or transport execution.",
+    "Sensor finite/quaternion checks are in post-initialization inference path, not a sensor-health guarantee during initialization.",
+    "Ordinary legacy/v19 policy behavior unchanged; these do not emit exact-policy fault events.",
+    "No board-contact, mount-success, IMU-extrinsic or installed-neural-library attestation.",
+    "No claim of arbitrary crash or transport-outage coverage."
+  ],
+  "new_tests_run_by_reviewer": 0,
+  "new_NN": 0,
+  "new_physics": 0,
+  "new_ROS_or_robot_execution": 0
+}
