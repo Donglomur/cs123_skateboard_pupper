@@ -57,8 +57,9 @@ previous action. It needs no board-pose feed, camera or contact sensor. A person
 aligns the robot and decides when it is mounted; circle does not perform visual
 navigation, and square has no deck-contact/readiness interlock.
 
-Both policies are loaded before the sequence. Circle tracks the final mount
-frame automatically; square manually switches to v19. There is no redeployment
+Mounting and riding use separate policies, both loaded before the sequence.
+Circle runs the mount and automatically keeps tracking its final reference
+frame; Square manually switches to the frozen v19 rider. There is no redeployment
 between those buttons and no automatic switch to riding. The older custom
 `launch_mount.py`/square-to-mount/L1-confirmation workflow is a different policy
 contract and is not used here.
@@ -194,24 +195,43 @@ body centre. These are placement targets, not a proven hardware tolerance.
 The simulated approach check permits2cm XY error and0.1rad yaw error; broader
 hardware/placement robustness has not been established.
 
+In robot-body coordinates, the target is **x = +0.0035 m forward,
+y = +0.2300 m left, relative yaw = 0**. The person sets this alignment; the
+mount policy does not require simulation to supply the board's pose and does
+not find or realign the board itself.
+
+The launch commands above use the stock button path. The optional
+[timing guard](deployment_guard/README.md) must be installed and launched
+separately to enforce the wait and fresh Square press described below. Its
+[nominal simulation check](GUARDED_SIM_RUNBOOK.md) used a four-second final hold
+and Square 23 seconds after Circle.
+
 1. **X:** teleoperate beside the board, release the sticks, and let Pupper settle.
    Check placement before circle. The runbook does not assume a timed walking
    command will park accurately: the first1s approach diagnostic overshot its
    entry envelope. The calibrated simulation's initial12.73cm forward offset
    accounts for its scripted approach and is **not** the final mounting position.
 2. **Circle:** press once with neutral sticks. It eases into the exported stand
-   for2s, fades the policy in for2s, then executes the15s reference. At19s after
-   circle, it continues tracking the final split stance. Neutral sticks do not
-   abort this motion; the mount actor has no velocity-command input.
-3. **Automatic hold:** after the motion ends, allow at least3s of stable final
-   hold, as in the test. That is about22s after circle. Both left feet should be
-   supported by the deck and the right feet by the floor. The operator makes
-   this decision; the robot does not inspect the board.
-4. **Square:** select v19 while sticks remain neutral. Square has its own2s
-   initialization and2s fade. After those4s, use the stick for riding. The
-   validated simulation uses0.2m/s forward for10s. v19 clips forward commands
-   to0.3m/s, lateral commands to0, and yaw to±0.6rad/s; this is not a measured
-   guarantee of real travel speed. Return the stick to neutral to command zero
+   for 2 s, fades the policy in for 2 s, then executes the 15 s reference. About
+   19 s after the mount controller activates, it continues tracking the final
+   split stance. Neutral sticks do not abort this motion; the mount actor has
+   no velocity-command input.
+3. **Automatic hold:** after the motion ends, the mount policy keeps holding
+   its final reference; it does not switch to riding. Allow at least 3 s of
+   stable hold and visually confirm that both left feet are supported by the
+   deck and both right feet by the floor. The operator confirms support;
+   neither the mount policy nor the optional timing guard detects it.
+4. **Square:** once support is confirmed, select the separate v19 rider with
+   neutral sticks. **With the optional guard, wait at least 23 s after pressing
+   Circle, then make a fresh Square press.** The guard requires 22.02 s after
+   confirmed mount-controller activation, so delayed activation can require
+   longer. An early guarded Square press is consumed; holding it will not start
+   riding later. Release it and press again after the wait and support check.
+   Square has its own 2 s initialization and 2 s fade. After those 4 s, use the
+   stick for riding. The validated simulation uses 0.2 m/s forward for 10 s.
+   v19 clips forward commands to 0.3 m/s, lateral commands to 0, and yaw to
+   ±0.6 rad/s; this is not a measured guarantee of real travel speed.
+   Return the stick to neutral to command zero
    riding speed while the policy stays active.
 
 Triangle is optional. Only if the robot's existing configuration explicitly
