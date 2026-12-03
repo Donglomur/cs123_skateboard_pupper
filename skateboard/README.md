@@ -20,6 +20,20 @@ These are simulation clips. On 2026-12-02 the robot rode and steered both ways
 with steer v19 on thin carpet tiles and on a polished hard floor, by gamepad.
 Speed, distance and turn rate on the robot have not been measured.
 
+## Progression
+
+Earlier stages, kept as a record of how the project got here (all simulation):
+
+| Stage | Clip |
+| --- | --- |
+| Balance with all four feet on the stock board | ![balance](media/centred_balance_v2_125.png) [mp4](media/centred_balance_v2.mp4) |
+| First split-stance ride policy (v0): it moves the board, with a rough gait | ![ride v0](media/split_ride_v0_0.4ms_250.png) [mp4](media/split_ride_v0_0.4ms.mp4) |
+| Ride v7: a steady straight ride on the stock trucks | ![ride v7](media/split_ride_v7_0.3ms_250.png) [mp4](media/split_ride_v7_0.3ms.mp4) |
+| Steer v2: carving on the stock trucks, turns too wide to be useful | ![steer v2](media/split_steer_v2_carve_left_0.3ms_250.png) [mp4](media/split_steer_v2_carve_left_0.3ms.mp4) |
+
+The single front caster replaced the front truck after this, and steer v19 and
+the mount in the Demo section above run on that board.
+
 ## How it works
 
 - **Split stance.** The left feet hold the deck and the right legs push on the
@@ -153,14 +167,19 @@ FORCE_CPU=1 uv run export-pupper-policy Mjlab-SkateSplit-Steer-Caster1-Pupper-v3
   --output split_caster1_steer_v19_max0.3_policy.json
 ```
 
-The mount needs no separate export step: at every checkpoint save the mount
-training run writes `policy.json` (the trick format, parity-checked against
-the live actor) into its run folder under
-`logs/rsl_rl/pupper_skate_mount_residual/`, and uploads it to W&B.
-`skateboard/policies/skate_mount_corrected_v1_policy.json` is that file from
-run `wqb5ga2t`. The stand-alone `export_trick` script builds the plain
-tracking task, which has an observation normaliser, so it does not load the
-corrected mount's checkpoint.
+The mount is exported with its own script, because the corrected mount's actor
+has no observation normaliser and the stand-alone `export_trick` script expects
+one:
+
+```bash
+FORCE_CPU=1 uv run python skateboard/tools/export_mount_corrected.py \
+  skateboard/policies/skate_mount_corrected_v1_model_1499.pt \
+  skate_mount_corrected_v1_policy.json
+```
+
+It checks that the JSON reproduces the trained actor's actions, and it is how
+`skateboard/policies/skate_mount_corrected_v1_policy.json` was made (from the
+final checkpoint of run `wqb5ga2t`).
 
 The ride export checks that the JSON matches the trained network. Putting a JSON
 on the robot uses the course's `pupper_gait_deploy` repo; the mount steps are
