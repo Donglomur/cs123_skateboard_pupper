@@ -39,10 +39,20 @@ python3 - "$robust_archive" "$robust_sha" "$robust_source" "$robust_run" "$robus
 import hashlib,json,os,pathlib,shutil,socket,sys,tarfile,time
 archive,source,run,durable,entry=map(pathlib.Path,(sys.argv[1],*sys.argv[3:7]))
 digest=lambda p:hashlib.sha256(p.read_bytes()).hexdigest()
+# Sherlock's host Python may be 3.6; dirs_exist_ok was added only in 3.8.
+def merge_tree(src,dst):
+    dst.mkdir(parents=True,exist_ok=True)
+    for item in src.iterdir():
+        target=dst/item.name
+        if item.is_dir():
+            merge_tree(item,target)
+        else:
+            shutil.copy2(str(item),str(target))
+    shutil.copystat(str(src),str(dst))
 if digest(archive) != sys.argv[2]:
     raise RuntimeError('Robustness archive SHA mismatch')
 if sys.argv[7] and not (run/'batch.json').exists():
-    shutil.copytree(durable,run,dirs_exist_ok=True)
+    merge_tree(durable,run)
 with tarfile.open(archive,'r:gz') as bundle:
     for member in bundle.getmembers():
         p=pathlib.PurePosixPath(member.name)
@@ -60,7 +70,7 @@ shutil.copyfile(entry,receipt/'executed_entry.sh')
     resume_path=sys.argv[7] or None,cpus=os.environ.get('SLURM_CPUS_PER_TASK'),
     qualified=False),indent=2)+'\n')
 target=durable/'allocations'/job
-shutil.copytree(receipt,target,dirs_exist_ok=True)
+merge_tree(receipt,target)
 PY
 # Validated scalar expansions work on macOS Bash 3.2 with nounset as well.
 exec apptainer exec --nv --cleanenv \

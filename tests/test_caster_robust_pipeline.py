@@ -18,7 +18,7 @@ from skateboard.caster_mount import robust_batch
 SCRIPT = Path(__file__).parents[1] / "skateboard/caster_mount/robust_pipeline.sh"
 
 
-def shell_fixture(tmp_path, *, entry_bytes=None, warn=False):
+def shell_fixture(tmp_path, *, entry_bytes=None, warn=False, legacy_host=False):
   entry = tmp_path / "submitted_entry.sh"
   entry.write_bytes(SCRIPT.read_bytes())
   source = tmp_path / "bundle"
@@ -41,7 +41,21 @@ def shell_fixture(tmp_path, *, entry_bytes=None, warn=False):
   )
   fake_apptainer.chmod(0o755)
   python = bin_dir / "python3"
-  if warn:
+  if legacy_host:
+    python.write_text(
+      f"#!{sys.executable}\n"
+      "import ast,shutil,sys\n"
+      "original=shutil.copytree\n"
+      "def copytree36(src,dst,symlinks=False,ignore=None,copy_function=shutil.copy2,ignore_dangling_symlinks=False):\n"
+      "    return original(src,dst,symlinks,ignore,copy_function,ignore_dangling_symlinks)\n"
+      "shutil.copytree=copytree36\n"
+      "source=sys.stdin.read()\n"
+      "ast.parse(source,feature_version=(3,6))\n"
+      "sys.argv=sys.argv[1:]\n"
+      "exec(compile(source,'<python36-host-bootstrap>','exec'),{'__name__':'__main__'})\n"
+    )
+    python.chmod(0o755)
+  elif warn:
     python.write_text(
       f"#!{sys.executable}\n"
       "import os,signal,sys\n"
@@ -114,6 +128,48 @@ def test_resume_checkpoint_with_spaces_remains_one_argument(tmp_path):
   argv = json.loads(Path(env["CAPTURE"]).read_text())
   index = argv.index("--resume")
   assert argv[index + 1] == str(checkpoint)
+
+
+def test_legacy_host_bootstrap_copies_fresh_receipt_and_restores_durable_tree(tmp_path):
+  command, env = shell_fixture(tmp_path, legacy_host=True)
+  fresh = subprocess.run(command, env=env, capture_output=True, text=True, timeout=10)
+  assert fresh.returncode == 0, fresh.stderr
+  run = Path(env["SCRATCH"]) / "pupper_caster_mount/runs/selected_pilot"
+  durable = (
+    Path(env["GROUP_HOME"]) / "testuser/pupper_caster_mount/results/selected_pilot"
+  )
+  original_receipt = (durable / "allocations/777/startup.json").read_bytes()
+  assert original_receipt == (run / "allocations/777/startup.json").read_bytes()
+  checkpoint = durable / "train/attempt_001/training/latest.pt"
+  checkpoint.parent.mkdir(parents=True)
+  checkpoint.write_bytes(b"synthetic durable checkpoint, no model")
+  (durable / "batch.json").write_text('{"identity":"preserved"}')
+  scratch_only = run / "scratch-only.txt"
+  scratch_only.write_text("keep unrelated existing run contents")
+  stale = run / "train/attempt_001/training/latest.pt"
+  stale.parent.mkdir(parents=True)
+  stale.write_bytes(b"stale partial copy")
+  env.update(SLURM_JOB_ID="778", L_SCRATCH_JOB=str(tmp_path / "local2"))
+  resumed = subprocess.run(
+    command + ["--resume", str(checkpoint)],
+    env=env,
+    capture_output=True,
+    text=True,
+    timeout=10,
+  )
+  assert resumed.returncode == 0, resumed.stderr
+  assert (run / "batch.json").read_bytes() == (durable / "batch.json").read_bytes()
+  assert stale.read_bytes() == checkpoint.read_bytes()
+  assert scratch_only.read_text() == "keep unrelated existing run contents"
+  assert (durable / "allocations/777/startup.json").read_bytes() == original_receipt
+  receipt = json.loads((durable / "allocations/778/startup.json").read_text())
+  assert receipt["resume_path"] == str(checkpoint)
+  assert receipt["archive_sha256"] == command[3]
+  assert (
+    durable / "allocations/778/executed_entry.sh"
+  ).read_bytes() == SCRIPT.read_bytes()
+  argv = json.loads(Path(env["CAPTURE"]).read_text())
+  assert argv[argv.index("--resume") + 1] == str(checkpoint)
 
 
 def test_wrong_archive_digest_stops_before_container(tmp_path):
