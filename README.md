@@ -3,6 +3,7 @@
 # mjlab — Pupper v3 fork
 
 > **Team 9 skateboard project:** start at [`skateboard/README.md`](skateboard/README.md).
+> **Caster mount → v19 ride:** [quick launch and controller buttons](skateboard/caster_mount/START_HERE.md).
 > The plan is [`skateboard/PLAN.md`](skateboard/PLAN.md). Everything below is the
 > course repo's own README.
 
