@@ -1,0 +1,151 @@
+{
+  "arms": {
+    "baseline": {
+      "actual_gradients_finite": true,
+      "algorithm_costs": {
+        "adam_steps": 40,
+        "anchor_actor_samples": 5120,
+        "anchor_base_samples": 6720,
+        "critic_warmup_updates": 1,
+        "export_json_samples": 64,
+        "export_native_samples": 64,
+        "ppo_actor_samples": 480,
+        "ppo_critic_samples": 960,
+        "residual_updates": 1,
+        "return_critic_samples": 8,
+        "rollout_actor_samples": 192,
+        "rollout_critic_samples": 192
+      },
+      "environment_controls": 192,
+      "episode_outcomes": {
+        "curriculum_stage": 0,
+        "lifetime_attempts": {
+          "cpu_nominal_44": 0,
+          "cpu_prepared_43": 0,
+          "gpu_nominal_44": 0,
+          "gpu_prepared_43": 1
+        },
+        "lifetime_successes": {
+          "cpu_nominal_44": 0,
+          "cpu_prepared_43": 0,
+          "gpu_nominal_44": 0,
+          "gpu_prepared_43": 0
+        },
+        "partial_episodes_at_checkpoint": 4,
+        "promotions": 0
+      },
+      "exports": {
+        "0": {
+          "actor_state_sha256": "600267a39aaf81c6fb68c94ccbc89df2b30b508b7ba8d18718df9b7b7c93b93c",
+          "native_sha256": "50c3f44897ea65d491ea03240ce9d318bd3a200d7463d2491f603a7ea9c4c880",
+          "parity_max_abs_error": 2.049772703099917e-07,
+          "policy_sha256": "49bb6e4ca2035e058b74bd76a6b65489e60c688c888449a8dfbda26479d8043d"
+        },
+        "2": {
+          "actor_state_sha256": "fd887939dbc84ed32dddb83817d8c2deab435c8ef9034a12e6dc80d83fdc7594",
+          "native_sha256": "7f7efdda095d521eced8b34cd0a47cea727767f82f84a3e0763c9d99df9c37a0",
+          "parity_max_abs_error": 2.0163192615552106e-07,
+          "policy_sha256": "af523404996847b5da2098812bb724cc3f8fd3f98a8a80cb0d5303d32117941d"
+        }
+      },
+      "network_sample_evaluations": 13800,
+      "observation_receipt_sha256": "1a5a3be96d1c35ab4857dcca641b297c908746cef0e7c4c2b7637cebcd24eacd",
+      "pass": true,
+      "recipe_file_sha256": "a78d545df9ce419fdc8360ae5fdf3a34c818b2efdc419d6c2f8f25c29cec1ddb",
+      "recipe_sha256": "6faa8b4548f2077dfb3456ba8e4cf94a3e2a580965960b2aa44027b0bb037fa9",
+      "result_sha256": "a286dd2714944b1115b78dd1a53089125420b7284e15ece1ffb3bc59905d9746",
+      "reward_range": [
+        0.017811113968491554,
+        0.04782269522547722
+      ],
+      "selection_sha256": "de8de07e61d1476467f7d79170a943f98413975635a397e08caa7f04a7357818",
+      "world_physics_steps": 1920
+    },
+    "fl_acquisition_v1": {
+      "actual_gradients_finite": true,
+      "algorithm_costs": {
+        "adam_steps": 40,
+        "anchor_actor_samples": 5120,
+        "anchor_base_samples": 6720,
+        "critic_warmup_updates": 1,
+        "export_json_samples": 64,
+        "export_native_samples": 64,
+        "ppo_actor_samples": 480,
+        "ppo_critic_samples": 960,
+        "residual_updates": 1,
+        "return_critic_samples": 8,
+        "rollout_actor_samples": 192,
+        "rollout_critic_samples": 192
+      },
+      "environment_controls": 192,
+      "episode_outcomes": {
+        "curriculum_stage": 0,
+        "lifetime_attempts": {
+          "cpu_nominal_44": 0,
+          "cpu_prepared_43": 0,
+          "gpu_nominal_44": 0,
+          "gpu_prepared_43": 1
+        },
+        "lifetime_successes": {
+          "cpu_nominal_44": 0,
+          "cpu_prepared_43": 0,
+          "gpu_nominal_44": 0,
+          "gpu_prepared_43": 0
+        },
+        "partial_episodes_at_checkpoint": 4,
+        "promotions": 0
+      },
+      "exports": {
+        "0": {
+          "actor_state_sha256": "600267a39aaf81c6fb68c94ccbc89df2b30b508b7ba8d18718df9b7b7c93b93c",
+          "native_sha256": "98d5ac65aa777469c0c63ca4cd782ec5556d5eea5345d80fd759c415ef2aa891",
+          "parity_max_abs_error": 2.049772703099917e-07,
+          "policy_sha256": "49bb6e4ca2035e058b74bd76a6b65489e60c688c888449a8dfbda26479d8043d"
+        },
+        "2": {
+          "actor_state_sha256": "d2cc93c3331f374b72cd9004b72da07a8812422a53f1257e97c2b3fedb5bd08a",
+          "native_sha256": "32a4453c9297e3847345a5cd992c3fd47459d68c95ef6ae76c7c37e0107ec217",
+          "parity_max_abs_error": 2.003915811482626e-07,
+          "policy_sha256": "0f60abaeb58fd7cfefe17985d0f93f90dfa1869b697f320524ac74b1b9284935"
+        }
+      },
+      "network_sample_evaluations": 13800,
+      "observation_receipt_sha256": "cd61f5bbf126affd1c5631ce0604b8503bd5b1bb2f52906fa4c06f472e6602cb",
+      "pass": true,
+      "recipe_file_sha256": "bd9ee0ae8f45a75af9f4e3cfd2650ab433321fbd1fee23512fe662d80703d2a0",
+      "recipe_sha256": "72388674f5ca4f8c2a194adbccb6723ecc1bac7e4e1884c42ddf771e2c8b8bea",
+      "result_sha256": "e8e6df0f2349c36fab7e07fd4cfe76dc93455f215c5a86948af34f1cb5cf7ac9",
+      "reward_range": [
+        0.017811113968491554,
+        0.04871995002031326
+      ],
+      "selection_sha256": "782b85d659dda0c3f162a950224a746ed49c5f4e892624859389be2c2576b116",
+      "world_physics_steps": 1920
+    }
+  },
+  "candidate_payloads_included": false,
+  "contract": "caster_public_matched_early_preflight_evidence_v1",
+  "executed_source_manifest": "source_provenance.json#/executions/cpu_preflight",
+  "interpretation": "Optimizer/importer/export integration PASS only. Prepared physical episode failures during short rollouts remain negative outcomes; no fullmount or robustness claim.",
+  "matched_initial_actor_and_policy": true,
+  "pass": true,
+  "postupdate_export_policies_differ": true,
+  "production_training_executed": false,
+  "qualification": false,
+  "source_completion_sha256": "4e2641199118b3b394c01109125c124afcb1a6a784a958b2221124db9ce26135",
+  "source_execution_selection_sha256": "745c329888d777226589de1979b37add6ff4b590101211ebf290facebfd8dd48",
+  "source_scope_sha256": "451ce60f6838c5b151abc259240e32fde43fb399a3f7647da139f25d0f498ad6",
+  "source_supervisor_sha256": "ec0757d299249786a11eceb72562fd8aa734b6767a5427d0440608753595c322",
+  "strict_reset_evidence": "Current strict importer and gate enabled; actual dedicated strict_v4 nonreset and autoreset evidence remains separate, not reasserted as a new independent experiment.",
+  "totals": {
+    "adam_minibatch_steps": 80,
+    "backend_physics_steps": 960,
+    "child_cpu_seconds": 25.153487,
+    "completed_ppo_updates_across_arms": 4,
+    "environment_controls": 384,
+    "extra_network_evaluations": 0,
+    "network_sample_evaluations": 27600,
+    "process_wall_seconds": 25.705040707980515,
+    "world_physics_steps": 3840
+  }
+}

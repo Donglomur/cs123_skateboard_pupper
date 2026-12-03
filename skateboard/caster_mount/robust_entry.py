@@ -24,6 +24,9 @@ from skateboard.caster_mount.prepared_entry import (
   file_sha256,
   model_layout,
 )
+from skateboard.caster_mount.robust_model_restore import RecordedModelRestorer
+from skateboard.caster_mount.robust_reset_control import ResetControlWriteGate
+from skateboard.caster_mount.robust_restore_metadata import validate_restore_metadata
 
 from mjlab.envs.mdp.actions.actions import JointPositionAction
 from mjlab.managers.event_manager import (
@@ -291,10 +294,24 @@ def _boundary(times: np.ndarray, seconds: float) -> int:
   return int(ids[0])
 
 
-def read_robust_bank(path: Path) -> tuple[dict, dict[str, np.ndarray]]:
+def read_robust_bank(
+  path: Path, *, require_strict_restore: bool = False
+) -> tuple[dict, dict[str, np.ndarray]]:
   with np.load(path, allow_pickle=False) as z:
     meta = json.loads(str(z["metadata_json"].item()))
     arrays = {k: z[k].copy() for k in z.files if k != "metadata_json"}
+  if meta.get("contract") == "caster_partial_reverse_entry_v1":
+    # This distinct contract admits actual variable motor histories and pinned
+    # capture statistics. Legacy v1/v2 validation below remains unchanged.
+    from skateboard.caster_mount.robust_partial_bank import validate_partial_bank
+
+    return validate_partial_bank(
+      meta,
+      arrays,
+      model_fields=MODEL_FIELDS,
+      state_shapes=STATE_SHAPES,
+      joint_names=JOINT_NAMES,
+    )
   if meta.get("contract") not in {CONTRACT, CONTRACT_V2} or meta.get(
     "model_fields"
   ) != list(MODEL_FIELDS):
@@ -354,6 +371,7 @@ def read_robust_bank(path: Path) -> tuple[dict, dict[str, np.ndarray]]:
   physical = arrays["joint_target"] - arrays["encoder_bias"]
   if not np.allclose(arrays["motor_history"], physical[:, None, :], atol=2e-6, rtol=0):
     raise ValueError("Physical motor queue differs from command minus bias")
+  validate_restore_metadata(meta, MODEL_FIELDS, strict=require_strict_restore)
   return meta, arrays
 
 
@@ -702,6 +720,7 @@ def ensure_per_world_meaninertia(sim: Any, num_envs: int) -> None:
 class RobustEntryMotionCommandCfg(MotionCommandCfg):
   bank_path: str
   entry_selector: Selector | None = None
+  require_strict_restore: bool = False
 
   def build(self, env):
     return RobustEntryMotionCommand(self, env)
@@ -710,7 +729,19 @@ class RobustEntryMotionCommandCfg(MotionCommandCfg):
 class RobustEntryMotionCommand(PreparedEntryMotionCommand):
   def __init__(self, cfg: RobustEntryMotionCommandCfg, env: Any):
     MotionCommand.__init__(self, cfg, env)
-    self.bank_metadata, arrays = read_robust_bank(Path(cfg.bank_path))
+    self.bank_metadata, arrays = read_robust_bank(
+      Path(cfg.bank_path), require_strict_restore=cfg.require_strict_restore
+    )
+    self.restore_semantics = validate_restore_metadata(
+      self.bank_metadata, MODEL_FIELDS, strict=cfg.require_strict_restore
+    )
+    if self.restore_semantics["strict_recorded_restore"] and (
+      any(getattr(env.sim.mj_model, name) != 0 for name in ("ntendon", "nflex"))
+      or env.sim.mj_model.neq != self.restore_semantics["model_scope"]["neq"]
+    ):
+      raise ValueError(
+        "Strict recorded model restore requires pinned JOINT equalities and no tendons/flex"
+      )
     if physical_layout(env.sim.mj_model) != self.bank_metadata["layout"]:
       raise ValueError("Scene layout differs from recorded bank")
     if not set(MODEL_FIELDS).issubset(env.sim.expanded_fields):
@@ -724,6 +755,22 @@ class RobustEntryMotionCommand(PreparedEntryMotionCommand):
     ensure_per_world_meaninertia(env.sim, self.num_envs)
     self.entry = {k: torch.as_tensor(v, device=self.device) for k, v in arrays.items()}
     self.entry_selector = cfg.entry_selector
+    self._strict_model_restorer = (
+      RecordedModelRestorer(
+        self.bank_metadata, MODEL_FIELDS, num_envs=self.num_envs, device=self.device
+      )
+      if self.restore_semantics["strict_recorded_restore"]
+      else None
+    )
+    self._reset_control_write = (
+      ResetControlWriteGate(
+        self.robot._builtin_group,
+        num_envs=self.num_envs,
+        resampling_time_range=cfg.resampling_time_range,
+      )
+      if self.restore_semantics["strict_recorded_restore"]
+      else None
+    )
     names = list(dict.fromkeys(e["source_name"] for e in self.bank_metadata["entries"]))
     self._bank_world_ids = torch.tensor(
       [names.index(e["source_name"]) for e in self.bank_metadata["entries"]],
@@ -766,10 +813,15 @@ class RobustEntryMotionCommand(PreparedEntryMotionCommand):
   def _resample_command(self, env_ids: torch.Tensor):
     if self.entry_selector is None:
       raise ValueError("Explicit entry selector required; no hidden training mixture")
+    gate = getattr(self, "_reset_control_write", None)
+    if gate is not None:
+      gate.assert_unarmed()
     self.restore_entries(
       env_ids,
       self.entry_selector(self, env_ids).to(device=self.device, dtype=torch.long),
     )
+    if gate is not None:
+      gate.arm(env_ids)
 
   @torch.inference_mode()
   def restore_entries(self, env_ids: torch.Tensor, ids: torch.Tensor) -> None:
@@ -811,17 +863,28 @@ class RobustEntryMotionCommand(PreparedEntryMotionCommand):
       or len(group.target_ids) != 12
     ):
       raise ValueError("Motor delay contract changed")
-    world_ids = self._bank_world_ids[ids]
-    changed = self._restored_world_ids[env_ids] != world_ids
-    if changed.any():
-      for name in MODEL_FIELDS:
-        getattr(self._env.sim.model, name)[env_ids[changed]] = self.entry[
-          f"model__{name}"
-        ][ids[changed]]
-      # Includes stat.meaninertia; no physics/history append. Repeated resets of
-      # the same paired world skip this expensive all-world constant rebuild.
-      self._env.sim.recompute_constants(RecomputeLevel.set_const)
-      self._restored_world_ids[env_ids[changed]] = world_ids[changed]
+    strict_restorer = getattr(self, "_strict_model_restorer", None)
+    if strict_restorer is not None:
+      self.last_model_restore = strict_restorer.restore(
+        self._env.sim.model,
+        self._env.sim.mj_model,
+        self.entry,
+        env_ids,
+        ids,
+        recompute=lambda: self._env.sim.recompute_constants(RecomputeLevel.set_const),
+      )
+    else:
+      world_ids = self._bank_world_ids[ids]
+      changed = self._restored_world_ids[env_ids] != world_ids
+      if changed.any():
+        for name in MODEL_FIELDS:
+          getattr(self._env.sim.model, name)[env_ids[changed]] = self.entry[
+            f"model__{name}"
+          ][ids[changed]]
+        # Includes stat.meaninertia; no physics/history append. Repeated resets of
+        # the same paired world skip this expensive all-world constant rebuild.
+        self._env.sim.recompute_constants(RecomputeLevel.set_const)
+        self._restored_world_ids[env_ids[changed]] = world_ids[changed]
     origins = self._env.scene.env_origins[env_ids]
     qpos = self.entry["qpos"][ids].clone()
     for address in (0, 19):
@@ -894,10 +957,17 @@ class RobustEntryMotionCommand(PreparedEntryMotionCommand):
 
 
 def configure_robust_entry(
-  cfg: Any, bank_path: Path, selector: Selector | None = None
+  cfg: Any,
+  bank_path: Path,
+  selector: Selector | None = None,
+  *,
+  require_strict_restore: bool = False,
 ) -> dict:
   bank_path = Path(bank_path).expanduser().resolve()
-  meta, _ = read_robust_bank(bank_path)
+  meta, _ = read_robust_bank(bank_path, require_strict_restore=require_strict_restore)
+  restore_semantics = validate_restore_metadata(
+    meta, MODEL_FIELDS, strict=require_strict_restore
+  )
   if abs(cfg.sim.mujoco.timestep - 1 / 520) > 1e-10 or cfg.decimation != 10:
     raise ValueError("Robust entry requires deployed52/520Hz")
   if tuple(cfg.observations["actor"].terms) != (
@@ -925,7 +995,10 @@ def configure_robust_entry(
     resampling_time_range=(1e9, 1e9),
   )
   cfg.commands["motion"] = RobustEntryMotionCommandCfg(
-    **kwargs, bank_path=str(bank_path), entry_selector=selector
+    **kwargs,
+    bank_path=str(bank_path),
+    entry_selector=selector,
+    require_strict_restore=bool(restore_semantics["strict_recorded_restore"]),
   )
   removed = sorted(cfg.events)
   cfg.events = {
@@ -941,9 +1014,29 @@ def configure_robust_entry(
     "physics_hz": 520,
     "removed_unpaired_events": removed,
     "paired_model_state": True,
+    "restore_semantics": restore_semantics,
+    "reset_actuator_write": (
+      "caster_strict_reset_control_write_v1: current lag8 without append/RNG/counter mutation"
+      if restore_semantics["strict_recorded_restore"]
+      else "legacy default all-world append on reset"
+    ),
     "missing_state": meta["missing_state"],
     "reference_terminal_frame_clamped": True,
     "fresh_sensor_history": meta["missing_state_handling"],
+    **(
+      {
+        "prepared_start_control_ticks": list(meta["prepared_start_control_ticks"]),
+        "prepared_start_levels_s": list(meta["prepared_start_levels_s"]),
+        "source_available_start_control_ticks": {
+          name: list(source["available_start_control_ticks"])
+          for name, source in meta["sources"].items()
+        },
+        "admission_policy": meta["admission_policy"],
+        "full_start_qualification": False,
+      }
+      if meta["contract"] == "caster_partial_reverse_entry_v1"
+      else {}
+    ),
   }
 
 

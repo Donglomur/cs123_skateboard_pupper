@@ -452,7 +452,11 @@ def configure_stock_target_clip(cfg: Any) -> dict[str, tuple[float, float]]:
 
 
 def configure_robust_env(
-  cfg: Any, bank_path: Path, *, recipe: str = "paired_v1"
+  cfg: Any,
+  bank_path: Path,
+  *,
+  recipe: str = "paired_v1",
+  require_strict_restore: bool = False,
 ) -> dict[str, Any]:
   """Configure the selected paired-state pilot, with no ambient reset DR."""
   from skateboard.caster_mount.robust_entry import configure_robust_entry
@@ -471,8 +475,10 @@ def configure_robust_env(
     skate_mount_residual_env_cfg as upstream,
   )
 
-  if recipe not in ("paired_v1", "goal_reverse_v2"):
+  if recipe not in ("paired_v1", "goal_reverse_v2", "partial_reverse_v1"):
     raise ValueError("unknown robustness environment recipe")
+  if type(require_strict_restore) is not bool:
+    raise ValueError("require_strict_restore must be boolean")
   if tuple(cfg.observations["actor"].terms) != ACTOR_TERMS:
     raise ValueError("robust mount requires the unchanged ordered69-input actor")
   cfg.sim.mujoco.timestep = 1 / PHYSICS_HZ
@@ -499,7 +505,26 @@ def configure_robust_env(
   cfg.observations["critic"].terms["mount_state"] = ObservationTermCfg(
     func=mount.mount_observations
   )
-  receipt = configure_robust_entry(cfg, Path(bank_path), selector=select_robust_entries)
+  if recipe == "partial_reverse_v1" or require_strict_restore:
+    receipt = configure_robust_entry(
+      cfg,
+      Path(bank_path),
+      selector=select_robust_entries,
+      require_strict_restore=True,
+    )
+  else:
+    receipt = configure_robust_entry(
+      cfg, Path(bank_path), selector=select_robust_entries
+    )
+  partial_bank = receipt.get("contract") == "caster_partial_reverse_entry_v1"
+  if partial_bank != (recipe == "partial_reverse_v1"):
+    raise ValueError(
+      "Partial capture banks require the explicit partial_reverse_v1 recipe"
+    )
+  if partial_bank and not receipt.get("restore_semantics", {}).get(
+    "strict_recorded_restore"
+  ):
+    raise ValueError("Partial capture banks require strict recorded model restoration")
   target_limits = configure_stock_target_clip(cfg)
   cfg.auto_reset = True
   cfg.is_finite_horizon = True
@@ -527,7 +552,7 @@ def configure_robust_env(
   cfg.rewards["mounted"] = RewardTermCfg(
     func=mounted_strict, weight=upstream.MOUNTED_WEIGHT
   )
-  if recipe == "goal_reverse_v2":
+  if recipe in ("goal_reverse_v2", "partial_reverse_v1"):
     if not cfg.scale_rewards_by_dt:
       raise ValueError("v2 physical-margin reward requires control-dt reward scaling")
     cfg.rewards[REWARD_NAME] = RewardTermCfg(
@@ -557,7 +582,12 @@ def configure_robust_env(
     "training_geometry_boundary": "framework pre-reset termination boundary, derived quantities stale by one physics substep; independent post-forward controller qualification authoritative",
     "qualification": "training gates only; independent fullcontroller test remains required",
   }
-  if recipe == "goal_reverse_v2":
+  if recipe in ("goal_reverse_v2", "partial_reverse_v1"):
     result["recipe"] = recipe
     result["anticipatory_joint_margin"] = margin_contract()
+  if partial_bank:
+    result["admission_policy"] = "validated_suffix_pass_only"
+    result["curriculum_scope"] = (
+      "Nominal0; intersection of actual prepared780/650 captures only; no full-start qualification"
+    )
   return result

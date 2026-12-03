@@ -1,0 +1,164 @@
+{
+  "base_commit": "9c246cbb8e5596ec715d9e6425a20b061322e7cc",
+  "contract": "caster_isolated_direct_subset_verification_v1",
+  "documentation": {
+    "bash_syntax_blocks_passed": 3,
+    "external_urls_not_accessed": true,
+    "local_links_exist": 4
+  },
+  "files_sha256": {
+    "skateboard/caster_mount/ROBUST_TRAINING.md": "54709951e3b26fcc4cf33faa74dd26ada10e464055c1bd461acf783d65a16c38",
+    "skateboard/caster_mount/early_training_evidence/cpu_preflight.json": "b6878fdb5dc23f3c166edd5405e356347bc0b1d36a22cda083ec22f17889006c",
+    "skateboard/caster_mount/early_training_evidence/direct_cli_preflight.json": "b7a4ec4c4754eb9d3559567ac55a202105e72f5355195bd14321a2f8d46c2bfd",
+    "skateboard/caster_mount/early_training_evidence/source_provenance.json": "2f7d5d2b75a17dc0a4ad5ffe7aa3d6641faf79e63d9a50e4696bc2b839221cd6",
+    "skateboard/caster_mount/early_training_evidence/strict_reset.json": "097d084df6de0b481fe6371d01ec2203303d28fb7dc7b71f5a7dd447ed0e5abf",
+    "skateboard/caster_mount/early_training_inputs/baseline_preflight.json": "de8de07e61d1476467f7d79170a943f98413975635a397e08caa7f04a7357818",
+    "skateboard/caster_mount/early_training_inputs/early_anchors.npz": "1c72b9ec30a9ad6d473aca6b6eeac2d92bde0783df5181d7e769334f1c6d5815",
+    "skateboard/caster_mount/early_training_inputs/fl_acquisition_preflight.json": "782b85d659dda0c3f162a950224a746ed49c5f4e892624859389be2c2576b116",
+    "skateboard/caster_mount/early_training_inputs/manifest.json": "990f5c720ed94f30fc16740c7d5fbe4f136368536be807fa601708f664ff8963",
+    "skateboard/caster_mount/early_training_inputs/strict_early_entry.npz": "db755f47329c5b9a270b28a5a9b55aa041c76da484e48d543da05557089e3399",
+    "skateboard/caster_mount/exploratory_env.py": "7ae9ac79c0758baeb5df8421bfb1d5a399232a5d4432c2e50086c9d58112c906",
+    "skateboard/caster_mount/exploratory_inputs.py": "4282389970db706afd7587dc31ecef5e6ec57b5f991cf383341221a403bff455",
+    "skateboard/caster_mount/phase_reset_contract.py": "e2332a0c88c6159f1284196864c4751b5589bbd2a0c3f37ecd0c75c1eb64a7de",
+    "skateboard/caster_mount/robust_curriculum.py": "e997944d1aa6e7afc85e8c0e747ae1ec08d7d3be39bd26229726149293da150e",
+    "skateboard/caster_mount/robust_entry.py": "8776f64c127f471a09dde8317fe233b5d4c7631394e8e96f13f6506a9d724481",
+    "skateboard/caster_mount/robust_env.py": "094db61adb09274e689379b36c04fef2fff4e4b768386f30de2209377a326687",
+    "skateboard/caster_mount/robust_model_restore.py": "4476651cf63147c43076c04ed9131e961f4de8fb40d251ed59b3a633b53e8f4e",
+    "skateboard/caster_mount/robust_partial_bank.py": "c27e5769a1fc0f4476be7ba6254a8f7b9b300703bc68975a79bc41800dd5d39e",
+    "skateboard/caster_mount/robust_partial_recipe.py": "d7446d499fa47d4f9c8b20ad1b1160695cd7f9547ee8359c81e941d45b3ed743",
+    "skateboard/caster_mount/robust_ppo.py": "ccf0259557e186a2e761b3eb2360784e1615e90f0b773be3ad15dd43022a77ea",
+    "skateboard/caster_mount/robust_reset_control.py": "ec0dc515284b82df3621fa8ab3b2a8e033a293b84a1575b1164bfb8a71d88c39",
+    "skateboard/caster_mount/robust_restore_metadata.py": "1d8e85122d514865c2e3b0d16c8f7a4315071c264c049bf2b4b9cf5a0866f580",
+    "skateboard/caster_mount/robust_train.py": "3c50fce2dc42f0e80e22d88bd6dae56c1fd5b905bdff8d3c7e5674d9bf653ae1",
+    "tests/test_caster_exploratory_env.py": "fc78e93285a166f9fb68dbfbba0f8946b7a857c7366fc777d4a310ef34a86af0",
+    "tests/test_caster_exploratory_inputs.py": "46e600924ad3a3584d57b128d682a6f3b2c3e4c9e2d4778ac0da1bac24db444d",
+    "tests/test_caster_partial_bank.py": "ececc56ed80bc4d0b426239678d25515bb130927cd8984bc06d6be43376ec757",
+    "tests/test_caster_partial_curriculum.py": "bbc2ff1fb0e3032a40359a93858a643d64929a2904f24904325aa75c11cbec10",
+    "tests/test_caster_partial_integration.py": "fc53746e238f92314d5aec9bad6b2e395e01dcdbaafaecc96f882e4ec63215c5",
+    "tests/test_caster_partial_train.py": "8bffcc38367b36bbb22ca7ef1b79fe3b1b4b72ea6692c5dbc3d5404f161c4559",
+    "tests/test_caster_phase_reset_contract.py": "7d9184b2927f58af8b53805b3b51405700cdd3f4df282a5747311e2454319110",
+    "tests/test_caster_robust_model_restore.py": "39d6beaa7eeb85a1bd279184bf6b1a60e3c42026872bcc066ef0869c9b489ca8",
+    "tests/test_caster_robust_partial_recipe.py": "028da73740c1cef71fb416adce2aa51df094f2c62c53f3b8d3b67adfcc0a71e7",
+    "tests/test_caster_robust_reset_control.py": "deb0eaf3f533f387fe4a4f1457da5ecb7e68c0bc678ecbb11e518dd09f114ee2",
+    "tests/test_caster_robust_restore_broadcast.py": "fb279358ee33d934816288a287736713b04b2f7d28347d24d9cfba9030d430f3",
+    "tests/test_caster_robust_restore_metadata.py": "367d4d0af3cb58257641f6b1fa8071343e683c3ff14f528aad4e943c1ec632c8"
+  },
+  "git_staging_performed": false,
+  "historical_evidence_sources_verified": {
+    "cpu_preflight": 277,
+    "strict_reset": 268
+  },
+  "pass": true,
+  "production_source_matches_reviewed_source": true,
+  "protected_unchanged": [
+    "skateboard/caster_mount/README.md",
+    "skateboard/caster_mount/release_manifest.json",
+    "skateboard/policies",
+    "src/mjlab/tasks/tracking/config/pupper/native_actor.py"
+  ],
+  "public_input_read_checks": {
+    "anchor_rows": 6720,
+    "bank_file_verified": true,
+    "bank_rows": 8,
+    "bank_sha256": "db755f47329c5b9a270b28a5a9b55aa041c76da484e48d543da05557089e3399",
+    "contract": "caster_public_input_read_validation_v1",
+    "model_loads": 0,
+    "neural_samples": 0,
+    "physics_steps": 0,
+    "selection_parse_checks": {
+      "baseline_preflight.json": {
+        "num_envs": 4,
+        "training_null": true,
+        "updates": 2,
+        "variant": "baseline",
+        "warmup": 1
+      },
+      "fl_acquisition_preflight.json": {
+        "num_envs": 4,
+        "training_null": true,
+        "updates": 2,
+        "variant": "fl_acquisition_v1",
+        "warmup": 1
+      }
+    },
+    "training_invoked": false
+  },
+  "pytest": {
+    "passed": 636,
+    "seconds": 6.16,
+    "test_files": [
+      "tests/test_caster_exploratory_env.py",
+      "tests/test_caster_exploratory_inputs.py",
+      "tests/test_caster_partial_train.py",
+      "tests/test_caster_robust_partial_recipe.py",
+      "tests/test_caster_partial_curriculum.py",
+      "tests/test_caster_partial_bank.py",
+      "tests/test_caster_partial_integration.py",
+      "tests/test_caster_robust_model_restore.py",
+      "tests/test_caster_robust_restore_metadata.py",
+      "tests/test_caster_robust_restore_broadcast.py",
+      "tests/test_caster_robust_reset_control.py",
+      "tests/test_caster_phase_reset_contract.py",
+      "tests/test_caster_robust_entry.py",
+      "tests/test_caster_robust_env.py",
+      "tests/test_caster_robust_curriculum.py",
+      "tests/test_caster_robust_train.py",
+      "tests/test_caster_robust_v2.py"
+    ]
+  },
+  "qualification": false,
+  "static_checks": {
+    "pyright": "0errors,0typewarnings",
+    "pyright_version": "1.1.408",
+    "ruff_check": "pass",
+    "ruff_format": "pass,25files",
+    "ruff_version": "0.14.14",
+    "ty": "pass",
+    "ty_version": "0.0.14"
+  },
+  "static_checks_include_training": false,
+  "static_verification_model_loads": 0,
+  "static_verification_neural_forward_samples": 0,
+  "static_verification_physics_steps": 0,
+  "subsequent_direct_cli_preflight": {
+    "algorithm_export_model_samples": 13800,
+    "controls": 192,
+    "evidence": "direct_cli_preflight.json",
+    "extra_comparison_neural_samples": 0,
+    "pass": true,
+    "qualification": false,
+    "sha256": "b7a4ec4c4754eb9d3559567ac55a202105e72f5355195bd14321a2f8d46c2bfd",
+    "world_physics_steps": 1920
+  },
+  "test_typing_fixes": {
+    "contract": "caster_isolated_test_typing_fixes_v1",
+    "fixes": [
+      {
+        "current_sha256": "fc78e93285a166f9fb68dbfbba0f8946b7a857c7366fc777d4a310ef34a86af0",
+        "original_sha256": "49943d85dd2b2d207eb24d21638194c6e570865452c9195eaba6e329f95e4853",
+        "path": "tests/test_caster_exploratory_env.py",
+        "runtime_ast_equal_after_removing_typing_imports_annotations_and_identity_casts": true
+      },
+      {
+        "current_sha256": "46e600924ad3a3584d57b128d682a6f3b2c3e4c9e2d4778ac0da1bac24db444d",
+        "original_sha256": "bbe346211325072ee0d28c919c71dbd608f5256d6155482105eabcfba5d7639f",
+        "path": "tests/test_caster_exploratory_inputs.py",
+        "runtime_ast_equal_after_removing_typing_imports_annotations_and_identity_casts": true
+      },
+      {
+        "current_sha256": "ececc56ed80bc4d0b426239678d25515bb130927cd8984bc06d6be43376ec757",
+        "original_sha256": "3e242e90aa30fca557ebefc24517d6107654d9050abf5869f6df963c2ef9606c",
+        "path": "tests/test_caster_partial_bank.py",
+        "runtime_ast_equal_after_removing_typing_imports_annotations_and_identity_casts": true
+      },
+      {
+        "current_sha256": "7d9184b2927f58af8b53805b3b51405700cdd3f4df282a5747311e2454319110",
+        "original_sha256": "61d42c8b29c9f83835d9536ae0982c7f3ddbffa9f7e235ddfada664924470c7c",
+        "path": "tests/test_caster_phase_reset_contract.py",
+        "runtime_ast_equal_after_removing_typing_imports_annotations_and_identity_casts": true
+      }
+    ],
+    "production_source_changed": false
+  },
+  "verification_scope": "636 pure/mocked tests, focused static checks, curated input reads and selection parsing. A subsequent separately selected direct-CLI integration is recorded in direct_cli_preflight.json; its actual NN/physics counts are separate."
+}

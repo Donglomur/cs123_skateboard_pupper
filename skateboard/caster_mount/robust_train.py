@@ -11,6 +11,7 @@ import argparse
 import hashlib
 import io
 import json
+import math
 import os
 import random
 import shutil
@@ -63,6 +64,25 @@ NOMINAL_RECONSTRUCTION = {
   "measured_raw_action_parity_max": 0.0,
 }
 V2_REPLAY_STRATA = {"nominal_uniform": 96, "nominal_critical": 96, "legacy": 64}
+SELECTED_RECIPES = ("partial_reverse_v1", "exploratory_early_v1")
+STRATIFIED_RECIPES = ("goal_reverse_v2", *SELECTED_RECIPES)
+CORE_RESET_SOURCES = (
+  "envs/manager_based_rl_env.py",
+  "scene/scene.py",
+  "entity/entity.py",
+  "entity/data.py",
+  "actuator/builtin_group.py",
+  "actuator/actuator.py",
+  "utils/buffers/delay_buffer.py",
+  "utils/buffers/circular_buffer.py",
+  "sim/sim.py",
+  "sim/sim_data.py",
+  "sim/randomization.py",
+  "managers/event_manager.py",
+  "managers/command_manager.py",
+  "managers/action_manager.py",
+  "envs/mdp/actions/actions.py",
+)
 # Explicit engineering selection after successful reduced-variation collection;
 # changing this dose requires a new frozen recipe, never a v1 default fallback.
 GOAL_REVERSE_V2_SELECTION: dict[str, Any] | None = {
@@ -78,6 +98,76 @@ def selected_goal_reverse_v2_configuration() -> dict[str, Any]:
   if GOAL_REVERSE_V2_SELECTION is None:
     raise ValueError("v2 training dose has not been selected")
   return json.loads(json.dumps(GOAL_REVERSE_V2_SELECTION))
+
+
+def training_source_identity(recipe: str) -> dict[str, str]:
+  """Pin actual reset dependencies for standalone as well as archived resume."""
+  names = [
+    "robust_train.py",
+    "robust_ppo.py",
+    "robust_actor.py",
+    "robust_env.py",
+    "robust_entry.py",
+    "robust_curriculum.py",
+    "robust_model_restore.py",
+    "robust_restore_metadata.py",
+    "robust_reset_control.py",
+    "prepared_entry.py",
+    "controller_runtime.py",
+    "metrics.py",
+    "train.py",
+  ]
+  if recipe in STRATIFIED_RECIPES:
+    names.append("robust_margin.py")
+  if recipe in SELECTED_RECIPES:
+    names.extend(
+      ("robust_partial_bank.py", "phase_reset_contract.py", "robust_partial_recipe.py")
+    )
+  if recipe == "exploratory_early_v1":
+    names.extend(("exploratory_env.py", "exploratory_inputs.py"))
+  sources = {name: file_sha256(Path(__file__).with_name(name)) for name in names}
+  root = Path(__file__).resolve().parents[2]
+  for relative in CORE_RESET_SOURCES:
+    key = "src/mjlab/" + relative
+    sources[key] = file_sha256(root / key)
+  if recipe in SELECTED_RECIPES:
+    # The strict importer also depends on the environment's reset/event order,
+    # observation/action code, tracking config and native simulator bridge.
+    # Pin the whole local mjlab source tree instead of an incomplete transitive
+    # import list. Paths are portable and no private absolute path enters a hash.
+    for path in sorted((root / "src/mjlab").rglob("*.py")):
+      sources[path.relative_to(root).as_posix()] = file_sha256(path)
+  return sources
+
+
+def validate_resume_recipe(saved: dict, recipe: dict) -> None:
+  """Reject old reset semantics/input/source identities before environment setup."""
+
+  def canonical(value: Any) -> str:
+    return json.dumps(value, sort_keys=True, allow_nan=False)
+
+  previous = saved.get("recipe")
+  if not isinstance(previous, dict) or canonical(previous) != canonical(recipe):
+    raise ValueError(
+      "Resume source/input/environment recipe differs before environment construction"
+    )
+  expected_sha = hashlib.sha256(
+    canonical({key: value for key, value in recipe.items() if key != "sha256"}).encode()
+  ).hexdigest()
+  if recipe.get("sha256") != expected_sha:
+    raise ValueError("Resume recipe content/digest disagree")
+  info = saved.get("infos", {}).get("caster_robust_training", {})
+  algorithm = saved.get("robust_ppo", {})
+  completed = info.get("completed_updates")
+  if (
+    info.get("contract") != recipe["contract"]
+    or info.get("recipe_sha256") != expected_sha
+    or type(completed) is not int
+    or not 0 <= completed <= recipe["maximum_updates"]
+    or algorithm.get("completed_updates") != completed
+    or saved.get("iter") != completed - 1
+  ):
+    raise ValueError("Resume completed-update/contract metadata differs")
 
 
 def build_anchor_bank(archive: Path, output: Path) -> dict[str, Any]:
@@ -208,19 +298,19 @@ def validate_anchor_bank(path: Path, *, recipe: str = "paired_v1") -> dict[str, 
     metadata = json.loads(str(data["metadata_json"].item()))
     values = np.asarray(data["observations"], dtype=np.float32)
     critical = (
-      data["critical_nominal_mask"].copy() if recipe == "goal_reverse_v2" else None
+      data["critical_nominal_mask"].copy() if recipe in STRATIFIED_RECIPES else None
     )
     indices = (
-      data["nominal_source_indices"].copy() if recipe == "goal_reverse_v2" else None
+      data["nominal_source_indices"].copy() if recipe in STRATIFIED_RECIPES else None
     )
   expected_sources = [
     {"path": path, "key": key, "rows": rows, "sha256": digest}
     for path, key, rows, digest in ANCHOR_SOURCES
   ]
-  if recipe not in ("paired_v1", "goal_reverse_v2"):
+  if recipe not in ("paired_v1", *STRATIFIED_RECIPES):
     raise ValueError("Unknown replay recipe")
   rows, contract = 5680, "caster_nominal_retention_replay_v1"
-  if recipe == "goal_reverse_v2":
+  if recipe in STRATIFIED_RECIPES:
     rows, contract = 6720, "caster_nominal_retention_replay_v2"
     expected_sources.append(NOMINAL_RECONSTRUCTION)
   if (
@@ -236,7 +326,7 @@ def validate_anchor_bank(path: Path, *, recipe: str = "paired_v1") -> dict[str, 
     raise ValueError(
       "Replay bank does not match the selected nominal retention sources"
     )
-  if recipe == "goal_reverse_v2":
+  if recipe in STRATIFIED_RECIPES:
     critical_meta = metadata.get("critical_nominal", {})
     if (
       critical is None
@@ -266,7 +356,7 @@ class CheckpointStop(Exception):
   pass
 
 
-def validate_entry_recipe(path: Path, recipe: str) -> None:
+def validate_entry_recipe(path: Path, recipe: str) -> dict:
   import numpy as np
 
   with np.load(path, allow_pickle=False) as data:
@@ -279,30 +369,178 @@ def validate_entry_recipe(path: Path, recipe: str) -> None:
       "prepared_start_levels_s"
     ) != [15, 12, 9, 6, 3, 0]:
       raise ValueError("goal_reverse_v2 requires the explicit six-level goal bank")
+  elif recipe == "partial_reverse_v1":
+    from skateboard.caster_mount.robust_entry import read_robust_bank
+    from skateboard.caster_mount.robust_partial_bank import CONTRACT as PARTIAL_BANK
+
+    if meta.get("contract") != PARTIAL_BANK:
+      raise ValueError(
+        "partial_reverse_v1 requires its distinct validated partial-capture bank"
+      )
+    meta, _ = read_robust_bank(path, require_strict_restore=True)
+  elif recipe == "exploratory_early_v1":
+    from skateboard.caster_mount.robust_entry import read_robust_bank
+
+    if meta.get("contract") != "caster_robust_entry_v1":
+      raise ValueError(
+        "exploratory_early_v1 requires actual recorded0/3-second entries"
+      )
+    meta, _ = read_robust_bank(path, require_strict_restore=True)
   else:
     raise ValueError("Unknown entry recipe")
+  return meta
+
+
+def partial_curriculum_receipt(metadata: dict, num_envs: int) -> dict[str, Any]:
+  """Validate every-world coverage/frontier before constructing a simulator."""
+  from skateboard.caster_mount.robust_curriculum import ReverseStartCurriculum
+
+  curriculum = ReverseStartCurriculum(metadata, num_envs)
+  if not curriculum.is_partial:
+    raise ValueError("Partial training requires the distinct partial curriculum")
+  return {
+    "contract": curriculum.contract,
+    "prepared_start_control_ticks": list(metadata["prepared_start_control_ticks"]),
+    "nominal_start_control_tick": 0,
+    "source_counts": {
+      role: len(sources) for role, sources in curriculum.profile_sources.items()
+    },
+    "source_available_start_control_ticks": {
+      name: list(value["available_start_control_ticks"])
+      for name, value in metadata["sources"].items()
+    },
+    "every_source_assigned": True,
+    "full_start_qualification": False,
+  }
+
+
+def exploratory_curriculum_receipt(metadata: dict, num_envs: int) -> dict[str, Any]:
+  """Keep recorded3→0 training starts separate from accepted late suffixes."""
+  from skateboard.caster_mount.robust_curriculum import ReverseStartCurriculum
+
+  curriculum = ReverseStartCurriculum(metadata, num_envs)
+  if curriculum.is_partial or curriculum.is_v2 or curriculum.start_levels != (3.0, 0.0):
+    raise ValueError("Exploratory entry curriculum must retain actual3→0 starts")
+  if any(
+    len(sources) > num_envs // 2 for sources in curriculum.profile_sources.values()
+  ):
+    raise ValueError(
+      "Exploratory assignment must cover every recorded source in each role"
+    )
+  return {
+    "contract": curriculum.contract,
+    "prepared_start_control_ticks": [156, 0],
+    "nominal_start_control_tick": 0,
+    "source_counts": {
+      role: len(sources) for role, sources in curriculum.profile_sources.items()
+    },
+    "every_source_assigned": True,
+    "admission_policy": "recorded_clean_prefix_future_failure_allowed",
+    "full_start_qualification": False,
+  }
 
 
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
-  p = argparse.ArgumentParser(description=__doc__)
+  p = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
   p.add_argument("--base-checkpoint", type=Path, required=True)
   p.add_argument("--anchors", type=Path, required=True)
   p.add_argument("--entry-bank", type=Path, required=True)
   p.add_argument("--run-dir", type=Path, required=True)
   p.add_argument(
-    "--recipe", choices=("paired_v1", "goal_reverse_v2"), default="paired_v1"
+    "--recipe",
+    choices=("paired_v1", "goal_reverse_v2", *SELECTED_RECIPES),
+    default="paired_v1",
   )
-  p.add_argument("--num-envs", type=int, default=512)
-  p.add_argument("--total-updates", type=int, default=200)
-  p.add_argument("--critic-warmup-updates", type=int, choices=(1, 40), default=40)
-  p.add_argument("--seed", type=int, default=42)
-  p.add_argument("--anchor-seed", type=int, default=4401)
+  p.add_argument("--num-envs", type=int)
+  p.add_argument("--total-updates", type=int)
+  p.add_argument("--critic-warmup-updates", type=int)
+  p.add_argument("--seed", type=int)
+  p.add_argument("--anchor-seed", type=int)
   p.add_argument("--device", default="cuda:0")
-  p.add_argument("--max-seconds", type=float, default=1200)
+  p.add_argument("--max-seconds", type=float)
   p.add_argument("--resume", type=Path)
   p.add_argument("--stop-file", type=Path)
+  p.add_argument(
+    "--selection", "--partial-selection", dest="partial_selection", type=Path
+  )
+  p.add_argument(
+    "--selection-sha256", "--partial-selection-sha256", dest="partial_selection_sha256"
+  )
+  p.add_argument(
+    "--selected-mode",
+    "--partial-mode",
+    dest="partial_mode",
+    choices=("preflight", "training"),
+  )
   a = p.parse_args(argv)
   a.v2_configuration = None
+  a.partial_selection = (
+    None if a.partial_selection is None else a.partial_selection.resolve()
+  )
+  a.partial_configuration = None
+  a.partial_mode_configuration = None
+  if a.recipe in SELECTED_RECIPES:
+    if a.partial_selection is None or a.partial_selection_sha256 is None:
+      p.error(
+        f"{a.recipe} requires an explicitly selected SHA-pinned recipe; no dose default"
+      )
+    from skateboard.caster_mount.robust_partial_recipe import (
+      load_training_selection,
+      selected_mode_configuration,
+    )
+
+    try:
+      a.partial_configuration, verified_sha = load_training_selection(
+        cast(Path, a.partial_selection), a.partial_selection_sha256
+      )
+      if a.partial_configuration["recipe"] != a.recipe:
+        raise ValueError("Selected recipe and CLI recipe differ")
+      if a.partial_mode is None:
+        raise ValueError(
+          "An explicit --selected-mode preflight or training is required"
+        )
+      a.partial_mode_configuration = selected_mode_configuration(
+        a.partial_configuration, a.partial_mode
+      )
+      for key in ("num_envs", "total_updates", "critic_warmup_updates", "max_seconds"):
+        selected = a.partial_mode_configuration[key]
+        if getattr(a, key) is not None and getattr(a, key) != selected:
+          raise ValueError(f"Explicit {key} differs from selected partial dose")
+        setattr(a, key, selected)
+      for key in ("seed", "anchor_seed"):
+        if (
+          getattr(a, key) is not None
+          and getattr(a, key) != a.partial_configuration[key]
+        ):
+          raise ValueError(f"Explicit {key} differs from selected partial seed")
+        setattr(a, key, a.partial_configuration[key])
+      for name, path in (
+        ("base_checkpoint_sha256", a.base_checkpoint),
+        ("anchor_sha256", a.anchors),
+        ("entry_bank_sha256", a.entry_bank),
+      ):
+        if file_sha256(path) != a.partial_configuration["inputs"][name]:
+          raise ValueError(f"Selected partial input bytes changed: {name}")
+      a.partial_selection_sha256 = verified_sha
+    except (ValueError, OSError) as exc:
+      p.error(str(exc))
+    a.integration_preflight = a.partial_mode == "preflight"
+    return a
+  if any(
+    value is not None
+    for value in (a.partial_selection, a.partial_selection_sha256, a.partial_mode)
+  ):
+    p.error("Selection flags require an explicit partial or exploratory recipe")
+  for key, default in {
+    "num_envs": 512,
+    "total_updates": 200,
+    "critic_warmup_updates": 40,
+    "seed": 42,
+    "anchor_seed": 4401,
+    "max_seconds": 1200,
+  }.items():
+    if getattr(a, key) is None:
+      setattr(a, key, default)
   maximum_updates, maximum_envs = 200, 512
   if a.recipe == "goal_reverse_v2":
     try:
@@ -314,7 +552,9 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
   if (
     not 0 < a.total_updates <= maximum_updates
     or not 0 < a.num_envs <= maximum_envs
+    or not math.isfinite(a.max_seconds)
     or a.max_seconds <= 0
+    or a.critic_warmup_updates not in (1, 40)
   ):
     p.error(
       f"selected dose permits1..{maximum_updates} updates,1..{maximum_envs} environments and a positive wall cap"
@@ -323,6 +563,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     p.error(
       "one-update critic warmup is only selected for the explicit4env/2update preflight"
     )
+  a.integration_preflight = a.critic_warmup_updates == 1
   return a
 
 
@@ -568,9 +809,24 @@ def main(argv: list[str] | None = None) -> int:
     env_cfg = load_env_cfg(TASK)
     env_cfg.scene.num_envs = args.num_envs
     env_cfg.seed = args.seed
-    validate_entry_recipe(args.entry_bank, args.recipe)
+    bank_metadata = validate_entry_recipe(args.entry_bank, args.recipe)
+    partial_curriculum = (
+      partial_curriculum_receipt(bank_metadata, args.num_envs)
+      if args.recipe == "partial_reverse_v1"
+      else None
+    )
+    if args.recipe == "exploratory_early_v1":
+      partial_curriculum = exploratory_curriculum_receipt(bank_metadata, args.num_envs)
     if args.recipe == "paired_v1":
       env_receipt = configure_robust_env(env_cfg, args.entry_bank)
+    elif args.recipe == "exploratory_early_v1":
+      from skateboard.caster_mount.exploratory_env import configure_exploratory_env
+
+      env_receipt = configure_exploratory_env(
+        env_cfg,
+        args.entry_bank,
+        reward_variant=args.partial_configuration["reward_variant"],
+      )
     else:
       env_receipt = configure_robust_env(env_cfg, args.entry_bank, recipe=args.recipe)
     anchor_receipt = validate_anchor_bank(args.anchors, recipe=args.recipe)
@@ -581,6 +837,8 @@ def main(argv: list[str] | None = None) -> int:
         if args.critic_warmup_updates == 1
         else args.v2_configuration["checkpoints"]
       )
+    elif args.recipe in SELECTED_RECIPES:
+      schedule = args.partial_mode_configuration["checkpoints"]
     motion = Path(cast(MotionCommandCfg, env_cfg.commands["motion"]).motion_file)
     if file_sha256(motion) != MOTION_SHA:
       raise ValueError("Qualified motion reference changed")
@@ -610,7 +868,7 @@ def main(argv: list[str] | None = None) -> int:
       residual_seed=args.seed,
       anchor_seed=args.anchor_seed,
       critic_warmup_updates=args.critic_warmup_updates,
-      integration_preflight=args.critic_warmup_updates == 1,
+      integration_preflight=args.integration_preflight,
       resume_state_path=str(args.resume.resolve()) if args.resume else None,
     )
     if args.recipe == "goal_reverse_v2":
@@ -618,21 +876,14 @@ def main(argv: list[str] | None = None) -> int:
         training_recipe=args.recipe,
         maximum_updates=args.v2_configuration["max_updates"],
       )
-    sources = {
-      name: file_sha256(Path(__file__).with_name(name))
-      for name in (
-        "robust_train.py",
-        "robust_ppo.py",
-        "robust_actor.py",
-        "robust_env.py",
-        "robust_entry.py",
-        "robust_curriculum.py",
+    elif args.recipe in SELECTED_RECIPES:
+      cfg["algorithm"].update(
+        training_recipe=args.recipe,
+        maximum_updates=args.total_updates,
+        workload_selection=args.partial_configuration,
+        selected_mode=args.partial_mode,
       )
-    }
-    if args.recipe == "goal_reverse_v2":
-      sources["robust_margin.py"] = file_sha256(
-        Path(__file__).with_name("robust_margin.py")
-      )
+    sources = training_source_identity(args.recipe)
     recipe = {
       "contract": CONTRACT,
       "base_sha256": file_sha256(args.base_checkpoint),
@@ -651,8 +902,8 @@ def main(argv: list[str] | None = None) -> int:
       "actor_lr": 2e-6,
       "critic_lr": 1e-3,
       "critic_warmup_updates": args.critic_warmup_updates,
-      "maximum_updates": 2 if args.critic_warmup_updates == 1 else 200,
-      "integration_preflight": args.critic_warmup_updates == 1,
+      "maximum_updates": 2 if args.integration_preflight else 200,
+      "integration_preflight": args.integration_preflight,
       "anchor_coefficient": 100.0,
       "anchor_batch_size": 256,
       "checkpoints": schedule,
@@ -673,10 +924,50 @@ def main(argv: list[str] | None = None) -> int:
         nominal_readout_joint_margin_rad_at_least=0.005,
         nominal_readout_joint_margin_scope="BL2/FR2 actual520Hz physics substeps",
       )
+    elif args.recipe == "partial_reverse_v1":
+      recipe.update(
+        contract="caster_partial_reverse_mount_training_v1",
+        recipe=args.recipe,
+        partial_selection_sha256=args.partial_selection_sha256,
+        selected_configuration=args.partial_configuration,
+        selected_mode=args.partial_mode,
+        maximum_updates=args.total_updates,
+        replay_strata=V2_REPLAY_STRATA,
+        strict_restore_required=True,
+        actual_prepared_start_control_ticks=bank_metadata[
+          "prepared_start_control_ticks"
+        ],
+        nominal_start_control_tick=0,
+        admission_policy=bank_metadata["admission_policy"],
+        curriculum_frontier=partial_curriculum,
+        full_start_qualification=False,
+        warm_start_from_previous_pilot=False,
+      )
+    elif args.recipe == "exploratory_early_v1":
+      recipe.update(
+        contract="caster_exploratory_early_mount_training_v1",
+        recipe=args.recipe,
+        selection_sha256=args.partial_selection_sha256,
+        selected_configuration=args.partial_configuration,
+        selected_mode=args.partial_mode,
+        reward_variant=args.partial_configuration["reward_variant"],
+        maximum_updates=args.total_updates,
+        replay_strata=V2_REPLAY_STRATA,
+        strict_restore_required=True,
+        curriculum_frontier=partial_curriculum,
+        full_start_qualification=False,
+        warm_start_from_previous_pilot=False,
+      )
     recipe["sha256"] = hashlib.sha256(
       json.dumps(recipe, sort_keys=True).encode()
     ).hexdigest()
     atomic_json(run_dir / "recipe.json", recipe)
+    if args.resume is not None:
+      # Reject source/input/restore drift before any simulator or runner exists.
+      # Full algorithm, tensor and optimizer guards still run during native load.
+      early_checkpoint = torch.load(args.resume, map_location="cpu", weights_only=False)
+      validate_resume_recipe(early_checkpoint, recipe)
+      del early_checkpoint
     if stopping():
       raise CheckpointStop()
     env = ManagerBasedRlEnv(cfg=env_cfg, device=args.device)
@@ -702,8 +993,7 @@ def main(argv: list[str] | None = None) -> int:
       )
     if args.resume is not None:
       saved = torch.load(args.resume, map_location=args.device, weights_only=False)
-      if saved["recipe"]["sha256"] != recipe["sha256"]:
-        raise ValueError("Resume source/input/environment recipe differs")
+      validate_resume_recipe(saved, recipe)
       runner.robust_alg.load(saved, None, True)
       info = saved["infos"]["caster_robust_training"]
       if (

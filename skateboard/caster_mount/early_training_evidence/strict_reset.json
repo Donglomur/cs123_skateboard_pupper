@@ -1,0 +1,44 @@
+{
+  "actual": {
+    "counts": {
+      "all_world_kinematics_passes": 76,
+      "backend_step_calls": 40,
+      "mjb_loads": 2,
+      "normal_forward_calls": 14,
+      "scene_compilations": 2,
+      "set_const_calls": 10,
+      "world_controls": 16,
+      "world_kinematics_passes": 292,
+      "world_physics_integrations": 160
+    },
+    "cpu_seconds": 7.712756,
+    "neural_samples": 0,
+    "physics_integrations": 160,
+    "wall_seconds": 8.357067541015567,
+    "world_controls": 16
+  },
+  "contexts_passed": 2,
+  "contract": "caster_public_strict_reset_evidence_v1",
+  "cumulative_attempts": {
+    "cpu_seconds": 29.743463,
+    "neural_samples": 0,
+    "prior_failures_preserved": 3,
+    "wall_seconds": 32.21282708304352,
+    "world_controls": 16,
+    "world_physics_integrations": 160
+  },
+  "executed_source_manifest": "source_provenance.json#/executions/strict_reset",
+  "explicit_reset_cases_passed": 8,
+  "forced_auto_reset_cases_passed": 2,
+  "historical_prepared_stat_recorded": false,
+  "maximum_checked_model_stat_motor_history_error": 0.0,
+  "normal_control_cases_passed": 2,
+  "pass": true,
+  "qualification": false,
+  "rng_claim_scope": "Marked reset actuatorwrite only; whole commandreset can sample RNG",
+  "scope": "Importer and zero-time actuator reset integration only. Old training/checkpoint outcomes remain unchanged; no mount qualification or policy improvement claim.",
+  "snapshot_fields": "17 paired model fields plus explicit stat.meaninertia semantics, state, bias and chronological motor history; nonreset live rows preserved",
+  "source_completion_sha256": "621bb0d3e91fb3b434f752710383e07104b0ba348de5f69aa7d6267a88aa54b6",
+  "source_report_sha256": "394f6dc34bc210a5fa3b3e0066967fffa9beb4a82915d596f9cba2f8550940b5",
+  "source_selection_sha256": "52c26ea283b32a0757de64c5e7260e841c8d517dde0a7097a074020c37c38903"
+}

@@ -22,6 +22,8 @@ CRITIC_LR = 1e-3
 WARMUP_UPDATES = 40
 MAX_UPDATES = 200
 FIXED_STD = 0.005
+SELECTED_RECIPES = ("partial_reverse_v1", "exploratory_early_v1")
+STRATIFIED_RECIPES = ("goal_reverse_v2", *SELECTED_RECIPES)
 ADAM_SETTINGS: dict[str, Any] = {
   "betas": (0.9, 0.999),
   "eps": 1e-8,
@@ -63,7 +65,10 @@ def replay_indices(
   """Draw CPU replay indices; v1 retains its original single RNG operation."""
   if recipe == "paired_v1":
     return torch.randint(rows, (batch_size,), generator=generator)
-  if recipe != "goal_reverse_v2" or (rows, batch_size) != (6720, 256):
+  if recipe not in STRATIFIED_RECIPES or (rows, batch_size) != (
+    6720,
+    256,
+  ):
     raise ValueError("V2 replay requires6720 rows and the selected96/96/64 batch")
   if (
     critical_indices is None
@@ -105,21 +110,63 @@ class RobustPPO(PPO):
     integration_preflight: bool = False,
     training_recipe: str = "paired_v1",
     maximum_updates: int | None = None,
+    partial_selection: dict | None = None,
+    partial_mode: str | None = None,
+    workload_selection: dict | None = None,
+    selected_mode: str | None = None,
     **kwargs: Any,
   ) -> None:
     from skateboard.caster_mount.robust_actor import initialize
 
     v2_metadata = None
+    partial_configuration = None
     self.critical_anchor_indices = None
+    if workload_selection is not None or selected_mode is not None:
+      if partial_selection is not None or partial_mode is not None:
+        raise ValueError(
+          "Do not combine legacy partial and generic selection arguments"
+        )
+      partial_selection, partial_mode = workload_selection, selected_mode
+    if training_recipe in SELECTED_RECIPES:
+      from skateboard.caster_mount.robust_partial_recipe import (
+        selected_mode_configuration,
+        validate_training_selection,
+      )
+
+      if partial_selection is None or partial_mode is None:
+        raise ValueError("Partial PPO requires an explicit selection and mode")
+      partial_selection = validate_training_selection(partial_selection)
+      if partial_selection["recipe"] != training_recipe:
+        raise ValueError("PPO recipe differs from its selected workload")
+      partial_configuration = selected_mode_configuration(
+        partial_selection, partial_mode
+      )
+      if (
+        maximum_updates != partial_configuration["total_updates"]
+        or critic_warmup_updates != partial_configuration["critic_warmup_updates"]
+        or integration_preflight != (partial_mode == "preflight")
+        or residual_seed != partial_selection["seed"]
+        or anchor_seed != partial_selection["anchor_seed"]
+        or anchor_batch_size != 256
+        or file_sha256(Path(base_checkpoint))
+        != partial_selection["inputs"]["base_checkpoint_sha256"]
+        or file_sha256(Path(anchor_path))
+        != partial_selection["inputs"]["anchor_sha256"]
+      ):
+        raise ValueError("Partial PPO settings/inputs differ from explicit selection")
+    elif partial_selection is not None or partial_mode is not None:
+      raise ValueError("Partial selection cannot alter a legacy PPO recipe")
     if training_recipe == "goal_reverse_v2":
       from skateboard.caster_mount.robust_train import (
         selected_goal_reverse_v2_configuration,
-        validate_anchor_bank,
       )
 
       selection = selected_goal_reverse_v2_configuration()
       if maximum_updates != selection["max_updates"] or anchor_batch_size != 256:
         raise ValueError("V2 dose/replay differs from explicit selected configuration")
+    if training_recipe in STRATIFIED_RECIPES:
+      from skateboard.caster_mount.robust_train import validate_anchor_bank
+
       v2_metadata = validate_anchor_bank(Path(anchor_path), recipe=training_recipe)
       with np.load(anchor_path, allow_pickle=False) as data:
         self.critical_anchor_indices = torch.from_numpy(
@@ -149,7 +196,9 @@ class RobustPPO(PPO):
       raise ValueError(
         "Selected pilot uses anchor coefficient100 and positive replay batch"
       )
-    if critic_warmup_updates != (1 if integration_preflight else WARMUP_UPDATES):
+    if partial_configuration is None and critic_warmup_updates != (
+      1 if integration_preflight else WARMUP_UPDATES
+    ):
       raise ValueError("Selected production/preflight warmup contract changed")
     super().__init__(actor, critic, storage, **kwargs)
     self.guard = initialize(actor, Path(base_checkpoint), residual_seed=residual_seed)
@@ -167,7 +216,13 @@ class RobustPPO(PPO):
     self.guard.install_optimizer_guards(self.optimizer)
     self.completed_updates = 0
     self.warmup_updates = critic_warmup_updates
-    self.max_updates = 2 if integration_preflight else (maximum_updates or MAX_UPDATES)
+    self.max_updates = (
+      partial_configuration["total_updates"]
+      if partial_configuration is not None
+      else 2
+      if integration_preflight
+      else (maximum_updates or MAX_UPDATES)
+    )
     self.anchor_coefficient = anchor_coefficient
     self.anchor_batch_size = anchor_batch_size
     self.anchor_generator = torch.Generator(device="cpu").manual_seed(anchor_seed)
@@ -207,6 +262,16 @@ class RobustPPO(PPO):
         selected_maximum_updates=maximum_updates,
         replay_strata=v2_metadata["replay_strata"],
         critical_nominal=v2_metadata["critical_nominal"],
+      )
+    if partial_configuration is not None:
+      self.identity.update(
+        contract=(
+          "caster_constrained_partial_reverse_ppo_v1"
+          if training_recipe == "partial_reverse_v1"
+          else "caster_constrained_exploratory_early_ppo_v1"
+        ),
+        workload_selection=partial_selection,
+        selected_mode=partial_mode,
       )
     self.costs = {
       name: 0
@@ -363,7 +428,7 @@ class RobustPPO(PPO):
         delta = prediction - self.anchor_targets[indices]
         anchor_loss = delta.square().mean()
         anchor_max = delta.detach().abs().max()
-        if self.training_recipe == "goal_reverse_v2":
+        if self.training_recipe in STRATIFIED_RECIPES:
           for name, part in (
             ("anchor_nominal_uniform_mse", delta[:96]),
             ("anchor_nominal_critical_mse", delta[96:192]),

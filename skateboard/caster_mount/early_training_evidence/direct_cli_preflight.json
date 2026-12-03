@@ -1,0 +1,186 @@
+{
+  "actual": {
+    "algorithm_costs": {
+      "adam_steps": 40,
+      "anchor_actor_samples": 5120,
+      "anchor_base_samples": 6720,
+      "critic_warmup_updates": 1,
+      "export_json_samples": 64,
+      "export_native_samples": 64,
+      "ppo_actor_samples": 480,
+      "ppo_critic_samples": 960,
+      "residual_updates": 1,
+      "return_critic_samples": 8,
+      "rollout_actor_samples": 192,
+      "rollout_critic_samples": 192
+    },
+    "algorithm_export_model_samples": 13800,
+    "child_cpu_seconds": 11.700267,
+    "process_wall_seconds": 12.837320084014209,
+    "trainer_cpu_seconds": 10.91261,
+    "trainer_wall_seconds": 12.053692292014603,
+    "world_controls": 192,
+    "world_physics_steps": 1920
+  },
+  "candidate_payloads_included": false,
+  "completed_updates": 2,
+  "contract": "caster_public_direct_cli_preflight_evidence_v1",
+  "counts_scope": "Direct trainer/export counters; no independent observer or extra inference",
+  "episode_outcomes": {
+    "attempts": {
+      "cpu_nominal_44": 0,
+      "cpu_prepared_43": 0,
+      "gpu_nominal_44": 0,
+      "gpu_prepared_43": 1
+    },
+    "partial_episodes_at_checkpoint": 4,
+    "promotions": 0,
+    "stage": 0,
+    "successes": {
+      "cpu_nominal_44": 0,
+      "cpu_prepared_43": 0,
+      "gpu_nominal_44": 0,
+      "gpu_prepared_43": 0
+    }
+  },
+  "exports": {
+    "0": {
+      "actor_state_sha256": "600267a39aaf81c6fb68c94ccbc89df2b30b508b7ba8d18718df9b7b7c93b93c",
+      "checkpoint_sha256": "09fab0f9280af85fbb12f778d216a83c99ee7e4f7d3758b0401a8e9707dabcd4",
+      "completed_updates": 0,
+      "parity_max_abs_error": 2.049772703099917e-07,
+      "policy_sha256": "49bb6e4ca2035e058b74bd76a6b65489e60c688c888449a8dfbda26479d8043d",
+      "qualified": false
+    },
+    "2": {
+      "actor_state_sha256": "d2cc93c3331f374b72cd9004b72da07a8812422a53f1257e97c2b3fedb5bd08a",
+      "checkpoint_sha256": "3af9bb1dd60ebf8699a7102f5df213fbea469fa93e09c8421ca3f2111d860aa7",
+      "completed_updates": 2,
+      "parity_max_abs_error": 2.003915811482626e-07,
+      "policy_sha256": "0f60abaeb58fd7cfefe17985d0f93f90dfa1869b697f320524ac74b1b9284935",
+      "qualified": false
+    }
+  },
+  "external_limits": {
+    "cpu_threads": 4,
+    "retries": 0,
+    "termination_grace_seconds": 5,
+    "wall_seconds": 180,
+    "watchdog_timeout": false
+  },
+  "inputs": {
+    "anchors": "1c72b9ec30a9ad6d473aca6b6eeac2d92bde0783df5181d7e769334f1c6d5815",
+    "base_checkpoint": "aa0fbf5fad6d8c39791bdc4ff4032382786ae98cc76ffd8be8675ebff25b7872",
+    "entry_bank": "db755f47329c5b9a270b28a5a9b55aa041c76da484e48d543da05557089e3399",
+    "selection": "782b85d659dda0c3f162a950224a746ed49c5f4e892624859389be2c2576b116"
+  },
+  "interpretation": "Direct CLI/importer/PPO/export integration only. One prepared episode failed; four active episodes were unfinished at the two-update cutoff. No full-mount success-rate, robustness or hardware qualification, no policy promotion. Saved actor and policy equality does not erase recipe/source identity differences.",
+  "native_loader_sha256": "fda4f5432b734d2bf9c436e8c2dc3d2059edfd06e840bf9cb9cf28a91d9828c9",
+  "no_observer_hooks": true,
+  "pass": true,
+  "qualification": false,
+  "runtime_environment": {
+    "packages": {
+      "mujoco": "3.10.0",
+      "mujoco-warp": "3.10.0.2",
+      "numpy": "2.3.4",
+      "rsl-rl-lib": "5.4.0",
+      "torch": "2.9.0",
+      "warp-lang": "1.14.0"
+    },
+    "platform": "macOS-15.7-arm64-arm-64bit",
+    "python": "3.12.13"
+  },
+  "sample_counts_complete": true,
+  "saved_artifact_comparison": {
+    "comparison_cost": {
+      "checkpoint_loads": 4,
+      "cpu_seconds": 0.668342,
+      "fk_calls": 0,
+      "model_constructions": 0,
+      "neural_forward_samples": 0,
+      "optimizer_steps": 0,
+      "physics_steps": 0,
+      "project_or_simulator_imports": [],
+      "sum_primary_and_independent_analysis_wall_seconds": 0.8909152089847854,
+      "timing_scope": "Process code start before torch import through completed deserialization/comparison; excludes receipt serialization and interpreter startup.",
+      "total_measured_analysis_cpu_seconds": 0.670367,
+      "wall_seconds": 0.8882575419847853,
+      "wall_total_scope": "Sum of measured analysis durations, not concurrent end-to-end elapsed time; receipt serialization excluded."
+    },
+    "exact_resume_across_source_change_allowed": false,
+    "pass": true,
+    "recipe_source_comparison": {
+      "all_data_difference_paths": [
+        "$.environment.input_admission.bank_path",
+        "$.sha256",
+        "$.source_sha256.src/mjlab/tasks/tracking/config/pupper/native_actor.py"
+      ],
+      "interpretation": "Changed native-actor metadata/normalizer loader source changes exact-resume identity; tensor/export equality does not erase that provenance difference.",
+      "new_identity": "e7219f4c9fb719e58aadba9e870aa6959d749cf63c79c9737faff1c5cc827097",
+      "new_sha256": "1f9f6f73ac975bc4d88ddcbc106c4d39c1ee7dcc2f8137b4e47693414305d413",
+      "normalizer_loader_change": {
+        "new": "fda4f5432b734d2bf9c436e8c2dc3d2059edfd06e840bf9cb9cf28a91d9828c9",
+        "old": "681010f3f98b839492d8f75568b82ff1f298868e998fe0a0d30623c7013e751a"
+      },
+      "normalizer_loader_source_file": "src/mjlab/tasks/tracking/config/pupper/native_actor.py",
+      "old_identity": "72388674f5ca4f8c2a194adbccb6723ecc1bac7e4e1884c42ddf771e2c8b8bea",
+      "old_sha256": "bd9ee0ae8f45a75af9f4e3cfd2650ab433321fbd1fee23512fe662d80703d2a0",
+      "source_file_counts": {
+        "new": 275,
+        "old": 275
+      },
+      "source_hash_changes": {
+        "src/mjlab/tasks/tracking/config/pupper/native_actor.py": {
+          "new": "fda4f5432b734d2bf9c436e8c2dc3d2059edfd06e840bf9cb9cf28a91d9828c9",
+          "old": "681010f3f98b839492d8f75568b82ff1f298868e998fe0a0d30623c7013e751a"
+        }
+      }
+    },
+    "scope": "Saved checkpoint tensor and JSON comparison only; no model construction, inference, optimizer step, kinematics or physics. Not physical mount qualification.",
+    "source_receipt_sha256": "6545ef69f15eab424cc5454b7ab8df97e8d5e80e65853fa645c13954ab8255cd",
+    "updates": {
+      "0": {
+        "actor_tensor_count_new": 13,
+        "actor_tensor_count_old": 13,
+        "actor_tensor_elements_old": 194536,
+        "all_actor_tensors_bitwise_equal": true,
+        "all_actor_tensors_finite": true,
+        "cumulative_algorithm_costs_equal": true,
+        "curriculum_state_equal": true,
+        "maximum_actor_absolute_difference": 0.0,
+        "native_checkpoint_bytes_equal": false,
+        "policy_bytes_equal": true,
+        "saved_export_parity": {
+          "new": 2.049772703099917e-07,
+          "old": 2.049772703099917e-07
+        }
+      },
+      "2": {
+        "actor_tensor_count_new": 13,
+        "actor_tensor_count_old": 13,
+        "actor_tensor_elements_old": 194536,
+        "all_actor_tensors_bitwise_equal": true,
+        "all_actor_tensors_finite": true,
+        "cumulative_algorithm_costs_equal": true,
+        "curriculum_state_equal": true,
+        "maximum_actor_absolute_difference": 0.0,
+        "native_checkpoint_bytes_equal": false,
+        "policy_bytes_equal": true,
+        "saved_export_parity": {
+          "new": 2.003915811482626e-07,
+          "old": 2.003915811482626e-07
+        }
+      }
+    }
+  },
+  "selected_preflight_sha256": "782b85d659dda0c3f162a950224a746ed49c5f4e892624859389be2c2576b116",
+  "source_and_inputs_unchanged": true,
+  "source_execution_selection_sha256": "0269be957b93d0f05103497da9d604a46575563fb27be660b11a1860f56e9642",
+  "source_manifest": "source_provenance.json#/executions/public_direct_cli_preflight",
+  "source_recipe_file_sha256": "1f9f6f73ac975bc4d88ddcbc106c4d39c1ee7dcc2f8137b4e47693414305d413",
+  "source_supervisor_receipt_sha256": "f6816d4dfdacc9df028ebda9afbb93380553052fc8eaab1a870a91b2fb7d66be",
+  "source_trainer_result_sha256": "56a604c9d4aa6aa0575e85d66a3169df8054ce4d293e5c4a94418079adc01526",
+  "updates_this_invocation": 2,
+  "variant": "fl_acquisition_v1"
+}

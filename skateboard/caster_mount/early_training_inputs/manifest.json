@@ -1,0 +1,57 @@
+{
+  "admission": "Clean recorded prefixes at actual mount ticks0/156; later failed continuations remain failures",
+  "artifacts": [
+    {
+      "bytes": 20191,
+      "path": "strict_early_entry.npz",
+      "sha256": "db755f47329c5b9a270b28a5a9b55aa041c76da484e48d543da05557089e3399",
+      "source_artifact": "strict_recorded_restore_v4/execution/v1_strict.npz"
+    },
+    {
+      "bytes": 1287475,
+      "path": "early_anchors.npz",
+      "sha256": "1c72b9ec30a9ad6d473aca6b6eeac2d92bde0783df5181d7e769334f1c6d5815",
+      "source_artifact": "robust_inputs_v2/anchors.npz"
+    },
+    {
+      "bytes": 1103,
+      "path": "baseline_preflight.json",
+      "sha256": "de8de07e61d1476467f7d79170a943f98413975635a397e08caa7f04a7357818",
+      "source_artifact": "exploratory_cpu_preflight_v1/baseline_selection.json"
+    },
+    {
+      "bytes": 1112,
+      "path": "fl_acquisition_preflight.json",
+      "sha256": "782b85d659dda0c3f162a950224a746ed49c5f4e892624859389be2c2576b116",
+      "source_artifact": "exploratory_cpu_preflight_v1/fl_acquisition_v1_selection.json"
+    }
+  ],
+  "base_checkpoint": {
+    "path": "../release_inputs/residual_v2_model_0.pt",
+    "sha256": "aa0fbf5fad6d8c39791bdc4ff4032382786ae98cc76ffd8be8675ebff25b7872"
+  },
+  "contract": "caster_public_early_training_inputs_v1",
+  "coverage": {
+    "actor_inputs": 69,
+    "board_inputs_in_actor": false,
+    "nominal_backend_captures": 2,
+    "nominal_domain_seeds": [
+      44
+    ],
+    "prepared_backend_captures": 2,
+    "prepared_domain_seeds": [
+      43
+    ]
+  },
+  "qualification": false,
+  "reset_state_scope": {
+    "bitwise_continuation": false,
+    "noisy_imu_delay_history": "not recorded",
+    "nominal_meaninertia": "recorded compiled nominal template statistic",
+    "original_mocap_pose": "reconstructed disabled wheel stops below floor",
+    "original_rng": "not recorded",
+    "prepared_meaninertia": "reconstructed from recorded primary parameters at qpos0; historical scalar not recorded",
+    "solver_warmstart": "not recorded"
+  },
+  "selections": "Exact historical CPU preflight selections. Training is null; no production dose or deployment policy is selected."
+}
