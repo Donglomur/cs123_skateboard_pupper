@@ -21,6 +21,7 @@ from mjlab.tasks.tracking.config.pupper.skate_mount_env_cfg import (
   pupper_skate_mount_tracking_env_cfg,
 )
 from mjlab.tasks.tracking.config.pupper.tricks import skate_mount
+from mjlab.tasks.tracking.mdp import MotionCommandCfg
 
 TASK = "Mjlab-Tracking-SkateMount-Residual-Caster1-Pupper-v3"
 BASE_TASK = "Mjlab-Tracking-SkateMount-Caster1-Pupper-v3"
@@ -68,10 +69,12 @@ def test_runner_cfg_explores_little_and_keeps_the_trick_architecture():
   assert cfg.actor.obs_normalization is False
   dist = cfg.actor.distribution_cfg
   assert dist is not None
-  assert dist["init_std"] <= 0.05
+  assert dist["init_std"] <= 0.02
   assert dist["std_range"][0] <= dist["init_std"] <= dist["std_range"][1] <= 0.1
   assert cfg.algorithm.entropy_coef == 0.0
-  assert cfg.algorithm.learning_rate <= rl.MAX_LEARNING_RATE < 1e-3
+  assert cfg.algorithm.schedule == "fixed"
+  assert cfg.algorithm.learning_rate == rl.ACTOR_LEARNING_RATE <= 1e-5
+  assert rl.CRITIC_LEARNING_RATE >= 100 * rl.ACTOR_LEARNING_RATE
   assert load_runner_cls(TASK) is rl.SkateMountResidualRunner
   # The scratch task is as it was.
   assert base.actor.obs_normalization is True
@@ -93,9 +96,26 @@ def test_env_cfg_keeps_the_trick_contract_and_adds_the_mount_rewards():
     assert cfg.rewards[name].weight == pytest.approx(
       res.TRACKING_SCALE * base.rewards[name].weight
     )
+  first = res.ENVELOPE_START
   board = cfg.events["reset_board"].params
-  assert board["x_range"] == (-res.ENVELOPE_NARROW["x"], res.ENVELOPE_NARROW["x"])
+  assert board["x_range"] == (-first["x"], first["x"])
   assert base.events["reset_board"].params["x_range"] == (-0.02, 0.02)
+  # The gains and the deck height follow the envelope, so they redraw per reset.
+  assert cfg.events["pd_gains"].mode == "reset"
+  assert cfg.events["pd_gains"].params["kp_range"] == (0.98, 1.02)
+  assert base.events["pd_gains"].mode == "startup"
+  assert cfg.events["wheel_drag"].mode == "reset"
+  assert cfg.events["wheel_drag"].params["scale_range"] == (1.0, 1.5)
+  assert cfg.events["deck_height"].mode == "reset"
+  assert cfg.events["deck_height"].params["ranges"] == (-0.001, 0.001)
+  assert all(v == (0.0, 0.0) for v in _push(cfg).values())
+  assert cfg.events["base_com"].params["ranges"][0] == (-0.0015, 0.0015)
+  assert base.events["base_com"].params["ranges"][0] == (-0.01, 0.01)
+  assert cfg.events["inertial"].params["alpha_range"] == res.INERTIAL_ALPHA_RANGE
+  assert cfg.events["encoder_bias"].params["bias_range"] == res.ENCODER_BIAS_RANGE
+  motion = cfg.commands["motion"]
+  assert isinstance(motion, MotionCommandCfg)
+  assert motion.joint_position_range == res.RESET_JOINT_RANGE
   assert "mount_envelope" in cfg.curriculum
   assert "mount_envelope" not in load_env_cfg(TASK, play=True).curriculum
   phases = dict((name, t) for t, name in skate_mount.PHASES)
@@ -103,37 +123,60 @@ def test_env_cfg_keeps_the_trick_contract_and_adds_the_mount_rewards():
   assert res.BACK_LEFT_DOWN_S == phases["press down"]
 
 
-def _fake_env(step: int) -> SimpleNamespace:
-  cfgs = {
-    "reset_board": SimpleNamespace(params={}),
-    "reset_caster_swivel": SimpleNamespace(params={}),
-  }
+def _push(cfg) -> dict[str, tuple[float, float]]:
+  return cfg.events["push_robot"].params["velocity_range"]
+
+
+def _fake_env() -> SimpleNamespace:
+  names = (
+    "reset_board",
+    "reset_caster_swivel",
+    "deck_height",
+    "pd_gains",
+    "wheel_drag",
+  )
+  cfgs = {name: SimpleNamespace(params={}) for name in (*names, "push_robot")}
   manager = SimpleNamespace(get_term_cfg=lambda name: cfgs[name])
-  return SimpleNamespace(common_step_counter=step, event_manager=manager, cfgs=cfgs)
+  return SimpleNamespace(event_manager=manager, cfgs=cfgs)
 
 
-def test_envelope_widens_linearly_between_its_steps():
-  kw = {
-    "start_step": 100,
-    "end_step": 300,
-    "narrow": res.ENVELOPE_NARROW,
-    "wide": res.ENVELOPE_WIDE,
-  }
-  for step, progress in ((0, 0.0), (100, 0.0), (200, 0.5), (300, 1.0), (900, 1.0)):
-    env = _fake_env(step)
-    assert res.mount_envelope(env, slice(None), **kw) == pytest.approx(progress)  # type: ignore[arg-type]
-    half = res.envelope_at(progress, res.ENVELOPE_NARROW, res.ENVELOPE_WIDE)
-    board = env.cfgs["reset_board"].params
-    assert board["y_range"] == pytest.approx((-half["y"], half["y"]))
-    assert board["yaw_range"] == pytest.approx((-half["yaw"], half["yaw"]))
-    caster = env.cfgs["reset_caster_swivel"].params["position_range"]
-    assert caster == pytest.approx((-half["caster"], half["caster"]))
-  assert res.envelope_at(0.0, res.ENVELOPE_NARROW, res.ENVELOPE_WIDE) == (
-    res.ENVELOPE_NARROW
+def test_envelope_interpolates_and_reaches_every_event():
+  start, end = res.ENVELOPE_START, res.ENVELOPE_END
+  assert res.envelope_at(0.0, start, end) == start
+  assert res.envelope_at(1.0, start, end) == pytest.approx(end)
+  assert res.envelope_at(7.0, start, end) == pytest.approx(end)
+  half = res.envelope_at(0.5, start, end)
+  assert half["kp_min"] == pytest.approx(0.89)
+  assert half["deck"] == pytest.approx(0.0055)
+  env = _fake_env()
+  res.apply_envelope(env, half)  # type: ignore[arg-type]
+  assert env.cfgs["reset_board"].params["y_range"] == (-half["y"], half["y"])
+  assert env.cfgs["reset_board"].params["yaw_range"] == (-half["yaw"], half["yaw"])
+  caster = env.cfgs["reset_caster_swivel"].params["position_range"]
+  assert caster == (-half["caster"], half["caster"])
+  assert env.cfgs["deck_height"].params["ranges"] == (-half["deck"], half["deck"])
+  gains = env.cfgs["pd_gains"].params
+  assert gains["kp_range"] == (half["kp_min"], half["kp_max"])
+  assert gains["kd_range"] == (half["kd_min"], half["kd_max"])
+  assert env.cfgs["wheel_drag"].params["scale_range"] == (1.0, half["drag_max"])
+  push = env.cfgs["push_robot"].params["velocity_range"]
+  assert push["x"] == pytest.approx(
+    tuple(0.5 * v for v in res.PUSH_VELOCITY_RANGE["x"])
   )
-  assert res.envelope_at(1.0, res.ENVELOPE_NARROW, res.ENVELOPE_WIDE) == (
-    res.ENVELOPE_WIDE
-  )
+  # Every range only widens from the start to the end.
+  for key in start:
+    wider = end[key] <= start[key] if key.endswith("_min") else end[key] >= start[key]
+    assert wider, key
+
+
+def test_level_follows_the_share_of_mounted_episodes():
+  kw = {"step": 0.05, "raise_at": 0.6, "lower_at": 0.3}
+  assert res.next_level(0.2, 60, 100, **kw) == pytest.approx(0.25)
+  assert res.next_level(0.2, 59, 100, **kw) == pytest.approx(0.2)
+  assert res.next_level(0.2, 30, 100, **kw) == pytest.approx(0.2)
+  assert res.next_level(0.2, 29, 100, **kw) == pytest.approx(0.15)
+  assert res.next_level(0.0, 0, 100, **kw) == 0.0
+  assert res.next_level(1.0, 100, 100, **kw) == 1.0
 
 
 def test_board_path_adds_speed_and_weighted_yaw_rate():

@@ -14,11 +14,18 @@ set up so the scripted motion stays the backbone:
   stands on the deck, ``board_path`` against the board being pushed around,
   ``mount_settled`` (smooth, from the press-down phase) and ``mounted`` (the
   readiness test, from the settle phase).
-* The setup envelope starts where a careful driver puts the board
-  (ENVELOPE_NARROW) and widens to ENVELOPE_WIDE between WIDEN_START_ITER and
-  WIDEN_END_ITER (``mount_envelope`` curriculum). The wheel drag covers a hard
-  floor to carpet (WHEEL_DRAG_SCALE_RANGE) from the start: it is drawn once
-  per env.
+* The envelope starts where plain playback mounts (ENVELOPE_START: the board
+  within 5 mm, the caster near straight, motor gains within 2 %, the deck
+  within 1 mm of the reference's height, no shoves) and widens towards
+  ENVELOPE_END only while the mounts hold: ``mount_envelope`` raises its level
+  by ENVELOPE_STEP when at least ENVELOPE_RAISE_AT of the last batch of
+  episodes ended mounted and lowers it under ENVELOPE_LOWER_AT. Plain playback
+  falls at gains x0.9, at a deck 3 mm off and at carpet drag x6 (task 30's
+  table), so the full ranges from the first step leave no mounts to learn
+  from. The gains, the deck height and the wheel drag are redrawn at every
+  reset for that. The robot starts at the
+  reference's first frame within RESET_JOINT_RANGE (the trick starts after
+  an ease to the pose).
 """
 
 from __future__ import annotations
@@ -37,20 +44,57 @@ from mjlab.tasks.tracking.config.pupper.skate_mount_env_cfg import (
   pupper_skate_mount_tracking_env_cfg,
 )
 from mjlab.tasks.tracking.config.pupper.tricks.skate_mount import SETTLE_S
-from mjlab.tasks.tracking.mdp import MotionCommand
+from mjlab.tasks.tracking.mdp import MotionCommand, MotionCommandCfg
 
 if TYPE_CHECKING:
   from mjlab.envs import ManagerBasedRlEnv
 
-# Half-widths of the setup envelope: board placement (m, m, rad) and the
-# caster's swivel angle at the start (rad).
-ENVELOPE_NARROW = {"x": 0.01, "y": 0.01, "yaw": 0.05, "caster": 0.3}
-ENVELOPE_WIDE = {"x": 0.02, "y": 0.02, "yaw": 0.1, "caster": 1.0}
-STEPS_PER_ITER = 24  # the runner's num_steps_per_env
-WIDEN_START_ITER = 150
-WIDEN_END_ITER = 900
-# Hard floor (x1) to the ride tasks' mid carpet (x6), log-uniform.
-WHEEL_DRAG_SCALE_RANGE = (1.0, 6.0)
+# The envelope at level 0 and level 1. x, y (m), yaw and caster (rad) and
+# deck (m) are half-widths around the nominal set-up; kp and kd are the gain
+# scales' ranges; drag_max is the top of the wheel drag's scale range, from
+# WHEEL_DRAG_MIN (x1 is the hard-floor guess, x6 the ride tasks' mid carpet,
+# log-uniform); push scales PUSH_VELOCITY_RANGE.
+ENVELOPE_START = {
+  "x": 0.005,
+  "y": 0.005,
+  "yaw": 0.02,
+  "caster": 0.15,
+  "deck": 0.001,
+  "kp_min": 0.98,
+  "kp_max": 1.02,
+  "kd_min": 0.95,
+  "kd_max": 1.05,
+  "drag_max": 1.5,
+  "push": 0.0,
+}
+ENVELOPE_END = {
+  "x": 0.02,
+  "y": 0.02,
+  "yaw": 0.1,
+  "caster": 1.0,
+  "deck": 0.01,
+  "kp_min": 0.8,
+  "kp_max": 1.1,
+  "kd_min": 0.8,
+  "kd_max": 1.5,
+  "drag_max": 6.0,
+  "push": 1.0,
+}
+ENVELOPE_STEP = 0.05
+ENVELOPE_RAISE_AT = 0.6
+ENVELOPE_LOWER_AT = 0.3
+# Episodes per decision, as a share of the number of envs.
+ENVELOPE_BATCH = 0.5
+# The robot's own spread, drawn once per env and so not part of the envelope:
+# the course trick's centre-of-mass offset (1 cm), mass scale and encoder bias
+# (0.01 rad) each break plain playback on their own (2, 2 and 5 of 6 mount),
+# so the task keeps a fifth of them.
+BASE_COM_RANGE = 0.0015
+INERTIAL_ALPHA_RANGE = (-0.01, 0.02)
+ENCODER_BIAS_RANGE = (-0.002, 0.002)
+# The robot's joints at the start, around the reference's first frame (rad).
+RESET_JOINT_RANGE = (-0.01, 0.01)
+WHEEL_DRAG_MIN = 1.0
 # A quarter of the course trick's shove: wobbles, not falls.
 PUSH_VELOCITY_RANGE = {
   "x": (-0.05, 0.05),
@@ -158,64 +202,171 @@ def mount_settled(
 
 
 def envelope_at(
-  progress: float, narrow: dict[str, float], wide: dict[str, float]
+  level: float, start: dict[str, float], end: dict[str, float]
 ) -> dict[str, float]:
-  """The envelope's half-widths ``progress`` (0 to 1) of the way to ``wide``."""
-  p = min(max(progress, 0.0), 1.0)
-  return {k: narrow[k] + p * (wide[k] - narrow[k]) for k in narrow}
+  """The envelope ``level`` (0 to 1) of the way from ``start`` to ``end``."""
+  p = min(max(level, 0.0), 1.0)
+  return {k: start[k] + p * (end[k] - start[k]) for k in start}
 
 
-def mount_envelope(
-  env: ManagerBasedRlEnv,
-  env_ids: torch.Tensor | slice,
-  start_step: int,
-  end_step: int,
-  narrow: dict[str, float],
-  wide: dict[str, float],
-) -> float:
-  """Widen the board placement and caster angle ranges with training steps.
-
-  Linear from ``narrow`` at ``start_step`` to ``wide`` at ``end_step`` (env
-  steps), written into the ``reset_board`` and ``reset_caster_swivel`` events.
-  Returns the progress, 0 to 1.
-  """
-  del env_ids
-  progress = (env.common_step_counter - start_step) / max(end_step - start_step, 1)
-  progress = min(max(progress, 0.0), 1.0)
-  half = envelope_at(progress, narrow, wide)
-  board = env.event_manager.get_term_cfg("reset_board").params
+def apply_envelope(env: ManagerBasedRlEnv, envelope: dict[str, float]) -> None:
+  """Write ``envelope`` into the events that draw the set-up at each reset."""
+  events = env.event_manager
+  board = events.get_term_cfg("reset_board").params
   for key in ("x", "y", "yaw"):
-    board[f"{key}_range"] = (-half[key], half[key])
-  caster = env.event_manager.get_term_cfg("reset_caster_swivel").params
-  caster["position_range"] = (-half["caster"], half["caster"])
-  return progress
+    board[f"{key}_range"] = (-envelope[key], envelope[key])
+  caster = events.get_term_cfg("reset_caster_swivel").params
+  caster["position_range"] = (-envelope["caster"], envelope["caster"])
+  deck = events.get_term_cfg("deck_height").params
+  deck["ranges"] = (-envelope["deck"], envelope["deck"])
+  gains = events.get_term_cfg("pd_gains").params
+  gains["kp_range"] = (envelope["kp_min"], envelope["kp_max"])
+  gains["kd_range"] = (envelope["kd_min"], envelope["kd_max"])
+  drag = events.get_term_cfg("wheel_drag").params
+  drag["scale_range"] = (WHEEL_DRAG_MIN, envelope["drag_max"])
+  push = events.get_term_cfg("push_robot").params
+  push["velocity_range"] = {
+    k: (envelope["push"] * lo, envelope["push"] * hi)
+    for k, (lo, hi) in PUSH_VELOCITY_RANGE.items()
+  }
+
+
+def next_level(
+  level: float,
+  mounted: int,
+  episodes: int,
+  step: float,
+  raise_at: float,
+  lower_at: float,
+) -> float:
+  """The level after a batch of ``episodes`` of which ``mounted`` ended mounted."""
+  rate = mounted / max(episodes, 1)
+  if rate >= raise_at:
+    level += step
+  elif rate < lower_at:
+    level -= step
+  return min(max(level, 0.0), 1.0)
+
+
+class mount_envelope:
+  """Widen the set-up envelope while the mounts hold; returns the level.
+
+  An episode counts as mounted when it ran to its end and the robot is then
+  mounted by ``mounted``'s readiness test (``max_board_x``,
+  ``max_angular_speed``). After every ``batch`` x num_envs finished episodes
+  the level goes up by ``step`` if at least ``raise_at`` of them mounted, down
+  if fewer than ``lower_at`` did. Episodes that end in the first
+  max_episode_length steps are not counted: training starts the envs at random
+  episode times, so those end before the motion does.
+  """
+
+  def __init__(self, cfg: CurriculumTermCfg, env: ManagerBasedRlEnv):
+    del cfg, env
+    self.level = 0.0
+    self.episodes = 0
+    self.mounted = 0
+
+  def __call__(
+    self,
+    env: ManagerBasedRlEnv,
+    env_ids: torch.Tensor | slice,
+    start: dict[str, float],
+    end: dict[str, float],
+    step: float,
+    raise_at: float,
+    lower_at: float,
+    batch: float,
+    max_board_x: float,
+    max_angular_speed: float,
+  ) -> float:
+    if env.common_step_counter > env.max_episode_length:
+      m = mount.mount_metrics(env)
+      ready = mount._stable_at_angular_speed(m, max_angular_speed)
+      ready &= m["offset_error"][:, 0].abs() < max_board_x
+      ready &= env.termination_manager.time_outs
+      self.episodes += int(ready[env_ids].numel())
+      self.mounted += int(ready[env_ids].sum())
+      if self.episodes >= batch * env.num_envs:
+        self.level = next_level(
+          self.level, self.mounted, self.episodes, step, raise_at, lower_at
+        )
+        self.episodes = self.mounted = 0
+    apply_envelope(env, envelope_at(self.level, start, end))
+    return self.level
 
 
 def pupper_skate_mount_residual_env_cfg(play: bool = False) -> ManagerBasedRlEnvCfg:
   """The mount tracking task for playback plus corrections (module docstring)."""
   cfg = pupper_skate_mount_tracking_env_cfg(play=play)
 
+  motion = cfg.commands["motion"]
+  assert isinstance(motion, MotionCommandCfg)
+  if not play:
+    motion.joint_position_range = RESET_JOINT_RANGE
+  first = ENVELOPE_START
   board = cfg.events["reset_board"].params
   for key in ("x", "y", "yaw"):
-    board[f"{key}_range"] = (-ENVELOPE_NARROW[key], ENVELOPE_NARROW[key])
+    board[f"{key}_range"] = (-first[key], first[key])
   cfg.events["reset_caster_swivel"].params["position_range"] = (
-    -ENVELOPE_NARROW["caster"],
-    ENVELOPE_NARROW["caster"],
+    -first["caster"],
+    first["caster"],
   )
   drag = cfg.events["wheel_drag"]
+  # Redrawn at every reset, so the envelope's current ranges apply.
   cfg.events["wheel_drag"] = dataclasses.replace(
-    drag, params={**drag.params, "scale_range": WHEEL_DRAG_SCALE_RANGE}
+    drag,
+    mode="reset",
+    params={**drag.params, "scale_range": (WHEEL_DRAG_MIN, first["drag_max"])},
   )
-  if "push_robot" in cfg.events:  # training only
-    cfg.events["push_robot"].params["velocity_range"] = PUSH_VELOCITY_RANGE
+  height = cfg.events["deck_height"]
+  cfg.events["deck_height"] = dataclasses.replace(
+    height,
+    mode="reset",
+    params={**height.params, "ranges": (-first["deck"], first["deck"])},
+  )
+  gains = cfg.events["pd_gains"]
+  cfg.events["pd_gains"] = dataclasses.replace(
+    gains,
+    mode="reset",
+    params={
+      **gains.params,
+      "kp_range": (first["kp_min"], first["kp_max"]),
+      "kd_range": (first["kd_min"], first["kd_max"]),
+    },
+  )
+  com = cfg.events["base_com"]
+  cfg.events["base_com"] = dataclasses.replace(
+    com,
+    params={
+      **com.params,
+      "ranges": {axis: (-BASE_COM_RANGE, BASE_COM_RANGE) for axis in range(3)},
+    },
+  )
+  inertial = cfg.events["inertial"]
+  cfg.events["inertial"] = dataclasses.replace(
+    inertial, params={**inertial.params, "alpha_range": INERTIAL_ALPHA_RANGE}
+  )
+  bias = cfg.events["encoder_bias"]
+  cfg.events["encoder_bias"] = dataclasses.replace(
+    bias, params={**bias.params, "bias_range": ENCODER_BIAS_RANGE}
+  )
   if not play:
+    cfg.events["push_robot"].params["velocity_range"] = {
+      k: (first["push"] * lo, first["push"] * hi)
+      for k, (lo, hi) in PUSH_VELOCITY_RANGE.items()
+    }
+    mounted = cfg.rewards["mounted"].params
     cfg.curriculum["mount_envelope"] = CurriculumTermCfg(
       func=mount_envelope,
       params={
-        "start_step": WIDEN_START_ITER * STEPS_PER_ITER,
-        "end_step": WIDEN_END_ITER * STEPS_PER_ITER,
-        "narrow": ENVELOPE_NARROW,
-        "wide": ENVELOPE_WIDE,
+        "start": ENVELOPE_START,
+        "end": ENVELOPE_END,
+        "step": ENVELOPE_STEP,
+        "raise_at": ENVELOPE_RAISE_AT,
+        "lower_at": ENVELOPE_LOWER_AT,
+        "batch": ENVELOPE_BATCH,
+        "max_board_x": mounted["max_board_x"],
+        "max_angular_speed": mounted["max_angular_speed"],
       },
     )
 

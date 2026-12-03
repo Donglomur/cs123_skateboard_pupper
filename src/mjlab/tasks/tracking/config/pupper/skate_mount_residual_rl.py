@@ -11,9 +11,13 @@ plain MLP, so ``export_trick`` and the robot's trick loader take it as is.
 
 ``SkateMountResidualRunner`` applies that init on a fresh run (a resume loads
 over it) and guards it: the actor is frozen for CRITIC_WARMUP_ITERS iterations
-while the critic learns the values, and the adaptive learning rate is capped at
-MAX_LEARNING_RATE afterwards. Exploration is small and bounded (INIT_STD,
-STD_RANGE), with no entropy bonus.
+while the critic learns the values, and afterwards steps at its own, much
+smaller, fixed learning rate (ACTOR_LEARNING_RATE; the critic keeps
+CRITIC_LEARNING_RATE). The motion fails with 0.02 rad of joint-target noise,
+and Adam at the PPO schedule's floor of 1e-5 moved the action that far within
+a dozen updates (task 30: a 14-iteration run took the caster-0 bench from
+16/16 to 0/16). Exploration is small and bounded (INIT_STD, STD_RANGE), with
+no entropy bonus.
 """
 
 from __future__ import annotations
@@ -38,11 +42,15 @@ PLAYBACK_UNITS = 12
 PLAYBACK_GAIN = 0.25
 PLAYBACK_OFFSET = 1.0
 # Exploration noise on the action (joint target noise is 0.75 of it, in rad).
-INIT_STD = 0.03
-STD_RANGE = (0.01, 0.06)
+# Plain playback mounts 6 of 6 with noise 0.01 and 1 of 6 with 0.03 (task 30).
+INIT_STD = 0.01
+STD_RANGE = (0.005, 0.03)
 CRITIC_WARMUP_ITERS = 40
-LEARNING_RATE = 1.0e-4
-MAX_LEARNING_RATE = 3.0e-4
+# Adam moves each weight by about its learning rate per step, 20 steps an
+# iteration, and the action sums some hundred unit-size features: 2e-6 keeps
+# an iteration's change of the action under about 0.004.
+ACTOR_LEARNING_RATE = 2.0e-6
+CRITIC_LEARNING_RATE = 1.0e-3
 
 
 def init_playback_actor(
@@ -81,8 +89,8 @@ def pupper_skate_mount_residual_runner_cfg() -> RslRlOnPolicyRunnerCfg:
 
   The actor's architecture is the course trick's; its observations are not
   normalised (a running normaliser would move the identity path). Small
-  bounded noise, no entropy bonus, a low capped learning rate, a tight clip,
-  and a longer horizon (gamma 0.995: the mount pays at 13 s for what the feet
+  bounded noise, no entropy bonus, fixed learning rates (the runner gives the
+  actor and the critic their own), a tight clip, and a longer horizon (gamma 0.995: the mount pays at 13 s for what the feet
   do from 4 s).
   """
   cfg = pupper_tracking_ppo_runner_cfg()
@@ -104,8 +112,8 @@ def pupper_skate_mount_residual_runner_cfg() -> RslRlOnPolicyRunnerCfg:
     entropy_coef=0.0,
     num_learning_epochs=5,
     num_mini_batches=4,
-    learning_rate=LEARNING_RATE,
-    schedule="adaptive",
+    learning_rate=ACTOR_LEARNING_RATE,
+    schedule="fixed",
     gamma=0.995,
     lam=0.95,
     desired_kl=0.01,
@@ -122,26 +130,26 @@ class SkateMountResidualRunner(PupperTrickRunner):
 
   def __init__(self, *args, **kwargs):
     super().__init__(*args, **kwargs)
-    init_playback_actor(self.alg.get_policy().mlp)
+    actor = self.alg.get_policy()
+    init_playback_actor(actor.mlp)
+    self.alg.optimizer = torch.optim.Adam(
+      [
+        {"params": list(actor.parameters()), "lr": ACTOR_LEARNING_RATE},
+        {"params": list(self.alg.critic.parameters()), "lr": CRITIC_LEARNING_RATE},
+      ]
+    )
     self._ppo_update = self.alg.update
     self.alg.update = self._guarded_update  # type: ignore[method-assign]
 
   def _guarded_update(self) -> dict[str, float]:
+    if self.current_learning_iteration >= CRITIC_WARMUP_ITERS:
+      return self._ppo_update()
     actor = self.alg.get_policy()
-    warmup = self.current_learning_iteration < CRITIC_WARMUP_ITERS
-    if warmup:
-      trainable = [p for p in actor.parameters() if p.requires_grad]
+    trainable = [p for p in actor.parameters() if p.requires_grad]
+    for p in trainable:
+      p.requires_grad_(False)
+    try:
+      return self._ppo_update()
+    finally:
       for p in trainable:
-        p.requires_grad_(False)
-      try:
-        out = self._ppo_update()
-      finally:
-        for p in trainable:
-          p.requires_grad_(True)
-    else:
-      out = self._ppo_update()
-    lr = min(self.alg.learning_rate, LEARNING_RATE if warmup else MAX_LEARNING_RATE)
-    self.alg.learning_rate = lr
-    for group in self.alg.optimizer.param_groups:
-      group["lr"] = lr
-    return out
+        p.requires_grad_(True)
