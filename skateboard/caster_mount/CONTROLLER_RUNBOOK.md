@@ -1,14 +1,15 @@
 # Caster mount on circle, v19 ride on square
 
-**Selected policy: corrected stock-startup nominal simulation PASS; prepared
-development case FAIL. Broader robustness and hardware remain unqualified.**
+**Selected policy: corrected stock-startup nominal simulation PASS on CPU and
+GPU; prepared development cases FAIL. Broader robustness and hardware remain
+unqualified.**
 Use [`skate_mount_caster_residual_v2_policy.json`](../policies/skate_mount_caster_residual_v2_policy.json),
 SHA-256 `176dd31ecd9d8c8211b3a9351dc18a3d7deae7c00c31cd690297f3da7e6fbbf2`.
 This is a standalone learned 69-input mount policy; it does not need the external
 encoder teacher used to generate training examples.
 
 The frozen JSON passed the corrected software-button simulation at **52 Hz
-policy inference and 520 Hz initialization targets/physics** in two nominal
+policy inference and 520 Hz initialization targets/physics** in two CPU nominal
 development cases: neutral walking prefix
 (seed 43), and a nonzero walking approach (seed 44). The approach case commanded
 0.1 m/s for 1 s, moved 11.06 cm, settled for 2 s, mounted, held continuously for
@@ -18,14 +19,21 @@ uses biased encoder positions consistently for activation, actor observations
 and target conversion. The separate earlier results used approximate 52 Hz
 startup targets and are retained only as historical evidence.
 
+Completed Sherlock job 54501596 repeated the nominal seed 44 approach on GPU and
+passed the full 43 s sequence: 3 s hold and 10 s riding, covering 2.155 m. Its
+prepared seed 43 case passed entry parking but failed during mounting with shell
+contact and tipping, stopping at 16.8269 s before hold or riding. The batch stopped
+at this development gate; no protected trials ran. See the
+[GPU qualification evidence](release_evidence/gpu_qualification.json).
+
 A prepared-condition CPU development case (seed 43) **failed during mounting**,
 despite passing the entry parking check. Its first shell contact occurred at
 17.3269 s, reference frame 315; it stopped at 20.9615 s with shell-contact,
 joint-limit and tipping failures. It did not reach hold or riding. See the
 [prepared failure evidence](release_evidence/prepared_development_failure.json).
-The two nominal passes remain valid, but broader robustness is unqualified;
-protected-seed and physical-robot qualification are still pending. These few
-development cases are not a measured success rate over placement or hardware
+The CPU and GPU nominal passes remain valid, but broader robustness is unqualified;
+protected-seed and physical-robot qualification have not been performed. These few
+development runs are not a measured success rate over placement or hardware
 variation. See [corrected nominal evidence](release_evidence/nominal_development.json)
 and the [reproduction README](README.md).
 

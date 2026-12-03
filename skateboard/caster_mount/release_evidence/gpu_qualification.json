@@ -1,0 +1,382 @@
+{
+  "schema": "caster_gpu_qualification_evidence_v1",
+  "job_id": "54501596",
+  "gpu": "NVIDIA A40",
+  "node": "sh03-17n09",
+  "device": "cuda:0",
+  "threads": 4,
+  "scope": "Fixed-candidate saved simulation evidence. Software controller button transcription with ideal IMU and rounded motor delay. No physical robot, ROS binary, or gamepad qualification.",
+  "candidate_sha256": "176dd31ecd9d8c8211b3a9351dc18a3d7deae7c00c31cd690297f3da7e6fbbf2",
+  "source_archive_sha256": "80c277253bc74396f869dfc51b4821ed2818c52590efe2a457ad071271099100",
+  "executed_source_sha256": {
+    "skateboard/caster_mount/controller_sequence.py": "71915695a54299ca93c113cd4e03136e5db73ad01788eb8f3161616e883955da",
+    "skateboard/caster_mount/controller_runtime.py": "6ba115fd18f8792cc5d358672b7312d5de494498554ed2c6f86d043bed6a7b43",
+    "skateboard/caster_mount/evaluate.py": "f25ff52847fc3292c23dfe269244719eb0bf8fd30502953f6119bcd511831147",
+    "skateboard/caster_mount/metrics.py": "322d2424a7b3fb31b6b9bfad53fd2d352ec3b946e4bdd714a2e0f254df2a0fc7",
+    "skateboard/caster_mount/evaluation_protocol.json": "4404e26a75dca433e75d38dc9cf834ec341a9e0115debece5c357b320180c7a1"
+  },
+  "input_sha256": {
+    "mount": "176dd31ecd9d8c8211b3a9351dc18a3d7deae7c00c31cd690297f3da7e6fbbf2",
+    "walk": "ecf3a4ab8ea392dccda64977faa29d813dadc0d6099ae3abff5f84cc57156712",
+    "ride": "d8e0d211a744dd1381434c07b41655f0a4525e6dfac7e3065a0da3b7e1d73f85"
+  },
+  "actor": "69-input frozen learned BC plus learned encoder residual; standalone exported policy, no runtime teacher or board-pose/contact actor inputs",
+  "evaluation_contract": {
+    "control_hz": 52,
+    "physics_hz": 520,
+    "initialization_target_hz": 520,
+    "walking_command_mps": 0.1,
+    "walking_command_seconds": 1,
+    "walk_settle_seconds": 2,
+    "board_start_extra_x_m": 0.1273,
+    "automatic_final_hold_seconds": 3,
+    "ride_policy": "v19",
+    "ride_command_mps": 0.2,
+    "ride_seconds": 10,
+    "actuator_delay_steps": 8,
+    "actuator_delay_seconds": 0.015384615384615385
+  },
+  "broader_prepared_qualification": false,
+  "protected_cases_completed": 0,
+  "protected_cases_planned": 16,
+  "protected_success_rate": null,
+  "prepared_44_executed": false,
+  "seed_comparison_limit": "CPU and CUDA random-number streams produce different prepared worlds even for the same seed number. CPU prepared43 and CUDA prepared43 are separate development draws, not exact-world replication.",
+  "transfer_integrity": {
+    "artifact_count": 21,
+    "all_sha256_match": true,
+    "artifact_manifest_sha256": "b48890ca10977c7ce11f2d641977299d08cd13e7f44f35591b71f1b8f31fce1e",
+    "local_transfer_receipt_sha256": "6361d6f283ca451111b7c3c214f948b009f90dfed09c411ebe06abb5b38c35f9"
+  },
+  "batch_summary_sha256": "1b90fc6f6a45da2426f29043f083c169d8379823b37d752b1d34cc7c4270e1ed",
+  "allocation_receipt_sha256": "4c006d081e2306ba99c16eed910e6841b5218744b83d408e0164a6178e0a0627",
+  "costs": {
+    "completed_case_wall_seconds": 193.41074823681265,
+    "completed_case_child_cpu_seconds": 174.775544,
+    "allocation_wrapper_wall_seconds": 195.18021547049284,
+    "control_steps": 3111,
+    "physics_steps": 31110,
+    "policy_inferences": 2591,
+    "gradient_updates": 0,
+    "slurm_accounting": {
+      "state": "FAILED",
+      "exit_code": "1:0",
+      "reason": "Expected physical development gate failure; no runtime traceback",
+      "elapsed_allocation_seconds": 203,
+      "total_cpu_seconds": 184.833,
+      "max_rss_kib": 7186272,
+      "requested_gpus": 1,
+      "requested_cpus": 4,
+      "requested_memory_gib": 24
+    },
+    "cost_scope": "Case process costs include startup/compilation; allocation wrapper wall is separate and is not added again. Slurm allocation accounting is a distinct enclosing measurement and is not added to case totals."
+  },
+  "cases": [
+    {
+      "name": "development_nominal_44",
+      "profile": "nominal",
+      "seed": 44,
+      "strict_pass": true,
+      "learned_goal_pass": true,
+      "approach_pass": true,
+      "walking_displacement_m": [
+        0.11056246608495712,
+        -0.00231290515512228,
+        -0.0024516135454177856
+      ],
+      "mount_entry_xy_error_m": [
+        -7.516066786840024e-05,
+        0.002644219180352042
+      ],
+      "mount_entry_relative_yaw_rad": 0.011535570705963671,
+      "hold_duration_s": 3.0,
+      "hold_terminal_ready_s": 2.999999999999994,
+      "ride_duration_s": 10.0,
+      "ride_travel_m": 2.1550700959633105,
+      "ride_speed_ratio": 1.0775349817485,
+      "ride_deck_contact_fraction": [
+        1.0,
+        0.9826923076923076
+      ],
+      "minimum_control_sample_joint_margin_rad": 0.01126396656036377,
+      "minimum_margin_joint_index": 10,
+      "minimum_margin_time_s": 17.442307692307693,
+      "torque_saturated_fraction": 0.00017889087656529517,
+      "physical_failure_flags": {
+        "joint_limit_ever": false,
+        "shell_collision_ever": false,
+        "tipped_ever": false,
+        "reset_ever": false,
+        "nonfinite_ever": false
+      },
+      "runtime_failure": null,
+      "physical_stop": null,
+      "first_events": {
+        "shell_collision": null,
+        "physics_joint_limit": null,
+        "robot_tilt": null,
+        "board_tilt": null,
+        "front_left_loaded_deck": {
+          "time_s": 15.211538461538462,
+          "motion_frame": 209,
+          "phase": "mount_active",
+          "deck_contacts": [
+            true,
+            false
+          ],
+          "ground_contacts": [
+            true,
+            true
+          ],
+          "robot_tilt_rad": [
+            0.1753050535917282,
+            -0.14780281484127045
+          ]
+        },
+        "back_left_loaded_deck": {
+          "time_s": 23.25,
+          "motion_frame": 611,
+          "phase": "mount_active",
+          "deck_contacts": [
+            true,
+            true
+          ],
+          "ground_contacts": [
+            true,
+            true
+          ],
+          "robot_tilt_rad": [
+            0.015512937679886818,
+            -0.01853240840137005
+          ]
+        }
+      },
+      "maximum_simultaneous_loaded_deck_feet": 2,
+      "hold_and_ride_status": "passed",
+      "initialization_ramps": [
+        {
+          "mode": "walk",
+          "status": "pass",
+          "updates": 1040,
+          "max_error_rad": 6.350187153891795e-08
+        },
+        {
+          "mode": "mount",
+          "status": "pass",
+          "updates": 1040,
+          "max_error_rad": 6.616688696947648e-08
+        },
+        {
+          "mode": "ride",
+          "status": "pass",
+          "updates": 1040,
+          "max_error_rad": 7.70275410122423e-08
+        }
+      ],
+      "observed_startup_and_coordinate_checks_pass": true,
+      "observed_initialization_updates": 3120,
+      "all_three_initializations_observed": true,
+      "coordinate_integrity": {
+        "biased_encoder_identity_max_error_rad": 0.0,
+        "physical_requested_target_equals_encoder_command_minus_bias_max_error_rad": 1.4901161193847656e-07,
+        "first_target_max_error_rad": 0.0,
+        "last_target_max_error_rad": 0.0,
+        "non_init_substep_target_variation_rad": 0.0,
+        "substep_timestamp_max_error_s": 7.105427357601002e-15
+      },
+      "encoder_bias_max_abs_rad": 0.0,
+      "runtime_teacher_samples": 0,
+      "criteria_recomputed_from_saved_arrays": true,
+      "rescore_metric_max_abs_error": {
+        "hold_duration_s": 0.0,
+        "hold_terminal_ready_s": 0.0,
+        "ride_duration_s": 0.0,
+        "ride_deck_contact_fraction": 0.0,
+        "ride_speed_ratio": 5.0176635735255104e-08,
+        "ride_travel_m": 0.0,
+        "torque_saturated_fraction": 0.0
+      },
+      "rescore_numeric_tolerance": 1e-06,
+      "rescore_note": "Numerical comparison tolerance for archived-array reduction only; physical acceptance criteria are unchanged.",
+      "costs": {
+        "wall_seconds": 140.83371569402516,
+        "child_cpu_seconds": 122.930433,
+        "control_steps": 2236,
+        "physics_steps": 22360,
+        "policy_inferences": 1924,
+        "returncode": 0
+      },
+      "artifacts_sha256": {
+        "report.json": "ae3cdd562cbd8a9a16af37a1ecfb0e81dd9565568d0c606f2a23df13f4e56323",
+        "trace.npz": "a124b94d1e40d4ddcf4311f1a13fd93da7c4f914e0ed260f055a874d81582629",
+        "model_fields.npz": "49283d5a80d5b7baa5dc1b854d25a467d40d282c10dc4b92291f62fc42266cee",
+        "template_model.mjb": "153ef3139f55ec79d5a564a8f69d48ef2e7ac60ddc3544e32cd42af34ba7f92a",
+        "process.json": "1800d293199cb0040486573088d0e66f1f1fa026ef9f69463c56087244e9e33d",
+        "worker.json": "fd672d1139f4c1640fb9be54362d156674f13dbb725e1a72ecd7220c6d08b2a8"
+      }
+    },
+    {
+      "name": "development_prepared_43",
+      "profile": "prepared",
+      "seed": 43,
+      "strict_pass": false,
+      "learned_goal_pass": false,
+      "approach_pass": true,
+      "walking_displacement_m": [
+        0.1012791246175766,
+        -0.007105499040335417,
+        -0.001993700861930847
+      ],
+      "mount_entry_xy_error_m": [
+        0.007069658527608488,
+        -0.0038752314090302886
+      ],
+      "mount_entry_relative_yaw_rad": -0.028394651041065533,
+      "hold_duration_s": 0.0,
+      "hold_terminal_ready_s": 0.0,
+      "ride_duration_s": 0.0,
+      "ride_travel_m": 0.0,
+      "ride_speed_ratio": 0.0,
+      "ride_deck_contact_fraction": [
+        0.0,
+        0.0
+      ],
+      "minimum_control_sample_joint_margin_rad": 0.09761819243431091,
+      "minimum_margin_joint_index": 10,
+      "minimum_margin_time_s": 15.846153846153847,
+      "torque_saturated_fraction": 0.00022857142857142857,
+      "physical_failure_flags": {
+        "joint_limit_ever": false,
+        "shell_collision_ever": true,
+        "tipped_ever": true,
+        "reset_ever": false,
+        "nonfinite_ever": false
+      },
+      "runtime_failure": null,
+      "physical_stop": {
+        "reason": "controller_safety_stop",
+        "time_s": 16.826923076923077,
+        "message": "Controller tilt/nonfinite stop at t=16.826923s",
+        "exception": "PhysicalSafetyStop"
+      },
+      "first_events": {
+        "shell_collision": {
+          "time_s": 14.807692307692308,
+          "motion_frame": 189,
+          "phase": "mount_active",
+          "deck_contacts": [
+            false,
+            false
+          ],
+          "ground_contacts": [
+            true,
+            true
+          ],
+          "robot_tilt_rad": [
+            0.18080852925777435,
+            -0.16465851664543152
+          ]
+        },
+        "physics_joint_limit": null,
+        "robot_tilt": {
+          "time_s": 16.192307692307693,
+          "motion_frame": 258,
+          "phase": "mount_active",
+          "deck_contacts": [
+            true,
+            false
+          ],
+          "ground_contacts": [
+            false,
+            true
+          ],
+          "robot_tilt_rad": [
+            0.04608180746436119,
+            -0.6041101813316345
+          ]
+        },
+        "board_tilt": null,
+        "front_left_loaded_deck": {
+          "time_s": 14.596153846153847,
+          "motion_frame": 178,
+          "phase": "mount_active",
+          "deck_contacts": [
+            true,
+            false
+          ],
+          "ground_contacts": [
+            true,
+            true
+          ],
+          "robot_tilt_rad": [
+            0.1744716912508011,
+            -0.15085086226463318
+          ]
+        },
+        "back_left_loaded_deck": null
+      },
+      "maximum_simultaneous_loaded_deck_feet": 1,
+      "hold_and_ride_status": "not_reached_after_mount_failure",
+      "initialization_ramps": [
+        {
+          "mode": "walk",
+          "status": "pass",
+          "updates": 1040,
+          "max_error_rad": 6.608091873694377e-08
+        },
+        {
+          "mode": "mount",
+          "status": "pass",
+          "updates": 1040,
+          "max_error_rad": 6.476273906041996e-08
+        },
+        {
+          "mode": "ride",
+          "status": "not_reached",
+          "updates": 0
+        }
+      ],
+      "observed_startup_and_coordinate_checks_pass": true,
+      "observed_initialization_updates": 2080,
+      "all_three_initializations_observed": false,
+      "coordinate_integrity": {
+        "biased_encoder_identity_max_error_rad": 0.0,
+        "physical_requested_target_equals_encoder_command_minus_bias_max_error_rad": 1.1920928955078125e-07,
+        "first_target_max_error_rad": 0.0,
+        "last_target_max_error_rad": 0.0,
+        "non_init_substep_target_variation_rad": 0.0,
+        "substep_timestamp_max_error_s": 3.552713678800501e-15
+      },
+      "encoder_bias_max_abs_rad": 0.008973665535449982,
+      "runtime_teacher_samples": 0,
+      "criteria_recomputed_from_saved_arrays": true,
+      "rescore_metric_max_abs_error": {
+        "hold_duration_s": 0.0,
+        "hold_terminal_ready_s": 0.0,
+        "ride_duration_s": 0.0,
+        "ride_deck_contact_fraction": 0.0,
+        "ride_speed_ratio": 0.0,
+        "ride_travel_m": 0.0,
+        "torque_saturated_fraction": 0.0
+      },
+      "rescore_numeric_tolerance": 1e-06,
+      "rescore_note": "Numerical comparison tolerance for archived-array reduction only; physical acceptance criteria are unchanged.",
+      "costs": {
+        "wall_seconds": 52.57703254278749,
+        "child_cpu_seconds": 51.845110999999996,
+        "control_steps": 875,
+        "physics_steps": 8750,
+        "policy_inferences": 667,
+        "returncode": 1
+      },
+      "artifacts_sha256": {
+        "report.json": "fa6af8ec16a2be23b44134a415a64a830956a3085959fa1a8b34ffedf754747c",
+        "trace.npz": "70a2dc86975277cb045a774b558ee28f44d9de688eb505a7df0286bf6bf85130",
+        "model_fields.npz": "6d175238b0306d84386d4772a684b4ffee4b9ea4e6a1b26d73761dabf3cf1d40",
+        "template_model.mjb": "153ef3139f55ec79d5a564a8f69d48ef2e7ac60ddc3544e32cd42af34ba7f92a",
+        "process.json": "edbe18dfa5c6f2f23d8106b97b8e6fb26934d5376f47ba1f098391b80c1343e9",
+        "worker.json": "1733e18025a27b84b9f346b69774f1bee54b829c161d8cb46ff79edcddb59d10"
+      }
+    }
+  ]
+}

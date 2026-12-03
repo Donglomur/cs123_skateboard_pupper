@@ -1,22 +1,32 @@
 # Caster-board mounting: candidate and reproducible evidence
 
 The included learned mount completes **walk → circle mount → final-frame hold →
-square v19 ride** in the corrected nominal controller simulation. Two development
-cases passed with stock-cadence 520 Hz initialization and 52 Hz policy inference:
+square v19 ride** in the corrected nominal controller simulation. Two CPU
+development cases passed with stock-cadence 520 Hz initialization and 52 Hz policy inference:
 seed 43 with a neutral walking prefix, and seed 44 with a measured 0.110571 m
 walking approach. Only seed 44 establishes the nonzero approach. Both held the
 final stance for 3 s and rode for 10 s, travelling about 2.156 m.
 No measured joint-limit crossing, shell collision, tipping, reset or
 nonfinite state occurred in either complete case.
 
-**Scope:** two nominal development cases using source-transcribed software
-buttons, with independent checks of startup target timing and encoder-coordinate
-conversion. The model uses ideal IMU readings and a fixed motor delay rounded to
-8/520 s. A prepared CPU development case (seed 43) passed the parking envelope
-but failed during mounting at 20.962 s, before hold or ride. Prepared-placement
-robustness and physical gamepad/ROS/robot execution remain unqualified. See the
-[prepared-case failure](release_evidence/prepared_development_failure.json); no
-robustness success rate is claimed. No real robot was actuated.
+Sherlock job 54501596 also passed the full nominal seed-44 sequence on an NVIDIA
+A40: a 0.110562 m approach, 3 s final hold and 10 s v19 ride covering 2.155070 m.
+It used the same policy and frozen controller source. This is a GPU repeat of the
+nominal seed-44 case, not a new seed or a robustness success-rate estimate. See
+the [completed GPU evidence](release_evidence/gpu_qualification.json).
+
+**Scope:** two CPU nominal passes plus one GPU nominal repeat using
+source-transcribed software buttons, with independent startup-target and
+encoder-coordinate checks. The model uses ideal IMU readings and a fixed motor
+delay rounded to 8/520 s. Prepared seed 43 passed the parking envelope but failed
+during mounting on both CPU and GPU, stopping at 20.962 s and 16.827 s respectively,
+before hold or ride. CPU and CUDA produce different randomized worlds for the
+same seed number; these are separate development draws. The GPU batch stopped
+at that failure, so prepared seed 44 and all 16 protected cases were not run.
+Prepared-placement robustness and physical gamepad/ROS/robot execution remain
+unqualified. See the [CPU failure](release_evidence/prepared_development_failure.json)
+and [GPU results](release_evidence/gpu_qualification.json). No robustness success
+rate is claimed, and no real robot was actuated.
 Earlier tests used a coarser initialization transcription; their unchanged
 [historical evidence](release_evidence/historical_approximate_init.json) remains
 separate. The corrected tests used the same selected policy bytes.
@@ -150,10 +160,13 @@ A final teacher-source pin correction then passed its five targeted tests,
 including acceptance of the actual teacher file and rejection of a changed gain.
 Ruff, Pyright and ty checks passed on the changed source. Sherlock job 54500189
 failed in the shell before ML execution because Bash rejected an empty array
-under `set -u`. The corrected launcher was submitted as job 54501596 with the same
-frozen source archive and policy. Neither launch establishes a broader
-qualification result here; see the
-[launcher failure receipt](release_evidence/qualification_launcher_failure.json).
+under `set -u`; its [failure receipt](release_evidence/qualification_launcher_failure.json)
+is retained. The corrected job 54501596 completed the nominal case and stopped
+after the prepared-case failure. Its Slurm `FAILED` / exit 1 reflects that physical
+development gate, with no runtime traceback. All 21 durable artifacts were
+downloaded and SHA256-verified. The [GPU receipt](release_evidence/gpu_qualification.json)
+records case costs and separate enclosing allocation accounting (203 s); the
+batch did no training updates and establishes no broader qualification.
 
 ## How this policy was trained
 

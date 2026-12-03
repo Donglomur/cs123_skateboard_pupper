@@ -6,6 +6,11 @@
       "sha256": "a0275bcd8f456f2b456ab71d41b0c06ffa104dd365eecd0dd689f89d43bd91e4"
     },
     {
+      "bytes": 13994,
+      "path": "skateboard/caster_mount/release_evidence/gpu_qualification.json",
+      "sha256": "6e8b484b218e2799f25a9768e05f014055bec103391eecbf96601282be0c119e"
+    },
+    {
       "bytes": 8814,
       "path": "skateboard/caster_mount/release_evidence/historical_approximate_init.json",
       "sha256": "0fd8dfcdc57e66c6d1226d7aafb49fd4426ae7c83e0a2abe86daa375f6bd673d"
@@ -108,7 +113,7 @@
     "evidence": "skateboard/caster_mount/release_evidence/nominal_development.json",
     "hash_scope": "Actual executed source for the two nominal physical cases; current source hashes and subsequent edits are recorded separately.",
     "independent_source_review": "no blocker",
-    "physical_qualification": "both selected nominal cases passed; physical robot untested",
+    "physical_qualification": "Two CPU nominal cases and one GPU nominal repeat passed using these executed hashes; prepared draws failed and physical robot remains untested.",
     "runtime_sha256": "6ba115fd18f8792cc5d358672b7312d5de494498554ed2c6f86d043bed6a7b43",
     "sequence_sha256": "71915695a54299ca93c113cd4e03136e5db73ad01788eb8f3161616e883955da",
     "substep_test_path": "tests/test_caster_controller_substeps.py",
@@ -121,19 +126,19 @@
       "sha256": "325a48c984f0f984f88f959666135f1e28ef3cbf916f1319a35a148530fc6838"
     },
     {
-      "bytes": 14113,
+      "bytes": 14602,
       "path": "skateboard/caster_mount/CONTROLLER_RUNBOOK.md",
-      "sha256": "54c6c10ff005acd976df2565552aad76699dbee5792e0c1ac5ee2e1b54ec0141"
+      "sha256": "12db3d9ca7b8c1938e454ac7629f755efaf5171cec85c1af9e5fca51df353ca1"
     },
     {
-      "bytes": 17061,
+      "bytes": 18058,
       "path": "skateboard/caster_mount/README.md",
-      "sha256": "d1062aa6892c18c82a3273984c29cea5d1a959eb6b996c97f1f2a04b7ce82675"
+      "sha256": "e035ab3b118493921f3185b3df286e1021668036cf4e647102455ccf9c9ee26c"
     },
     {
-      "bytes": 4841,
+      "bytes": 6358,
       "path": "skateboard/caster_mount/RUNBOOK_VALIDATION.json",
-      "sha256": "b4356218547d87ae2b8c48c53eae42d6e88f7ebd31d68399057175c7bd776357"
+      "sha256": "dda9c382565bda4686bff937601a3d28e3cb817c7e94d5adf0a3ccbfac8d551c"
     },
     {
       "bytes": 3589,
@@ -227,10 +232,17 @@
     "stock_controller_performance_qualification": false,
     "tested_original_native_checkpoint_sha256": "7fd6ff02b67d4170fef3309b0146b51bb2f07fb4fb56c63d8c63a57a7cea11fa"
   },
-  "provenance_scope": "Nominal physical evidence uses original corrected stock520 initialization/52Hz policy source. Current format/type/source changes are linked separately. Earlier approximate-init evidence remains unchanged under its historical filename.",
+  "provenance_scope": "Nominal CPU/GPU physical evidence uses original corrected stock520 initialization/52Hz policy source. Current format/type/source changes are linked separately. Earlier approximate-init evidence and failed prepared cases remain preserved.",
   "qualification": {
+    "cpu_nominal_cases_passed": 2,
     "exact_stock_cadence_qualified": true,
-    "exact_stock_cadence_status": "passed two nominal source-transcribed simulation cases with independent startup/coordinate audits",
+    "exact_stock_cadence_status": "Passed two CPU nominal source-transcribed simulation cases and one GPU repeat of nominal44, with independent startup/coordinate audits.",
+    "gpu_batch_broader_qualification": false,
+    "gpu_evidence": "skateboard/caster_mount/release_evidence/gpu_qualification.json",
+    "gpu_nominal_cases_passed": 1,
+    "gpu_nominal_repeat_seed": 44,
+    "gpu_prepared_44_executed": false,
+    "gpu_protected_cases_completed": 0,
     "hardware": "not tested",
     "hardware_ready": false,
     "historical_approximate_init_cases_passed": 2,
@@ -240,22 +252,29 @@
       "neutral_prefix": 43,
       "nonzero_approach": 44
     },
-    "nominal_cases_passed": 2,
+    "nominal_cases_passed": 3,
     "nominal_seeds": {
       "neutral_prefix": 43,
       "nonzero_approach": 44
     },
-    "nonzero_approach_cases_passed": 1,
+    "nonzero_approach_cases_passed": 2,
+    "nonzero_approach_unique_seed_numbers": [
+      44
+    ],
     "physical_gamepad_or_ROS_binary_execution": "not tested",
     "physics_hz": 520,
     "policy_hz": 52,
+    "prepared_backend_comparison": "CPU and CUDA random streams produce different prepared worlds even for the same seed number; these are separate development draws, not exact-world replication.",
     "prepared_development_cases_passed": 0,
-    "prepared_development_cases_tested": 1,
+    "prepared_development_cases_tested": 2,
     "prepared_development_failure_evidence": "skateboard/caster_mount/release_evidence/prepared_development_failure.json",
-    "prepared_robustness": "Not qualified: one prepared CPU development case failed during mounting after passing the parking envelope.",
+    "prepared_development_unique_seed_numbers": [
+      43
+    ],
+    "prepared_robustness": "Not qualified: CPU and CUDA prepared43 development draws passed parking but failed during mounting before hold or ride.",
     "prepared_success_rate_claimed": false,
     "protected_seeds_claimed": [],
-    "qualification_scope": "Nominal simulation only; ideal IMU, zero nominal encoder bias and rounded fixed motor delay. No actual gamepad or ROS binary execution.",
+    "qualification_scope": "Aligned nominal simulation only; ideal IMU, zero nominal encoder bias and rounded fixed motor delay. Prepared development failures retained; no actual gamepad or ROS binary execution.",
     "stock_init_target_update_hz": 520
   },
   "selected_policy": {
@@ -286,12 +305,39 @@
   "separate_qualification_submission": {
     "GPU_constraint": "GPU_SKU:A40|GPU_SKU:A100_PCIE|GPU_SKU:A100_SXM4",
     "actual_entry_sha256": "3d5ff91b6590e77d09cd3a46e6ada74e490e600be1c5260131fea147a1ab1dc9",
+    "actual_gpu": "NVIDIA A40",
     "archived_helper_sha256": "55be887feb0e58c360d89f31e21a51d623ed5b3728e77f9d33c4335252313459",
     "archived_pipeline_sha256": "c4e7cca195f7fea88ea09ddd8a76b331ddf1b5e4acc73caeac995759fa66c891",
-    "completed_results_included": false,
+    "batch_summary_sha256": "1b90fc6f6a45da2426f29043f083c169d8379823b37d752b1d34cc7c4270e1ed",
+    "broader_prepared_qualification": false,
+    "completed_cases": 2,
+    "completed_results_included": true,
+    "costs": {
+      "allocation_wrapper_wall_seconds": 195.18021547049284,
+      "completed_case_child_cpu_seconds": 174.775544,
+      "completed_case_wall_seconds": 193.41074823681265,
+      "control_steps": 3111,
+      "cost_scope": "Case process costs include startup/compilation; allocation wrapper wall is separate and is not added again. Slurm allocation accounting is a distinct enclosing measurement and is not added to case totals.",
+      "gradient_updates": 0,
+      "physics_steps": 31110,
+      "policy_inferences": 2591,
+      "slurm_accounting": {
+        "elapsed_allocation_seconds": 203,
+        "exit_code": "1:0",
+        "max_rss_kib": 7186272,
+        "reason": "Expected physical development gate failure; no runtime traceback",
+        "requested_cpus": 4,
+        "requested_gpus": 1,
+        "requested_memory_gib": 24,
+        "state": "FAILED",
+        "total_cpu_seconds": 184.833
+      }
+    },
+    "exit_code": "1:0",
     "job_id": 54501596,
     "latest_reported_requested_partition": "owners",
-    "partition_change": "Root narrowed the same pending job to owners after checking that all requested A40/A100 SKUs were in owners; no duplicate job and no GPU result.",
+    "outcome": "Nominal44 full sequence passed; prepared43 passed parking but failed physical mounting; batch stopped at the development gate before protected cases.",
+    "partition_change": "Root narrowed the same pending job to owners after checking that all requested A40/A100 SKUs were in owners; no duplicate job.",
     "prior_attempt": {
       "CPU_seconds": 0.852,
       "NN_samples": 0,
@@ -302,7 +348,8 @@
       "run_name": "qual-residual-v2-stock520-v1",
       "status": "FAILED before ML"
     },
-    "record": "Replacement submitted by root after proven launcher fix; live status and qualification outcome are not asserted by this package.",
+    "protected_cases_completed": 0,
+    "record": "skateboard/caster_mount/release_evidence/gpu_qualification.json",
     "resources": {
       "CPUs": 4,
       "GPUs": 1,
@@ -310,8 +357,15 @@
       "wall_minutes": 30
     },
     "run_name": "qual-residual-v2-stock520-v2",
+    "slurm_state": "FAILED",
     "source_archive_sha256": "80c277253bc74396f869dfc51b4821ed2818c52590efe2a457ad071271099100",
-    "submitted_partitions": "gpu,owners"
+    "submitted_partitions": "gpu,owners",
+    "transfer_integrity": {
+      "all_sha256_match": true,
+      "artifact_count": 21,
+      "artifact_manifest_sha256": "b48890ca10977c7ce11f2d641977299d08cd13e7f44f35591b71f1b8f31fce1e",
+      "local_transfer_receipt_sha256": "6361d6f283ca451111b7c3c214f948b009f90dfed09c411ebe06abb5b38c35f9"
+    }
   },
   "source_files": [
     {
@@ -542,7 +596,7 @@
   ],
   "source_revision_provenance": "skateboard/caster_mount/release_evidence/source_revision_provenance.json",
   "source_snapshot_status": "Current reviewable source integrates c492fb3 plus recorded format/type/compatibility changes; physical receipts retain original executed hashes. No subsequent physical rerun is claimed.",
-  "status": "Reviewable nominal-simulation candidate; one prepared development case failed, broader robustness unqualified and hardware untested; not published.",
+  "status": "Draft PR candidate: aligned nominal sequence confirmed on CPU and GPU; prepared development failed on both backends, broader robustness unqualified and hardware untested.",
   "training_inputs": {
     "ML_input_files_preserved_byte_exact": 5,
     "archive": "skateboard/caster_mount/release_inputs/training_inputs_v2.tar.gz",

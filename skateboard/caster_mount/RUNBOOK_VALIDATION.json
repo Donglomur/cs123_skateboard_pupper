@@ -11,10 +11,10 @@
   "stock_archive_sha256": "652b2f38668a223409d3ba0bb4e0192b92ed854b839bbbcd6cb1c278acf98b73",
   "checked_mount_repository_path": "skateboard/policies/skate_mount_caster_residual_v2_policy.json",
   "checked_mount_sha256": "176dd31ecd9d8c8211b3a9351dc18a3d7deae7c00c31cd690297f3da7e6fbbf2",
-  "checked_mount_status": "selected standalone residual v2; corrected stock520 startup nominal simulation PASS in two development cases including one nonzero approach; one prepared CPU development case FAIL; broader robustness and hardware unqualified",
+  "checked_mount_status": "selected standalone residual v2; corrected stock520 nominal simulation PASS in two CPU cases and a GPU repeat of the seed44 approach; CPU and GPU prepared43 cases FAIL; broader robustness and hardware unqualified",
   "v19_sha256": "d8e0d211a744dd1381434c07b41655f0a4525e6dfac7e3065a0da3b7e1d73f85",
   "walk_sha256": "ecf3a4ab8ea392dccda64977faa29d813dadc0d6099ae3abff5f84cc57156712",
-  "runbook_sha256": "54c6c10ff005acd976df2565552aad76699dbee5792e0c1ac5ee2e1b54ec0141",
+  "runbook_sha256": "12db3d9ca7b8c1938e454ac7629f755efaf5171cec85c1af9e5fca51df353ca1",
   "checks": {
     "stock_mount_validator": {
       "exit_code": 0,
@@ -57,7 +57,7 @@
   "wall_seconds": 0.8362747920036782,
   "process_tree_cpu_seconds": 0.45292,
   "temporary_stock_and_destination_removed": true,
-  "qualification_scope_note": "Unchanged policy bytes retain original stock validator/installer dry-run results; no repeat validator or installer was run for this annotation. Corrected v2 simulation passes two nominal development cases, including one approach. One prepared CPU development case failed during mounting despite passing entry parking, with shell-contact/joint-limit/tipping failures and no hold or ride. Broader robustness is unqualified; protected-seed and hardware qualification remain pending.",
+  "qualification_scope_note": "Unchanged policy bytes retain original stock validator/installer dry-run results; no repeat validator or installer was run for this annotation. Corrected v2 simulation passes two CPU nominal cases and the GPU nominal44 approach. Prepared43 cases fail during mounting on CPU and GPU despite passing entry parking, before hold or ride. GPU batch54501596 completed at the failed development gate with zero protected trials; overall qualification false. No hardware qualification.",
   "nominal_simulation_scope": {
     "residual_v2_stock520_controller_cpu_s43": {
       "report_sha256": "75c70cb63f78ef624bd6d616005002a456623a5c3cd65794fa804e6ad09e6e97",
@@ -78,7 +78,7 @@
       "policy_inference_hz": 52
     }
   },
-  "previous_scope_annotation_sha256": "cf1d6a73e22204760d73286e1586afb359f878d5d94de51702a061da214f0cb6",
+  "previous_scope_annotation_sha256": "b4356218547d87ae2b8c48c53eae42d6e88f7ebd31d68399057175c7bd776357",
   "same_bytes_validation_repeated": false,
   "prepared_development_failure": {
     "evidence": "release_evidence/prepared_development_failure.json",
@@ -93,5 +93,47 @@
     "hold_reached": false,
     "ride_reached": false,
     "scope": "One prepared development failure; no success-rate claim"
+  },
+  "gpu_qualification_scope": {
+    "evidence": "release_evidence/gpu_qualification.json",
+    "job_id": "54501596",
+    "summary_sha256": "1b90fc6f6a45da2426f29043f083c169d8379823b37d752b1d34cc7c4270e1ed",
+    "local_transfer_verification_sha256": "6361d6f283ca451111b7c3c214f948b009f90dfed09c411ebe06abb5b38c35f9",
+    "verified_transfer_files": 21,
+    "cases": {
+      "development_nominal_44": {
+        "report_sha256": "ae3cdd562cbd8a9a16af37a1ecfb0e81dd9565568d0c606f2a23df13f4e56323",
+        "pass": true,
+        "learned_goal_pass": true,
+        "approach_pass": true,
+        "seed": 44,
+        "profile": "nominal",
+        "duration_s": 43.0,
+        "hold_duration_s": 3.0,
+        "ride_duration_s": 10.0,
+        "failure_reasons": []
+      },
+      "development_prepared_43": {
+        "report_sha256": "fa6af8ec16a2be23b44134a415a64a830956a3085959fa1a8b34ffedf754747c",
+        "pass": false,
+        "learned_goal_pass": false,
+        "approach_pass": true,
+        "seed": 43,
+        "profile": "prepared",
+        "duration_s": 16.826923076923077,
+        "hold_duration_s": 0.0,
+        "ride_duration_s": 0.0,
+        "failure_reasons": [
+          "shell_collision",
+          "tipped",
+          "hold_duration_or_terminal_readiness",
+          "ride_duration_contact_or_speed",
+          "controller_safety_stop"
+        ]
+      }
+    },
+    "protected_trials_run": 0,
+    "qualified": false,
+    "scope": "One GPU nominal approach pass and one GPU prepared failure, not a success-rate estimate"
   }
 }
