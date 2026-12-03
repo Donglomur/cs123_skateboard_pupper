@@ -1,0 +1,60 @@
+{
+  "scope": "27 changed Python paths; existing local checkers; source-only, no NN/physics/SSH",
+  "head": "c492fb3858d2edc1ded86de2ce8709688b6ec6da",
+  "before": {
+    "pyright_errors": 110,
+    "ty_changed_src_tests_diagnostics": 30
+  },
+  "after": {
+    "pyright_errors": 0,
+    "pyright_warnings": 0,
+    "ty": "pass",
+    "ruff": "pass",
+    "ruff_format": "27 files already formatted"
+  },
+  "type_edit_paths": [
+    "skateboard/caster_mount/bootstrap.py",
+    "skateboard/caster_mount/controller_sequence.py",
+    "skateboard/caster_mount/distill.py",
+    "skateboard/caster_mount/evaluate.py",
+    "skateboard/caster_mount/limit_teacher.py",
+    "skateboard/caster_mount/metrics.py",
+    "skateboard/caster_mount/prepared_entry.py",
+    "skateboard/caster_mount/qualification_batch.py",
+    "skateboard/caster_mount/residual_distill.py",
+    "skateboard/caster_mount/train.py",
+    "src/mjlab/tasks/tracking/config/pupper/native_actor.py",
+    "src/mjlab/tasks/tracking/config/pupper/export_trick.py",
+    "tests/test_caster_controller_runtime.py",
+    "tests/test_caster_controller_substeps.py",
+    "tests/test_caster_prepared_entry.py",
+    "tests/test_caster_training_pipeline.py",
+    "tests/test_pupper_trick_native_actor.py"
+  ],
+  "notes": [
+    "Type casts/annotations narrow configured motion/action/runner classes and dynamic NN module buffers; heterogeneous mapping locals are annotated.",
+    "Bound method inference decorators preserved using dynamic attribute assignment.",
+    "Validation now projects legacy actor.* keys for model_state_dict checkpoints consistently with existing runner migration; actual loader unchanged.",
+    "Test doubles now carry explicit casts and optional state assertions; no behavior assertions removed.",
+    "All changes are unstaged; parent owns execution tests, release hashes and publication."
+  ],
+  "sha256_after": {
+    "skateboard/caster_mount/bootstrap.py": "3306de199c1a70cfa9c792d510558d42e5d4bdb72c2d3abe7c5f984b481ab72f",
+    "skateboard/caster_mount/controller_sequence.py": "f1a8524633b764a6b3618d40b68e195e5ee949a513f3609ac009fa27653467ac",
+    "skateboard/caster_mount/distill.py": "f0bc4c77d5a0849031b82a1edb07faf85927a4a1c314f0e268e517d64cc97319",
+    "skateboard/caster_mount/evaluate.py": "47000785f927b86aebf5bfa1b4f3dd14b390703153c1d4c252980d33f7270669",
+    "skateboard/caster_mount/limit_teacher.py": "887c2c46b3cca9fab07013729f90121fb8f6462661e83574f984e90fdb52acf9",
+    "skateboard/caster_mount/metrics.py": "61ce8c39f4e5b57cfb20f2a73476cc99fb00d127429ae9c51c1e7d68401b0464",
+    "skateboard/caster_mount/prepared_entry.py": "46fae5d42523153dff63b738f3c6de9659222e9a68b9e34f954131aba25280a2",
+    "skateboard/caster_mount/qualification_batch.py": "24c394754b9bb6dee68deb60272a91cbbb55a471ffc1dd5205f66d5dacce45ba",
+    "skateboard/caster_mount/residual_distill.py": "29cb9383f5bfe5605ff7b1e8b168d0e7e9898493cad1584393ce0862c57b2c1e",
+    "skateboard/caster_mount/train.py": "2a527f3eac1b8d8195c595c63ac79fa83e6b16c23be908e5811cf300269c8295",
+    "src/mjlab/tasks/tracking/config/pupper/native_actor.py": "fda4f5432b734d2bf9c436e8c2dc3d2059edfd06e840bf9cb9cf28a91d9828c9",
+    "src/mjlab/tasks/tracking/config/pupper/export_trick.py": "8cbbbc1dcee512e85ca55c5d8923bbbcfaf808cd924b4c5ae52abcb7ab1394f0",
+    "tests/test_caster_controller_runtime.py": "edf3f3a7aa65eb823711a41db5edcda1b3662a26306b8d9dd011bcd17a3eed9a",
+    "tests/test_caster_controller_substeps.py": "e159de6f302aafa67a5b62e7d88436cf4365a075b2fde2a36133c16887dd581b",
+    "tests/test_caster_prepared_entry.py": "29ebdb18e1de34dc73589981a17f556ac7a91fad2f9d292330527d9b5cd325cf",
+    "tests/test_caster_training_pipeline.py": "bd1890ec315d5803542f84473654ac5d9cc4c7a857d9102672e0e8d19ac669ad",
+    "tests/test_pupper_trick_native_actor.py": "a6665763ed29da93d45c62eecf4bf2780f6894205137dedcc74cf6b7b29a40fb"
+  }
+}

@@ -1,0 +1,562 @@
+{
+  "artifacts": [
+    {
+      "bytes": 16115,
+      "path": "skateboard/caster_mount/release_evidence/format_provenance.json",
+      "sha256": "a0275bcd8f456f2b456ab71d41b0c06ffa104dd365eecd0dd689f89d43bd91e4"
+    },
+    {
+      "bytes": 8814,
+      "path": "skateboard/caster_mount/release_evidence/historical_approximate_init.json",
+      "sha256": "0fd8dfcdc57e66c6d1226d7aafb49fd4426ae7c83e0a2abe86daa375f6bd673d"
+    },
+    {
+      "bytes": 3860,
+      "path": "skateboard/caster_mount/release_evidence/introduced_type_fixes.json",
+      "sha256": "a15b69e9bcd3119c976e0be81e46928d1f0c794567852b8eeac12c9eb51885d7"
+    },
+    {
+      "bytes": 4976,
+      "path": "skateboard/caster_mount/release_evidence/native_export_cli.json",
+      "sha256": "1beea728931710564e7ac95f16ac8fd9b740b96a0641ca1a4524bb32cd30b008"
+    },
+    {
+      "bytes": 4160,
+      "path": "skateboard/caster_mount/release_evidence/negative_results.json",
+      "sha256": "cdd7ebf626d70eab307ae6aa8e7e1d7c85a23323b42df58a52c1f802885630ef"
+    },
+    {
+      "bytes": 11916,
+      "path": "skateboard/caster_mount/release_evidence/nominal_development.json",
+      "sha256": "1cce77e532cd0625dc59fd85a816ffa48f32b61de32d4e3fc1661cd5dbd3d9af"
+    },
+    {
+      "bytes": 2639,
+      "path": "skateboard/caster_mount/release_evidence/prepared_development_failure.json",
+      "sha256": "774ff01d68bcc9e54896248401ca215ee3fbaed21c5e008b4b878ab140ab9f32"
+    },
+    {
+      "bytes": 941,
+      "path": "skateboard/caster_mount/release_evidence/qualification_launcher_failure.json",
+      "sha256": "7fc711a9a8632fcbeba424a692893efc789efc3126b946b31a9f112c7b480ccd"
+    },
+    {
+      "bytes": 7992,
+      "path": "skateboard/caster_mount/release_evidence/residual_training.json",
+      "sha256": "d03284196548b82174edcd1d04dd41e2f6ffee78c8aad128b24f6dbd3a20d829"
+    },
+    {
+      "bytes": 4383,
+      "path": "skateboard/caster_mount/release_evidence/source_revision_provenance.json",
+      "sha256": "e97acdb94d27f1728d027cfe483dae8d32e9340d22e5304fd984978cee206990"
+    },
+    {
+      "bytes": 2176,
+      "path": "skateboard/caster_mount/release_evidence/stock520_approach_startup_audit.json",
+      "sha256": "d07f4514fcf57792755493f1b27c4ef86db9d2a40b6d40b00a25efac8a2f6286"
+    },
+    {
+      "bytes": 2177,
+      "path": "skateboard/caster_mount/release_evidence/stock520_neutral_startup_audit.json",
+      "sha256": "6e94608e0de70ae2e0b4bf310639027cff1962a1e03206048935b3e560c453ff"
+    },
+    {
+      "bytes": 10874,
+      "path": "skateboard/caster_mount/release_inputs/portability.json",
+      "sha256": "cfb7febe91f1fed5c442615ee338e49e91c22d130717445d08298cbcf2432651"
+    },
+    {
+      "bytes": 1487704,
+      "path": "skateboard/caster_mount/release_inputs/residual_v2_model_0.pt",
+      "sha256": "aa0fbf5fad6d8c39791bdc4ff4032382786ae98cc76ffd8be8675ebff25b7872"
+    },
+    {
+      "bytes": 4558,
+      "path": "skateboard/caster_mount/release_inputs/training_inputs_v2.manifest.json",
+      "sha256": "fa9540b42856ef56f29925a7ff0183156532331f8cb2662e33a156e7b2f25e59"
+    },
+    {
+      "bytes": 3901432,
+      "path": "skateboard/caster_mount/release_inputs/training_inputs_v2.tar.gz",
+      "sha256": "2f54b88a77a68a644c3bd1816547d02df9522bc722d1f610d9c815a45c214987"
+    },
+    {
+      "bytes": 1009,
+      "path": "skateboard/caster_mount/release_inputs/verification.json",
+      "sha256": "2f60d9e21cdf50b0becdaf0ff45a74bdab29b6fb0e4ad753feff901305bffb7b"
+    },
+    {
+      "bytes": 3844294,
+      "path": "skateboard/policies/skate_mount_caster_residual_v2_policy.json",
+      "sha256": "176dd31ecd9d8c8211b3a9351dc18a3d7deae7c00c31cd690297f3da7e6fbbf2"
+    },
+    {
+      "bytes": 6564674,
+      "path": "skateboard/policies/split_caster1_steer_v19_max0.3_policy.json",
+      "sha256": "d8e0d211a744dd1381434c07b41655f0a4525e6dfac7e3065a0da3b7e1d73f85"
+    },
+    {
+      "bytes": 618812,
+      "path": "src/mjlab/tasks/tracking/config/pupper/tricks/skate_mount.npz",
+      "sha256": "77ff9aa2d128295c94914167ab014f9cb0a18bd92b2d11a7d0e2f42ab7d74855"
+    }
+  ],
+  "contract": "caster_mount_residual_v2_release_manifest_v1",
+  "corrected_controller_source": {
+    "contract_sha256": "35e352df3f59035cdf66b144cdb9cf41d88aba15726f93c5a6746a2a40b9fe06",
+    "controller_owner_unit_test_result": "53 passed; no physics",
+    "evidence": "skateboard/caster_mount/release_evidence/nominal_development.json",
+    "hash_scope": "Actual executed source for the two nominal physical cases; current source hashes and subsequent edits are recorded separately.",
+    "independent_source_review": "no blocker",
+    "physical_qualification": "both selected nominal cases passed; physical robot untested",
+    "runtime_sha256": "6ba115fd18f8792cc5d358672b7312d5de494498554ed2c6f86d043bed6a7b43",
+    "sequence_sha256": "71915695a54299ca93c113cd4e03136e5db73ad01788eb8f3161616e883955da",
+    "substep_test_path": "tests/test_caster_controller_substeps.py",
+    "substep_test_sha256": "6944b87db8bf364e7316077a46f9856a0427f5407fae64712614b48a2d255c56"
+  },
+  "documentation_and_protocols": [
+    {
+      "bytes": 164,
+      "path": ".gitattributes",
+      "sha256": "325a48c984f0f984f88f959666135f1e28ef3cbf916f1319a35a148530fc6838"
+    },
+    {
+      "bytes": 14113,
+      "path": "skateboard/caster_mount/CONTROLLER_RUNBOOK.md",
+      "sha256": "54c6c10ff005acd976df2565552aad76699dbee5792e0c1ac5ee2e1b54ec0141"
+    },
+    {
+      "bytes": 17061,
+      "path": "skateboard/caster_mount/README.md",
+      "sha256": "d1062aa6892c18c82a3273984c29cea5d1a959eb6b996c97f1f2a04b7ce82675"
+    },
+    {
+      "bytes": 4841,
+      "path": "skateboard/caster_mount/RUNBOOK_VALIDATION.json",
+      "sha256": "b4356218547d87ae2b8c48c53eae42d6e88f7ebd31d68399057175c7bd776357"
+    },
+    {
+      "bytes": 3589,
+      "path": "skateboard/caster_mount/controller_contract.json",
+      "sha256": "35e352df3f59035cdf66b144cdb9cf41d88aba15726f93c5a6746a2a40b9fe06"
+    },
+    {
+      "bytes": 3486,
+      "path": "skateboard/caster_mount/evaluation_protocol.json",
+      "sha256": "4404e26a75dca433e75d38dc9cf834ec341a9e0115debece5c357b320180c7a1"
+    }
+  ],
+  "excluded_from_release_inventory": [
+    "skateboard/caster_mount/PLAN.md",
+    "skateboard/caster_mount/ledger.jsonl",
+    "skateboard/caster_mount/plan_archive/",
+    "full controller traces and simulator model dumps",
+    "videos and images",
+    "external walking policy and stock validator files"
+  ],
+  "external_dependency": {
+    "commit": "70df56dd47e98195b7d51fe7ff7194a2581b0e0d",
+    "files": {
+      "download_policy.py": "f69f3f82a93bb672282fc7012165b188fad188cc730ab4fe4f9741c5a9fce164",
+      "policies/default_policy.json": "ecf3a4ab8ea392dccda64977faa29d813dadc0d6099ae3abff5f84cc57156712"
+    },
+    "redistributed": false,
+    "repository": "https://github.com/cs123-stanford/pupper_gait_deploy.git"
+  },
+  "external_visual_evidence": {
+    "artifact": "residual_v2_stock520_approach_cpu_s44/preview.mp4",
+    "bytes": 2416058,
+    "included_in_git": false,
+    "scope": "render of saved corrected nominal seed44 trace; no new physics or inference",
+    "sha256": "abc4df2730e95089cca4704567d04191ce115769c5293bb74986a0643c73006a",
+    "source_report_sha256": "ad123119746bb31b5dc3ceaf4f40203520ea1107b55f23561f469b004cabcfce",
+    "source_trace_sha256": "1bb96e3270f68c20133daa6b38e5c1b0866d023e471a19a7fbce15292b2ed646"
+  },
+  "focused_test_results": {
+    "additional_test_execution_by_packaging": false,
+    "final_source_guard_follow_up": {
+      "meaningful_gate_checks": "Actual teacher file accepted; changed correction gain rejected.",
+      "new_NN_or_physics": 0,
+      "passed": 5,
+      "pytest_seconds": 0.12,
+      "ruff": "passed",
+      "source": "source owner execution receipt"
+    },
+    "integrated_final_suite": {
+      "CPU_seconds": 17.78,
+      "log_name": "integrated_c492fb3_final_focused_tests.log",
+      "log_sha256": "8d5716f50e372b2c9ce2a2e3c82e32443cfabc725c0e2b6430088c7169895a75",
+      "pytest_seconds": 15.33,
+      "source": "root execution receipt",
+      "stage": "After typing and launcher fixes; before final exact-teacher-source guard follow-up.",
+      "total_passed": 160,
+      "wall_seconds": 20.58
+    },
+    "integrated_pre_typing_result": {
+      "pytest_seconds": 18.47,
+      "total_passed": 156
+    },
+    "original_source_result": {
+      "core_passed": 130,
+      "qualification_pipeline_passed": 19,
+      "total_passed": 149
+    },
+    "scope": "Focused source/unit/integration checks; not a robustness success-rate estimate.",
+    "static_checks": {
+      "follow_up": "Ruff passed on the final source-guard delta.",
+      "pyright_errors": 0,
+      "pyright_warnings": 0,
+      "python_paths_checked": 27,
+      "receipt": "skateboard/caster_mount/release_evidence/introduced_type_fixes.json",
+      "ruff": "passed",
+      "ruff_format": "passed",
+      "ty": "passed"
+    }
+  },
+  "integrated_upstream_commit": "c492fb3858d2edc1ded86de2ce8709688b6ec6da",
+  "manifest_self_hash_omitted": true,
+  "native_reexport": {
+    "compact_JSON_sha256": "b0fb45a7d91b18947072053cca85371f55a3a33a790b85fc3a1943803a137b0f",
+    "metadata_only_provenance": "skateboard/caster_mount/release_inputs/portability.json",
+    "parsed_release_JSON_exactly_equal": true,
+    "public_copy_verified_by": "exact comparison of all25 tensors and every non-path native value; no new inference or physics",
+    "public_native_checkpoint_sha256": "aa0fbf5fad6d8c39791bdc4ff4032382786ae98cc76ffd8be8675ebff25b7872",
+    "record": "skateboard/caster_mount/release_evidence/native_export_cli.json",
+    "semantic_canonical_sha256": "3ab6ba5c2873b7bac4c3a3a90da202c86cb70c5ee22b94a4e57f3a40f4461e8b",
+    "status": "passed actual CLI compatibility/parity check",
+    "stock_controller_performance_qualification": false,
+    "tested_original_native_checkpoint_sha256": "7fd6ff02b67d4170fef3309b0146b51bb2f07fb4fb56c63d8c63a57a7cea11fa"
+  },
+  "provenance_scope": "Nominal physical evidence uses original corrected stock520 initialization/52Hz policy source. Current format/type/source changes are linked separately. Earlier approximate-init evidence remains unchanged under its historical filename.",
+  "qualification": {
+    "exact_stock_cadence_qualified": true,
+    "exact_stock_cadence_status": "passed two nominal source-transcribed simulation cases with independent startup/coordinate audits",
+    "hardware": "not tested",
+    "hardware_ready": false,
+    "historical_approximate_init_cases_passed": 2,
+    "historical_init_target_update_hz": 52,
+    "historical_nonzero_approach_cases_passed": 1,
+    "historical_seeds": {
+      "neutral_prefix": 43,
+      "nonzero_approach": 44
+    },
+    "nominal_cases_passed": 2,
+    "nominal_seeds": {
+      "neutral_prefix": 43,
+      "nonzero_approach": 44
+    },
+    "nonzero_approach_cases_passed": 1,
+    "physical_gamepad_or_ROS_binary_execution": "not tested",
+    "physics_hz": 520,
+    "policy_hz": 52,
+    "prepared_development_cases_passed": 0,
+    "prepared_development_cases_tested": 1,
+    "prepared_development_failure_evidence": "skateboard/caster_mount/release_evidence/prepared_development_failure.json",
+    "prepared_robustness": "Not qualified: one prepared CPU development case failed during mounting after passing the parking envelope.",
+    "prepared_success_rate_claimed": false,
+    "protected_seeds_claimed": [],
+    "qualification_scope": "Nominal simulation only; ideal IMU, zero nominal encoder bias and rounded fixed motor delay. No actual gamepad or ROS binary execution.",
+    "stock_init_target_update_hz": 520
+  },
+  "selected_policy": {
+    "action_scale": 0.75,
+    "activation": "elu",
+    "hidden_dims": [
+      320,
+      192,
+      192
+    ],
+    "history": 1,
+    "input_size": 69,
+    "kd": 0.25,
+    "kp": 5.5,
+    "native_checkpoint": "skateboard/caster_mount/release_inputs/residual_v2_model_0.pt",
+    "native_checkpoint_sha256": "aa0fbf5fad6d8c39791bdc4ff4032382786ae98cc76ffd8be8675ebff25b7872",
+    "native_metadata_only_equivalence": "skateboard/caster_mount/release_inputs/portability.json",
+    "output_size": 12,
+    "path": "skateboard/policies/skate_mount_caster_residual_v2_policy.json",
+    "reverse_curriculum_success_claimed": false,
+    "runtime_board_or_contact_observations": false,
+    "runtime_external_teacher": false,
+    "selected_PPO_checkpoint": false,
+    "sha256": "176dd31ecd9d8c8211b3a9351dc18a3d7deae7c00c31cd690297f3da7e6fbbf2",
+    "tested_original_native_checkpoint_sha256": "7fd6ff02b67d4170fef3309b0146b51bb2f07fb4fb56c63d8c63a57a7cea11fa",
+    "training_method": "supervised reference BC followed by learned encoder residual with frozen BC, compiled into one dense MLP"
+  },
+  "separate_qualification_submission": {
+    "GPU_constraint": "GPU_SKU:A40|GPU_SKU:A100_PCIE|GPU_SKU:A100_SXM4",
+    "actual_entry_sha256": "3d5ff91b6590e77d09cd3a46e6ada74e490e600be1c5260131fea147a1ab1dc9",
+    "archived_helper_sha256": "55be887feb0e58c360d89f31e21a51d623ed5b3728e77f9d33c4335252313459",
+    "archived_pipeline_sha256": "c4e7cca195f7fea88ea09ddd8a76b331ddf1b5e4acc73caeac995759fa66c891",
+    "completed_results_included": false,
+    "job_id": 54501596,
+    "latest_reported_requested_partition": "owners",
+    "partition_change": "Root narrowed the same pending job to owners after checking that all requested A40/A100 SKUs were in owners; no duplicate job and no GPU result.",
+    "prior_attempt": {
+      "CPU_seconds": 0.852,
+      "NN_samples": 0,
+      "allocation_seconds": 10,
+      "job_id": 54500189,
+      "physics_steps": 0,
+      "record": "skateboard/caster_mount/release_evidence/qualification_launcher_failure.json",
+      "run_name": "qual-residual-v2-stock520-v1",
+      "status": "FAILED before ML"
+    },
+    "record": "Replacement submitted by root after proven launcher fix; live status and qualification outcome are not asserted by this package.",
+    "resources": {
+      "CPUs": 4,
+      "GPUs": 1,
+      "memory_GiB": 24,
+      "wall_minutes": 30
+    },
+    "run_name": "qual-residual-v2-stock520-v2",
+    "source_archive_sha256": "80c277253bc74396f869dfc51b4821ed2818c52590efe2a457ad071271099100",
+    "submitted_partitions": "gpu,owners"
+  },
+  "source_files": [
+    {
+      "bytes": 4976,
+      "path": "pyproject.toml",
+      "sha256": "e9ab7bed63cd2e8eb08ff339e77e32cf7e1ad4b885de7913285608d008e974c1"
+    },
+    {
+      "bytes": 23994,
+      "path": "skateboard/caster_mount/bootstrap.py",
+      "sha256": "3306de199c1a70cfa9c792d510558d42e5d4bdb72c2d3abe7c5f984b481ab72f"
+    },
+    {
+      "bytes": 4711,
+      "path": "skateboard/caster_mount/bootstrap_pipeline.sh",
+      "sha256": "b575b3a72950b592a8d61d77eb2f3f150ccc6f690aa8e403a4699249bfa3472a"
+    },
+    {
+      "bytes": 15305,
+      "path": "skateboard/caster_mount/controller_runtime.py",
+      "sha256": "6ba115fd18f8792cc5d358672b7312d5de494498554ed2c6f86d043bed6a7b43"
+    },
+    {
+      "bytes": 27610,
+      "path": "skateboard/caster_mount/controller_sequence.py",
+      "sha256": "f1a8524633b764a6b3618d40b68e195e5ee949a513f3609ac009fa27653467ac"
+    },
+    {
+      "bytes": 24604,
+      "path": "skateboard/caster_mount/distill.py",
+      "sha256": "96de9395744ce7154a9bb2ad5de8f7752e60880357f56ea18f7b9004fa951fe0"
+    },
+    {
+      "bytes": 18218,
+      "path": "skateboard/caster_mount/evaluate.py",
+      "sha256": "47000785f927b86aebf5bfa1b4f3dd14b390703153c1d4c252980d33f7270669"
+    },
+    {
+      "bytes": 6550,
+      "path": "skateboard/caster_mount/limit_teacher.py",
+      "sha256": "887c2c46b3cca9fab07013729f90121fb8f6462661e83574f984e90fdb52acf9"
+    },
+    {
+      "bytes": 14729,
+      "path": "skateboard/caster_mount/metrics.py",
+      "sha256": "61ce8c39f4e5b57cfb20f2a73476cc99fb00d127429ae9c51c1e7d68401b0464"
+    },
+    {
+      "bytes": 18659,
+      "path": "skateboard/caster_mount/prepared_entry.py",
+      "sha256": "46fae5d42523153dff63b738f3c6de9659222e9a68b9e34f954131aba25280a2"
+    },
+    {
+      "bytes": 22742,
+      "path": "skateboard/caster_mount/qualification_batch.py",
+      "sha256": "24c394754b9bb6dee68deb60272a91cbbb55a471ffc1dd5205f66d5dacce45ba"
+    },
+    {
+      "bytes": 3566,
+      "path": "skateboard/caster_mount/qualification_pipeline.sh",
+      "sha256": "3d5ff91b6590e77d09cd3a46e6ada74e490e600be1c5260131fea147a1ab1dc9"
+    },
+    {
+      "bytes": 7404,
+      "path": "skateboard/caster_mount/refine_pipeline.sh",
+      "sha256": "0f37a96176c351cd8e46e7db8f27bf0ea8622eb5ba65c5e388b808e428ca5755"
+    },
+    {
+      "bytes": 30269,
+      "path": "skateboard/caster_mount/residual_distill.py",
+      "sha256": "29cb9383f5bfe5605ff7b1e8b168d0e7e9898493cad1584393ce0862c57b2c1e"
+    },
+    {
+      "bytes": 24069,
+      "path": "skateboard/caster_mount/train.py",
+      "sha256": "2a527f3eac1b8d8195c595c63ac79fa83e6b16c23be908e5811cf300269c8295"
+    },
+    {
+      "bytes": 4746,
+      "path": "skateboard/caster_mount/train.sbatch",
+      "sha256": "276bb304a33fc01944c157279fbd15dbc9d2d203bad2de7a952450c253af634d"
+    },
+    {
+      "bytes": 28990,
+      "path": "src/mjlab/asset_zoo/robots/mini_cruiser/skateboard_constants.py",
+      "sha256": "fe1bc64f37ed7d96543829c25d5398cdcc86b3a9b03f451cc019582b7f165ecf"
+    },
+    {
+      "bytes": 11198,
+      "path": "src/mjlab/asset_zoo/robots/pupper_v3/pupper_constants.py",
+      "sha256": "8ccbb99b0c9afcb16f0923220a3033bdd46035c13434840a1f45e909a59cf23a"
+    },
+    {
+      "bytes": 12965,
+      "path": "src/mjlab/tasks/pupper/export.py",
+      "sha256": "e01fefb78462781fba0af3b737fc42c55a9b9b98b63b9fbe54f01a6a3fac5a3c"
+    },
+    {
+      "bytes": 16495,
+      "path": "src/mjlab/tasks/pupper_skate/pupper_skate_mount_env_cfg.py",
+      "sha256": "5207203418193e8f6c4abd644ac7653085f89bbbdcbb7fb217485263d09e8fb6"
+    },
+    {
+      "bytes": 60811,
+      "path": "src/mjlab/tasks/pupper_skate/pupper_skate_split_env_cfg.py",
+      "sha256": "e4cd0051165847f9f3ea0beb9943eb778163d9db4431334c0380712b65ee0136"
+    },
+    {
+      "bytes": 8783,
+      "path": "src/mjlab/tasks/tracking/config/pupper/env_cfgs.py",
+      "sha256": "84ce9ed0fd96df50e01bb0ec895629743b46099329dbaae1fa04813be3e00e1c"
+    },
+    {
+      "bytes": 6065,
+      "path": "src/mjlab/tasks/tracking/config/pupper/export_trick.py",
+      "sha256": "8cbbbc1dcee512e85ca55c5d8923bbbcfaf808cd924b4c5ae52abcb7ab1394f0"
+    },
+    {
+      "bytes": 4190,
+      "path": "src/mjlab/tasks/tracking/config/pupper/native_actor.py",
+      "sha256": "fda4f5432b734d2bf9c436e8c2dc3d2059edfd06e840bf9cb9cf28a91d9828c9"
+    },
+    {
+      "bytes": 1163,
+      "path": "src/mjlab/tasks/tracking/config/pupper/rl_cfg.py",
+      "sha256": "6635456e4756a40e54ab7d559cdec5d207bd4833d39be0bd691f6218fb77e932"
+    },
+    {
+      "bytes": 11095,
+      "path": "src/mjlab/tasks/tracking/config/pupper/skate_mount_env_cfg.py",
+      "sha256": "b778bd75a95ca6fd0a14cf8ece23c4706e459b53b6318546d5b96340aaa8b9d7"
+    },
+    {
+      "bytes": 4248,
+      "path": "src/mjlab/tasks/tracking/config/pupper/skate_mount_mdp.py",
+      "sha256": "17bb7703f356f979c6e25a6e3b93aca508c005ce3e04851e0b2fcf47b9d66d94"
+    },
+    {
+      "bytes": 9343,
+      "path": "src/mjlab/tasks/tracking/config/pupper/tricks/skate_mount.py",
+      "sha256": "096ea2f74bd0c993445f3f539ffe7bf901851c91e868578d35c33de9573c3611"
+    },
+    {
+      "bytes": 4098,
+      "path": "src/mjlab/tasks/tracking/rl/runner.py",
+      "sha256": "e164fea87e81810a691a82a2afbcb0f8f9212d79df971662d2329fe7045e278b"
+    },
+    {
+      "bytes": 11431,
+      "path": "tests/test_caster_controller_runtime.py",
+      "sha256": "edf3f3a7aa65eb823711a41db5edcda1b3662a26306b8d9dd011bcd17a3eed9a"
+    },
+    {
+      "bytes": 4737,
+      "path": "tests/test_caster_controller_sequence.py",
+      "sha256": "d6541a188eeb4f60642bce473b24c6859bcdc6e35d5182f8a4c8b7709c9493b2"
+    },
+    {
+      "bytes": 11383,
+      "path": "tests/test_caster_controller_substeps.py",
+      "sha256": "e159de6f302aafa67a5b62e7d88436cf4365a075b2fde2a36133c16887dd581b"
+    },
+    {
+      "bytes": 2904,
+      "path": "tests/test_caster_limit_teacher.py",
+      "sha256": "9f60e9e76a03ead5fe6c5d3796f2aad7aed189adbcb5fe3994f7b4a7d456f10e"
+    },
+    {
+      "bytes": 3480,
+      "path": "tests/test_caster_mount_bootstrap.py",
+      "sha256": "984dd79f09e46b608b5437f3a1287e1bc27c20c31ca30ef9fb29310e6efbabb5"
+    },
+    {
+      "bytes": 4111,
+      "path": "tests/test_caster_mount_distill.py",
+      "sha256": "845d2510b197bdf7f378e5e8788732b44b3a75d18334eb1bc5a835527e1f6d9d"
+    },
+    {
+      "bytes": 2622,
+      "path": "tests/test_caster_mount_export_contract.py",
+      "sha256": "379a6f025735490f3146ffeaceb073a4b98c993fdb3a460ea0ebe29c711e2a3d"
+    },
+    {
+      "bytes": 4088,
+      "path": "tests/test_caster_mount_metrics.py",
+      "sha256": "a4c0242cdf41cb075f0f36f2cfbaac230030a55306176b19afdd6f8b265070c4"
+    },
+    {
+      "bytes": 3100,
+      "path": "tests/test_caster_pipeline_signals.py",
+      "sha256": "9ee04cf66cb525a389427fe9ec3cd9e4fb7680034b0328da1af10e63c10d0dbd"
+    },
+    {
+      "bytes": 13867,
+      "path": "tests/test_caster_prepared_entry.py",
+      "sha256": "29ebdb18e1de34dc73589981a17f556ac7a91fad2f9d292330527d9b5cd325cf"
+    },
+    {
+      "bytes": 14454,
+      "path": "tests/test_caster_qualification_pipeline.py",
+      "sha256": "ff8628bd97fe343729fbdd59be460c118d7eeb6b7276e887e31a81c3a501e958"
+    },
+    {
+      "bytes": 2289,
+      "path": "tests/test_caster_qualification_shell.py",
+      "sha256": "274864000751285892204253141f4774663db9e312424b7ca339da422c607ae0"
+    },
+    {
+      "bytes": 4781,
+      "path": "tests/test_caster_residual_distill.py",
+      "sha256": "3a711d6f424515df17d742b9a5a2b0e54ee92fde344702bbf01f6b62d705bf09"
+    },
+    {
+      "bytes": 14334,
+      "path": "tests/test_caster_training_pipeline.py",
+      "sha256": "bd1890ec315d5803542f84473654ac5d9cc4c7a857d9102672e0e8d19ac669ad"
+    },
+    {
+      "bytes": 9683,
+      "path": "tests/test_pupper_trick_native_actor.py",
+      "sha256": "a6665763ed29da93d45c62eecf4bf2780f6894205137dedcc74cf6b7b29a40fb"
+    },
+    {
+      "bytes": 901801,
+      "path": "uv.lock",
+      "sha256": "2bcba14e27f84d1f746f45cd10b16a2790ba369ebac922b6a8bc290012409f01"
+    }
+  ],
+  "source_revision_provenance": "skateboard/caster_mount/release_evidence/source_revision_provenance.json",
+  "source_snapshot_status": "Current reviewable source integrates c492fb3 plus recorded format/type/compatibility changes; physical receipts retain original executed hashes. No subsequent physical rerun is claimed.",
+  "status": "Reviewable nominal-simulation candidate; one prepared development case failed, broader robustness unqualified and hardware untested; not published.",
+  "training_inputs": {
+    "ML_input_files_preserved_byte_exact": 5,
+    "archive": "skateboard/caster_mount/release_inputs/training_inputs_v2.tar.gz",
+    "calibrated_third_teacher_included": false,
+    "manifest": "skateboard/caster_mount/release_inputs/training_inputs_v2.manifest.json",
+    "metadata_only_provenance": "skateboard/caster_mount/release_inputs/portability.json",
+    "original_to_public_hash_mapping": "skateboard/caster_mount/release_inputs/training_inputs_v2.manifest.json",
+    "originals_retained_locally": true,
+    "report_metadata_copies": 3,
+    "report_numeric_results_and_qualification_flags_unchanged": true,
+    "second_teacher_overall_approach_pass": false,
+    "second_teacher_parking_x_error_m": -0.027297490183513542,
+    "teacher_controller_scope": "original approximate initialization transcription; source reports retained",
+    "verification": "skateboard/caster_mount/release_inputs/verification.json"
+  },
+  "upstream_base_commit": "d2cb7d7bafdbf2dfb6166e0e8824223b55a78b69"
+}

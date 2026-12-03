@@ -1,0 +1,100 @@
+{
+  "base_checkpoint_sha256": "5d1ce5661f6f0d87142022060e075b2d3a47892049261f746143189f96eb42e3",
+  "contract": "caster_residual_v2_training_inputs_v2",
+  "files": [
+    {
+      "bytes": 1824556,
+      "original_bytes": 1824556,
+      "original_sha256": "5d1ce5661f6f0d87142022060e075b2d3a47892049261f746143189f96eb42e3",
+      "path": "bc_cpu_nominal_fixed_s44/model_0.pt",
+      "sha256": "5d1ce5661f6f0d87142022060e075b2d3a47892049261f746143189f96eb42e3",
+      "transformation": "none_byte_identical"
+    },
+    {
+      "bytes": 2747528,
+      "original_bytes": 2747528,
+      "original_sha256": "e0bec41e8986bf252218c9f279b06b6318250a37639b24d6c118cd8683dc5bf7",
+      "path": "bc_cpu_nominal_fixed_s44/policy.json",
+      "sha256": "e0bec41e8986bf252218c9f279b06b6318250a37639b24d6c118cd8683dc5bf7",
+      "transformation": "none_byte_identical"
+    },
+    {
+      "bytes": 653543,
+      "original_bytes": 653543,
+      "original_sha256": "a3b28d5aa6aa26d18b70b0fb50d91694001eb32df68807650e322b6cefc0d63b",
+      "path": "bc_cpu_nominal_fixed_s44/teacher_data.npz",
+      "sha256": "a3b28d5aa6aa26d18b70b0fb50d91694001eb32df68807650e322b6cefc0d63b",
+      "transformation": "none_byte_identical"
+    },
+    {
+      "bytes": 14200,
+      "changed_fields": [
+        "/arguments/output"
+      ],
+      "original_bytes": 14269,
+      "original_sha256": "54456d532a19edf7768fa06975b23cda20fb8dd86cb607d1ecd287058cd54021",
+      "path": "bc_cpu_nominal_fixed_s44/report.json",
+      "sha256": "be856cbf9657b36b71b87996461111ed95c382f9928dc74935206574ccb817ed",
+      "transformation": "metadata_paths_only"
+    },
+    {
+      "bytes": 418606,
+      "original_bytes": 418606,
+      "original_sha256": "0793e355e7a1dbddafe4264504a9d38d5b5a5bd23d1f716623ee78c67a1884db",
+      "path": "bc_limit_teacher_cpu_s43/teacher_data.npz",
+      "sha256": "0793e355e7a1dbddafe4264504a9d38d5b5a5bd23d1f716623ee78c67a1884db",
+      "transformation": "none_byte_identical"
+    },
+    {
+      "bytes": 9419,
+      "changed_fields": [
+        "/policies/walk/path",
+        "/policies/mount/path",
+        "/policies/ride/path",
+        "/artifacts/trace.npz/path",
+        "/artifacts/template_model.mjb/path",
+        "/artifacts/model_fields.npz/path",
+        "/artifacts/teacher_data.npz/path"
+      ],
+      "original_bytes": 9881,
+      "original_sha256": "5cd0d85b91e49608de33a4b7dd03f988fcda80610325061772e75ba0ef800d2a",
+      "path": "bc_limit_teacher_cpu_s43/report.json",
+      "sha256": "a453a27911f263c9e2fc48a9c1b228bfa44811722d3a3bd07d9c168223bc6cde",
+      "transformation": "metadata_paths_only"
+    },
+    {
+      "bytes": 416962,
+      "original_bytes": 416962,
+      "original_sha256": "652848710ef4da7b91b011239019c37e47fc1e2d5472f8e04f1697bafdfc9b9c",
+      "path": "bc_limit_teacher_approach_cpu_s44/teacher_data.npz",
+      "sha256": "652848710ef4da7b91b011239019c37e47fc1e2d5472f8e04f1697bafdfc9b9c",
+      "transformation": "none_byte_identical"
+    },
+    {
+      "bytes": 9501,
+      "changed_fields": [
+        "/policies/walk/path",
+        "/policies/mount/path",
+        "/policies/ride/path",
+        "/artifacts/trace.npz/path",
+        "/artifacts/template_model.mjb/path",
+        "/artifacts/model_fields.npz/path",
+        "/artifacts/teacher_data.npz/path"
+      ],
+      "original_bytes": 9963,
+      "original_sha256": "2a62d05fe9ecba49bd2ba10fa20602c87445122bef7c777b9fb6e5448cdcbb11",
+      "path": "bc_limit_teacher_approach_cpu_s44/report.json",
+      "sha256": "b6f92b9335a7b322cd864de610e3a10df00694a4efa7aaf4ca8615dc9f4f8be5",
+      "transformation": "metadata_paths_only"
+    }
+  ],
+  "original_archive_sha256": "b44efcc91084987b3ef68db68f6e4f863e0a484d1b0b1efefda0dff18c4d2168",
+  "originals_retained_locally": true,
+  "purpose": "Five exact ML input files plus three metadata-normalized public reports. Numeric results and qualification flags are unchanged. No external walking policy or validator is included.",
+  "report_path_policy": "Run artifacts use archive-relative names; repository files use repo-relative paths; stock deployment files use external/pupper_gait_deploy/.",
+  "teacher_data_admission": {
+    "bc_limit_teacher_approach_calibrated_cpu_s44": "excluded from this training archive and from the residual fit",
+    "bc_limit_teacher_approach_cpu_s44": "mount/hold/ride physical pass, overall approach parking FAIL: X error -0.027297490183513542m. Included only as function-training data.",
+    "bc_limit_teacher_cpu_s43": "mount/hold/ride physical pass; external teacher, not learned qualification"
+  }
+}

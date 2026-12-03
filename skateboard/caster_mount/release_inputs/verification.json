@@ -1,0 +1,19 @@
+{
+  "archive": "training_inputs_v2.tar.gz",
+  "archive_sha256": "2f54b88a77a68a644c3bd1816547d02df9522bc722d1f610d9c815a45c214987",
+  "archive_original_sha256": "b44efcc91084987b3ef68db68f6e4f863e0a484d1b0b1efefda0dff18c4d2168",
+  "archive_bytes": 3901432,
+  "member_count": 9,
+  "members_hash_and_size_verified_after_extraction": true,
+  "unchanged_ML_input_files": 5,
+  "metadata_normalized_reports": 3,
+  "failed_approach_result_preserved": true,
+  "external_policy_and_validator_not_redistributed": true,
+  "native_checkpoint_sha256": "aa0fbf5fad6d8c39791bdc4ff4032382786ae98cc76ffd8be8675ebff25b7872",
+  "native_original_checkpoint_sha256": "7fd6ff02b67d4170fef3309b0146b51bb2f07fb4fb56c63d8c63a57a7cea11fa",
+  "native_checkpoint_bytes": 1487704,
+  "native_all_tensors_bitwise_equal": true,
+  "native_all_non_path_values_equal": true,
+  "metadata_only_provenance": "portability.json",
+  "verification_scope": "native tensor/metadata comparison, byte hashing and safe extraction only; no NN or physics"
+}

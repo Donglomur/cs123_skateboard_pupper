@@ -113,17 +113,25 @@ def main(
   from mjlab.tasks.pupper.export import json_forward
   from mjlab.tasks.registry import load_rl_cfg
   from mjlab.tasks.tracking.config.pupper.env_cfgs import pupper_tracking_env_cfg
+  from mjlab.tasks.tracking.config.pupper.native_actor import configure_native_actor
   from mjlab.tasks.tracking.rl import MotionTrackingOnPolicyRunner
 
   device = "cuda:0" if torch.cuda.is_available() else "cpu"
+  rl_cfg = load_rl_cfg("Mjlab-Tracking-Flat-Pupper-v3")
+  configure_native_actor(rl_cfg, checkpoint)
   cfg = pupper_tracking_env_cfg(motion_file=str(motion_file.resolve()), play=True)
   cfg.scene.num_envs = 1
   env = ManagerBasedRlEnv(cfg=cfg, device=device)
   wrapped = RslRlVecEnvWrapper(env)
-  runner = MotionTrackingOnPolicyRunner(
-    wrapped, asdict(load_rl_cfg("Mjlab-Tracking-Flat-Pupper-v3")), device=device
+  # Delay buffers may allocate inference tensors on their first read. Every
+  # later read/reset must use that context too, including the runner's initial
+  # observation read. Keep model construction outside inference mode.
+  for method_name in ("get_observations", "reset"):
+    setattr(wrapped, method_name, torch.inference_mode()(getattr(wrapped, method_name)))
+  runner = MotionTrackingOnPolicyRunner(wrapped, asdict(rl_cfg), device=device)
+  runner.load(
+    str(checkpoint), load_cfg={"actor": True}, strict=True, map_location=device
   )
-  runner.load(str(checkpoint), map_location=device)
   actor = runner.alg.get_policy()
   policy = export_trick_policy_from_env(actor, env, name)
 

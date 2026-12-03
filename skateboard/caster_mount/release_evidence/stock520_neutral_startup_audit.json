@@ -1,0 +1,53 @@
+{
+  "read_only_audit": "Recorded arrays and frozen JSON defaults only; no inference or dynamics",
+  "contract": "caster_controller_sequence_v2",
+  "init_target_hz": 520,
+  "policy_inference_hz": 52,
+  "sensor_coordinates": "joint_pos_biased",
+  "target_coordinates": "encoder_command_then_single_bias_subtraction_before_actuator_delay",
+  "maximum_target_tick_time_error_s": 7.105427357601002e-15,
+  "measured_q_equals_previous_true_q_plus_bias_max_error_rad": 0.0,
+  "physical_requested_target_equals_command_minus_bias_max_error_rad": 7.450580596923828e-08,
+  "first_substep_target_error_rad": 0.0,
+  "last_substep_target_error_rad": 0.0,
+  "non_init_substep_target_variation_rad": 0.0,
+  "initialization_ramps": [
+    {
+      "mode": "walk",
+      "control_intervals": 104,
+      "updates": 1040,
+      "first_tick_s": 0.0,
+      "last_tick_s": 1.998076923076923,
+      "max_error_rad": 6.350187153891795e-08
+    },
+    {
+      "mode": "mount",
+      "control_intervals": 104,
+      "updates": 1040,
+      "first_tick_s": 6.0,
+      "last_tick_s": 7.9980769230769235,
+      "max_error_rad": 6.705522537231445e-08
+    },
+    {
+      "mode": "ride",
+      "control_intervals": 104,
+      "updates": 1040,
+      "first_tick_s": 28.0,
+      "last_tick_s": 29.998076923076923,
+      "max_error_rad": 7.886153008396235e-08
+    }
+  ],
+  "recorded_initialization_updates": 3120,
+  "audit_pass": true,
+  "observed_encoder_bias_max_abs_rad": 0.0,
+  "delay_scope": "Requested targets are recorded before actuator delay; original fixed-delay queue path is source/test reviewed, not reconstructed from post-delay arrays here.",
+  "sequence_physical_pass": true,
+  "learned_goal_pass": false,
+  "minimum_measured_joint_margin_rad": 0.008939981460571289,
+  "minimum_margin_joint_index": 1,
+  "minimum_margin_time_s": 16.28846153846154,
+  "candidate_sha256": "176dd31ecd9d8c8211b3a9351dc18a3d7deae7c00c31cd690297f3da7e6fbbf2",
+  "harness_sha256": "71915695a54299ca93c113cd4e03136e5db73ad01788eb8f3161616e883955da",
+  "runtime_sha256": "6ba115fd18f8792cc5d358672b7312d5de494498554ed2c6f86d043bed6a7b43",
+  "trace_sha256": "5676769d8cca04f04064636c91d2607089fe2681ca09d8eeabdd619268f96b4f"
+}

@@ -1,0 +1,101 @@
+{
+  "version": "caster_controller_sequence_v2",
+  "source_kind": "Python transcription of existing ordinary ROS neural_controller",
+  "source_commit": "70df56dd47e98195b7d51fe7ff7194a2581b0e0d",
+  "source_files_sha256": {
+    "download_policy.py": "f69f3f82a93bb672282fc7012165b188fad188cc730ab4fe4f9741c5a9fce164",
+    "src/neural_controller.cpp": "a826d97619beb190b0a6c1a03ee30d6364eb42502d1f0308c213d890829a0019",
+    "src/trick_motion.hpp": "2f17f38577d5b044f480fff0bf393535a2d259a3c339e4a7bdd1421335182d9b",
+    "src/obs_spec.hpp": "e8fc46546ced273fe46baee265356b90a74e8c4794d66952811bdec07dac58a7"
+  },
+  "configuration_source": "Pinned stock70df config.yaml; optional triangle patch DEMO_PREP.md reported on robot2026-12-02, not verified live",
+  "live_robot_configuration_verified": false,
+  "default_sequence": [
+    "X walk",
+    "circle mount",
+    "automatic final-frame hold >=3s",
+    "square v19 ride >=10s"
+  ],
+  "optional_triangle": {
+    "init_seconds": 5.0,
+    "fade_seconds": 1000000.0,
+    "init_kp": 5.5,
+    "init_kd": 0.25,
+    "policy": "same frozen v19 JSON as square"
+  },
+  "normal_init_seconds": 2.0,
+  "normal_fade_seconds": 2.0,
+  "normal_init_kp": 7.5,
+  "normal_init_kd": 0.25,
+  "control_hz": 52,
+  "physics_hz": 520,
+  "reference_fps": 50,
+  "motion_clock": "Starts after init+fade, floor(t*50+1e-6), clamps final frame forever",
+  "mount_actor_components": [
+    [
+      "motion_command",
+      24
+    ],
+    [
+      "motion_anchor_ori_b",
+      6
+    ],
+    [
+      "base_ang_vel",
+      3
+    ],
+    [
+      "joint_pos_rel",
+      12
+    ],
+    [
+      "joint_vel_rel",
+      12
+    ],
+    [
+      "last_action",
+      12
+    ]
+  ],
+  "mount_observation_history": 1,
+  "mount_input_size": 69,
+  "board_pose_contact_camera_inputs": false,
+  "default_joint_pos": [
+    0.26,
+    0.0,
+    -0.52,
+    -0.26,
+    0.0,
+    0.52,
+    0.26,
+    0.0,
+    -0.52,
+    -0.26,
+    0.0,
+    0.52
+  ],
+  "kp": 5.5,
+  "kd": 0.25,
+  "action_scale": 0.75,
+  "target_rule": "clip(default + scale * fade * raw_actor_output, joint_limits); reference is observed, never added to output",
+  "previous_action_rule": "faded raw actor output before target clipping",
+  "history_initialization": "zeros except projected_gravity z=-1 in all frames",
+  "walk_sha256": "ecf3a4ab8ea392dccda64977faa29d813dadc0d6099ae3abff5f84cc57156712",
+  "ride_v19_sha256": "d8e0d211a744dd1381434c07b41655f0a4525e6dfac7e3065a0da3b7e1d73f85",
+  "artifact_validation_requirement": "Run actual download_policy.py --validate-only on each final mount export; source-contract compatibility alone is not artifact validation",
+  "limits": [
+    "Software button edges, not a connected physical controller",
+    "No live robot configuration read",
+    "Stop command checked; external joy_utils mode-switch ordering unverified",
+    "52Hz/520Hz motor delay rounds nominal16ms to15.385ms",
+    "Current simulated IMU measurements without additional sensor noise or latency",
+    "No board sensing: manual placement within tested envelope required",
+    "Failed-path simulator tilt stop is immediate; stock damping is latched until next inference tick"
+  ],
+  "source_repository": "https://github.com/cs123-stanford/pupper_gait_deploy",
+  "initialization_target_hz": 520,
+  "policy_inference_hz": 52,
+  "joint_measurement": "joint_pos_biased",
+  "target_coordinates": "encoder_command_then_single_bias_subtraction_before_actuator_delay",
+  "initialization_rule": "Every manager tick at t+j/520 before repeat_action; first post-init inference uses counter initialized to -1; actor/history update only52Hz"
+}

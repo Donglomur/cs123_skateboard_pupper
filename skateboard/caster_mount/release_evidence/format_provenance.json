@@ -1,0 +1,307 @@
+{
+  "check_result": {
+    "files_changed": 23,
+    "files_checked": 27,
+    "format_check_exit": 0,
+    "lint_diagnostics_after": 0,
+    "lint_diagnostics_before": 34
+  },
+  "evidence_preservation": {
+    "native_critic_metadata_changed": false,
+    "new_nn_or_physics_executed": false,
+    "original_executed_source_hashes_preserved": true,
+    "original_nominal_and_gpu_receipts_rewritten": false,
+    "staged_index_unchanged_during_audit": true
+  },
+  "files": {
+    "skateboard/caster_mount/bootstrap.py": {
+      "after_sha256": "6a02e7e17dca2f6a7906c5696034dfcb1d9118e2be3ff42b9de372318eb92d95",
+      "before_sha256": "2287018e8bdcbc8c51c6f1df059cb9bcb5e84aaec4d0ec72b1c73e7e257ccc00",
+      "byte_changed": true,
+      "literal_ast_equal": false,
+      "normalized_executable_ast_excluding_imports_and_docstrings_equal": true,
+      "notes": [
+        "Ruff formatting/import ordering as applicable; literal AST equality is reported separately.",
+        "Removed unused standard-library json import."
+      ]
+    },
+    "skateboard/caster_mount/controller_runtime.py": {
+      "after_sha256": "6ba115fd18f8792cc5d358672b7312d5de494498554ed2c6f86d043bed6a7b43",
+      "before_sha256": "6ba115fd18f8792cc5d358672b7312d5de494498554ed2c6f86d043bed6a7b43",
+      "byte_changed": false,
+      "literal_ast_equal": true,
+      "normalized_executable_ast_excluding_imports_and_docstrings_equal": true,
+      "notes": [
+        "Exact full AST equality to previously executed controller source; no controller behavior change."
+      ]
+    },
+    "skateboard/caster_mount/controller_sequence.py": {
+      "after_sha256": "1f0df26c2f3f9fb9b8f8414e0b6e41814fd2beca38f49b64dfb9b9547dd695b6",
+      "before_sha256": "71915695a54299ca93c113cd4e03136e5db73ad01788eb8f3161616e883955da",
+      "byte_changed": true,
+      "literal_ast_equal": true,
+      "normalized_executable_ast_excluding_imports_and_docstrings_equal": true,
+      "notes": [
+        "Ruff formatting/import ordering as applicable; literal AST equality is reported separately.",
+        "Exact full AST equality to previously executed controller source; no controller behavior change."
+      ]
+    },
+    "skateboard/caster_mount/distill.py": {
+      "after_sha256": "56ccfd496195be36719b9ecc71d24b93caf410e92772c8b226e25b5a41c70c99",
+      "before_sha256": "b7c3a399eee93fec2c84042734043891855de05eb75d7d12e7af49d9b30a2f75",
+      "byte_changed": true,
+      "literal_ast_equal": false,
+      "normalized_executable_ast_excluding_imports_and_docstrings_equal": false,
+      "notes": [
+        "Ruff formatting/import ordering as applicable; literal AST equality is reported separately.",
+        "Teacher-source gate now accepts two exact byte hashes: original tested source and verified formatted source. Historical LAW_SHA is unchanged.",
+        "New reports/native metadata separate actual teacher_law_sha256 from original_teacher_law_sha256."
+      ]
+    },
+    "skateboard/caster_mount/evaluate.py": {
+      "after_sha256": "ec1cb4e502fa5520ea3abdf9c8c308b7278b7eac5cfc2b46bddf6621d285c16d",
+      "before_sha256": "f25ff52847fc3292c23dfe269244719eb0bf8fd30502953f6119bcd511831147",
+      "byte_changed": true,
+      "literal_ast_equal": false,
+      "normalized_executable_ast_excluding_imports_and_docstrings_equal": true,
+      "notes": [
+        "Ruff formatting/import ordering as applicable; literal AST equality is reported separately."
+      ]
+    },
+    "skateboard/caster_mount/limit_teacher.py": {
+      "after_sha256": "f8759585bc0cc64f04b24de93471a43ccc82b92fdba41c5afc85a860879af638",
+      "before_sha256": "5f1be690a8444cd1ac4be8078c076a002c4a52ff1ffc52deec49b093270e8b77",
+      "byte_changed": true,
+      "literal_ast_equal": false,
+      "normalized_executable_ast_excluding_imports_and_docstrings_equal": true,
+      "notes": [
+        "Ruff formatting/import ordering as applicable; literal AST equality is reported separately.",
+        "Only import ordering, docstring indentation and whitespace differ; executable AST excluding imports/docstrings is identical and import multiset is identical."
+      ]
+    },
+    "skateboard/caster_mount/metrics.py": {
+      "after_sha256": "df0a82861da118743417d883b4e9d68b2fcacff845d8d5af4a765a653807b2cd",
+      "before_sha256": "322d2424a7b3fb31b6b9bfad53fd2d352ec3b946e4bdd714a2e0f254df2a0fc7",
+      "byte_changed": true,
+      "literal_ast_equal": false,
+      "normalized_executable_ast_excluding_imports_and_docstrings_equal": false,
+      "notes": [
+        "Ruff formatting/import ordering as applicable; literal AST equality is reported separately.",
+        "Renamed unused loop binding key to _key; the binding has no reads."
+      ]
+    },
+    "skateboard/caster_mount/prepared_entry.py": {
+      "after_sha256": "64ff5dbf8080140cb099bf9ecfb9a296d9162a4fb35498af75b2bbec6606ff4c",
+      "before_sha256": "59f2f744a823e61484d9c74095f1fb0aa080b27102388025a01ff2e5160d9c23",
+      "byte_changed": true,
+      "literal_ast_equal": true,
+      "normalized_executable_ast_excluding_imports_and_docstrings_equal": true,
+      "notes": [
+        "Ruff formatting/import ordering as applicable; literal AST equality is reported separately."
+      ]
+    },
+    "skateboard/caster_mount/qualification_batch.py": {
+      "after_sha256": "a098215e26ccbe9b224053ed238ad444ef1329cf556f78a0532035ade2a43198",
+      "before_sha256": "55be887feb0e58c360d89f31e21a51d623ed5b3728e77f9d33c4335252313459",
+      "byte_changed": true,
+      "literal_ast_equal": false,
+      "normalized_executable_ast_excluding_imports_and_docstrings_equal": true,
+      "notes": [
+        "Ruff formatting/import ordering as applicable; literal AST equality is reported separately."
+      ]
+    },
+    "skateboard/caster_mount/residual_distill.py": {
+      "after_sha256": "64c8038cd6167382409a29aade339ad798dd203956cca6e3019a77b656ac0dfe",
+      "before_sha256": "e48c317ca64c584290af2b190049544afe78d94ecc7ea75dde6c75f8028a652e",
+      "byte_changed": true,
+      "literal_ast_equal": false,
+      "normalized_executable_ast_excluding_imports_and_docstrings_equal": false,
+      "notes": [
+        "Ruff formatting/import ordering as applicable; literal AST equality is reported separately.",
+        "Converted local arrays lambda to def with identical parameter and returned-expression AST.",
+        "Teacher-source gate accepts same two exact source hashes; native provenance now records actual teacher_law_sha256 and separate original_teacher_law_sha256."
+      ]
+    },
+    "skateboard/caster_mount/train.py": {
+      "after_sha256": "85c40360f8cc28797d7b62300b1b2d18d2ce282b68b2a4a3819b97c5e35e9c25",
+      "before_sha256": "58c8b9d4f397db5a01163eac34df66cec55f80d52f6d1c391fd5fef72e44f93e",
+      "byte_changed": true,
+      "literal_ast_equal": false,
+      "normalized_executable_ast_excluding_imports_and_docstrings_equal": true,
+      "notes": [
+        "Ruff formatting/import ordering as applicable; literal AST equality is reported separately."
+      ]
+    },
+    "src/mjlab/tasks/tracking/config/pupper/export_trick.py": {
+      "after_sha256": "d5b24e04894015ac185618d50444262ba03f847533d040f0806a713aa3e12ec7",
+      "before_sha256": "d0972344e8ee52e62a47c6d4af6cb52f31fa121c5e3e0e4729de3577b920722f",
+      "byte_changed": true,
+      "literal_ast_equal": true,
+      "normalized_executable_ast_excluding_imports_and_docstrings_equal": true,
+      "notes": [
+        "Ruff formatting/import ordering as applicable; literal AST equality is reported separately."
+      ]
+    },
+    "src/mjlab/tasks/tracking/config/pupper/native_actor.py": {
+      "after_sha256": "74a5548f9306130cd63f559d2594d3bac02c9b088ec5aed47305ebd942262e3d",
+      "before_sha256": "abcef8c2883f7ad270ff2bf0c2d097e463ae5ab356553faaffe45cf73c5661aa",
+      "byte_changed": true,
+      "literal_ast_equal": false,
+      "normalized_executable_ast_excluding_imports_and_docstrings_equal": true,
+      "notes": [
+        "Ruff formatting/import ordering as applicable; literal AST equality is reported separately."
+      ]
+    },
+    "tests/test_caster_controller_runtime.py": {
+      "after_sha256": "a3f2b27681401aef56d1aa4ff98ced619b485590e073ec024cb5ee841b88aa98",
+      "before_sha256": "a3f2b27681401aef56d1aa4ff98ced619b485590e073ec024cb5ee841b88aa98",
+      "byte_changed": false,
+      "literal_ast_equal": true,
+      "normalized_executable_ast_excluding_imports_and_docstrings_equal": true,
+      "notes": []
+    },
+    "tests/test_caster_controller_sequence.py": {
+      "after_sha256": "d6541a188eeb4f60642bce473b24c6859bcdc6e35d5182f8a4c8b7709c9493b2",
+      "before_sha256": "0137c99241fca4dfea7d5273660a064f03e2e76b62cda81523fe237f18bf3036",
+      "byte_changed": true,
+      "literal_ast_equal": true,
+      "normalized_executable_ast_excluding_imports_and_docstrings_equal": true,
+      "notes": [
+        "Ruff formatting/import ordering as applicable; literal AST equality is reported separately."
+      ]
+    },
+    "tests/test_caster_controller_substeps.py": {
+      "after_sha256": "6944b87db8bf364e7316077a46f9856a0427f5407fae64712614b48a2d255c56",
+      "before_sha256": "6944b87db8bf364e7316077a46f9856a0427f5407fae64712614b48a2d255c56",
+      "byte_changed": false,
+      "literal_ast_equal": true,
+      "normalized_executable_ast_excluding_imports_and_docstrings_equal": true,
+      "notes": []
+    },
+    "tests/test_caster_limit_teacher.py": {
+      "after_sha256": "9f60e9e76a03ead5fe6c5d3796f2aad7aed189adbcb5fe3994f7b4a7d456f10e",
+      "before_sha256": "5fb563672b909dd94014c97ed6ab979d7674ec5bf3ac5a6eb01b3e68ce6e0586",
+      "byte_changed": true,
+      "literal_ast_equal": true,
+      "normalized_executable_ast_excluding_imports_and_docstrings_equal": true,
+      "notes": [
+        "Ruff formatting/import ordering as applicable; literal AST equality is reported separately."
+      ]
+    },
+    "tests/test_caster_mount_bootstrap.py": {
+      "after_sha256": "984dd79f09e46b608b5437f3a1287e1bc27c20c31ca30ef9fb29310e6efbabb5",
+      "before_sha256": "0be8656b8fdc3f616605e4550b7d36c4b82b2ac001a4b41a83d43dd1b023700b",
+      "byte_changed": true,
+      "literal_ast_equal": true,
+      "normalized_executable_ast_excluding_imports_and_docstrings_equal": true,
+      "notes": [
+        "Ruff formatting/import ordering as applicable; literal AST equality is reported separately."
+      ]
+    },
+    "tests/test_caster_mount_distill.py": {
+      "after_sha256": "81be1c765c03837b0d914f03ab6c1841f8fd0c787c739be108c31ca7c2563761",
+      "before_sha256": "036c1bd74d108c926cf9a297684c2556144fa2a95926645f5ec1559fa2289c19",
+      "byte_changed": true,
+      "literal_ast_equal": true,
+      "normalized_executable_ast_excluding_imports_and_docstrings_equal": true,
+      "notes": [
+        "Ruff formatting/import ordering as applicable; literal AST equality is reported separately."
+      ]
+    },
+    "tests/test_caster_mount_export_contract.py": {
+      "after_sha256": "379a6f025735490f3146ffeaceb073a4b98c993fdb3a460ea0ebe29c711e2a3d",
+      "before_sha256": "30c9aac07f28fdb3ae89edc385374dbe07c96d4d36f110e49fa0e3502646a346",
+      "byte_changed": true,
+      "literal_ast_equal": true,
+      "normalized_executable_ast_excluding_imports_and_docstrings_equal": true,
+      "notes": [
+        "Ruff formatting/import ordering as applicable; literal AST equality is reported separately."
+      ]
+    },
+    "tests/test_caster_mount_metrics.py": {
+      "after_sha256": "a4c0242cdf41cb075f0f36f2cfbaac230030a55306176b19afdd6f8b265070c4",
+      "before_sha256": "0011465e573d3aec1d36d30c8c7937b481f5109b24550a479eccfedb26251871",
+      "byte_changed": true,
+      "literal_ast_equal": true,
+      "normalized_executable_ast_excluding_imports_and_docstrings_equal": true,
+      "notes": [
+        "Ruff formatting/import ordering as applicable; literal AST equality is reported separately."
+      ]
+    },
+    "tests/test_caster_pipeline_signals.py": {
+      "after_sha256": "9ee04cf66cb525a389427fe9ec3cd9e4fb7680034b0328da1af10e63c10d0dbd",
+      "before_sha256": "25f4e9abbda3b96cf9f7ebdb6e89c73b61dd03c96d7cc34bfb328ef0b417243a",
+      "byte_changed": true,
+      "literal_ast_equal": false,
+      "normalized_executable_ast_excluding_imports_and_docstrings_equal": true,
+      "notes": [
+        "Ruff formatting/import ordering as applicable; literal AST equality is reported separately."
+      ]
+    },
+    "tests/test_caster_prepared_entry.py": {
+      "after_sha256": "1e8f3336c4e9c1aa3716d14acc45d893adb9b3bcf9c917928afccdfe6cb9cd7a",
+      "before_sha256": "1e8f3336c4e9c1aa3716d14acc45d893adb9b3bcf9c917928afccdfe6cb9cd7a",
+      "byte_changed": false,
+      "literal_ast_equal": true,
+      "normalized_executable_ast_excluding_imports_and_docstrings_equal": true,
+      "notes": []
+    },
+    "tests/test_caster_qualification_pipeline.py": {
+      "after_sha256": "ff8628bd97fe343729fbdd59be460c118d7eeb6b7276e887e31a81c3a501e958",
+      "before_sha256": "9102a1b0e0987063a6d6d5b47248c367bcf90e1fb452af3d48f57d7ddbccf4c0",
+      "byte_changed": true,
+      "literal_ast_equal": false,
+      "normalized_executable_ast_excluding_imports_and_docstrings_equal": true,
+      "notes": [
+        "Ruff formatting/import ordering as applicable; literal AST equality is reported separately.",
+        "Removed unused pathlib.Path import."
+      ]
+    },
+    "tests/test_caster_residual_distill.py": {
+      "after_sha256": "3a711d6f424515df17d742b9a5a2b0e54ee92fde344702bbf01f6b62d705bf09",
+      "before_sha256": "1f9e9fec1d6e4650d4d70b182236a21327cee54f50acdbf95317b26440588c04",
+      "byte_changed": true,
+      "literal_ast_equal": true,
+      "normalized_executable_ast_excluding_imports_and_docstrings_equal": true,
+      "notes": [
+        "Ruff formatting/import ordering as applicable; literal AST equality is reported separately."
+      ]
+    },
+    "tests/test_caster_training_pipeline.py": {
+      "after_sha256": "cbf5b836e3884f61e1a8508f05f4414e3a75894935b1c6c95759d5311b190692",
+      "before_sha256": "1041c49d452c040d003b3719d517c941326e878a029c61288ea864bbc30e0d84",
+      "byte_changed": true,
+      "literal_ast_equal": false,
+      "normalized_executable_ast_excluding_imports_and_docstrings_equal": false,
+      "notes": [
+        "Ruff formatting/import ordering as applicable; literal AST equality is reported separately.",
+        "Preserved registry-populating import mjlab.tasks with noqa:F401.",
+        "Added explicit strict=False to deliberately truncating adjacent-width zip; prior default behavior retained."
+      ]
+    },
+    "tests/test_pupper_trick_native_actor.py": {
+      "after_sha256": "1f06b6d7bc2a65608f5e2d696811e60e0c7ad42da1d359884332ebbfa53e0101",
+      "before_sha256": "35c4f45633f7991b54014424891850bffb36a743abd1e722bb78af3af34f5d27",
+      "byte_changed": true,
+      "literal_ast_equal": false,
+      "normalized_executable_ast_excluding_imports_and_docstrings_equal": false,
+      "notes": [
+        "Ruff formatting/import ordering as applicable; literal AST equality is reported separately.",
+        "Added explicit strict=False to deliberately truncating adjacent-width zip; prior default behavior retained."
+      ]
+    }
+  },
+  "normalization_note": "Normalized comparison removes import nodes and docstrings only. It is not literal AST equality; explicit source changes are listed per file. The two controller modules retain literal AST equality.",
+  "purpose": "Portable source-format provenance; does not replace original executed-source receipts or establish new simulation qualification.",
+  "schema_version": 1,
+  "scope": "Only the 27 Python paths staged for this PR at audit start; no algorithm or physical-model work.",
+  "teacher_source": {
+    "accepted_exact_source_hashes": [
+      "5f1be690a8444cd1ac4be8078c076a002c4a52ff1ffc52deec49b093270e8b77",
+      "f8759585bc0cc64f04b24de93471a43ccc82b92fdba41c5afc85a860879af638"
+    ],
+    "metadata_rule": "teacher_law_sha256 records actual current source; original_teacher_law_sha256 retains historical teacher-data source.",
+    "original_teacher_law_sha256": "5f1be690a8444cd1ac4be8078c076a002c4a52ff1ffc52deec49b093270e8b77"
+  },
+  "tool": "ruff 0.14.14"
+}

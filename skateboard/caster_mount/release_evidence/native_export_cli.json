@@ -1,0 +1,87 @@
+{
+  "actual_counts": {
+    "controls": 100,
+    "explicit_resets": 2,
+    "extra_comparison_json_samples": 0,
+    "json_forwards": 100,
+    "native_actor_forwards": 100,
+    "physics_steps": 500,
+    "simulation_forward_calls": 102,
+    "template_mujoco_forward_calls_source_count": 1
+  },
+  "checkpoint_sha256": "7fd6ff02b67d4170fef3309b0146b51bb2f07fb4fb56c63d8c63a57a7cea11fa",
+  "comparison": {
+    "comparison_extra_nn_samples": 0,
+    "difference_explanation": "All parsed JSON values, layer weights, trick name, motion and deployment metadata match exactly. Byte hashes differ solely because documented CLI uses compact default json.dumps while frozen candidate uses sorted, indented JSON with trailing newline.",
+    "differences": {},
+    "different_top_level_keys": [],
+    "incumbent_export_output_equality": "Exact equal network coefficients and operations establish equal outputs for every input; no duplicate inference performed.",
+    "incumbent_export_output_max_abs_error": 0.0,
+    "native_export_parity_max_abs_error": 1.772771078822899e-07,
+    "network_coefficients_and_shapes_exactly_equal": true,
+    "semantic_canonical_sha256": "3ab6ba5c2873b7bac4c3a3a90da202c86cb70c5ee22b94a4e57f3a40f4461e8b",
+    "serialization": {
+      "../caster_mount_runs/bc_limit_residual_cpu_v2_s4401/policy.json": {
+        "bytes": 3844294,
+        "newline_count": 150642,
+        "sha256": "176dd31ecd9d8c8211b3a9351dc18a3d7deae7c00c31cd690297f3da7e6fbbf2",
+        "trailing_newline": true
+      },
+      "../caster_mount_runs/residual_v2_native_export_cli/policy.json": {
+        "bytes": 2147235,
+        "newline_count": 0,
+        "sha256": "b0fb45a7d91b18947072053cca85371f55a3a33a790b85fc3a1943803a137b0f",
+        "trailing_newline": false
+      }
+    }
+  },
+  "contract": "native_export_cli_diagnostic_v1",
+  "device": "cpu",
+  "incumbent_policy_sha256": "176dd31ecd9d8c8211b3a9351dc18a3d7deae7c00c31cd690297f3da7e6fbbf2",
+  "motion_sha256": "77ff9aa2d128295c94914167ab014f9cb0a18bd92b2d11a7d0e2f42ab7d74855",
+  "omp_threads": "2",
+  "output_sha256": "b0fb45a7d91b18947072053cca85371f55a3a33a790b85fc3a1943803a137b0f",
+  "portable_command_documented_in": "../README.md",
+  "process_cpu_seconds": 18.136437,
+  "public_native_checkpoint": {
+    "all_25_tensors_bitwise_equal": true,
+    "all_non_path_native_values_equal": true,
+    "metadata_only_equivalence": "../release_inputs/portability.json",
+    "new_inference_or_physics_performed": false,
+    "path": "../release_inputs/residual_v2_model_0.pt",
+    "sha256": "aa0fbf5fad6d8c39791bdc4ff4032382786ae98cc76ffd8be8675ebff25b7872",
+    "tested_or_trained_original_sha256": "7fd6ff02b67d4170fef3309b0146b51bb2f07fb4fb56c63d8c63a57a7cea11fa"
+  },
+  "scope": "Real documented Tyro CLI; actor loading, reset, 100-step export parity only. No physical mounting qualification.",
+  "source_receipt_sha256": "ea5125a5aee3c3cc2b6c2f36a001fa092ccc0ff9ffeebffd8ba302e0c6675ab0",
+  "source_sha256": {
+    "src/mjlab/asset_zoo/robots/pupper_v3/pupper_constants.py": "8ccbb99b0c9afcb16f0923220a3033bdd46035c13434840a1f45e909a59cf23a",
+    "src/mjlab/envs/manager_based_rl_env.py": "df814fc0ad36b9a4099884f06dea04b43187eb80f3784b6306e2884bc62bfe92",
+    "src/mjlab/rl/runner.py": "12a8832355d9f3a73555d5ae2d15e03b29dc76e400a7fc378a8fa5a50b3fdcec",
+    "src/mjlab/rl/vecenv_wrapper.py": "d458aa421d72c979d0269a24e51a4b49a02e4ec8cb5a9d10e47290aa5d86a3e2",
+    "src/mjlab/sim/sim.py": "2f7e3e1672b75fa3863c677dbbd3e6a62e49b97953db64f0d8a261a0d45e52bc",
+    "src/mjlab/tasks/pupper/export.py": "e01fefb78462781fba0af3b737fc42c55a9b9b98b63b9fbe54f01a6a3fac5a3c",
+    "src/mjlab/tasks/tracking/config/pupper/env_cfgs.py": "84ce9ed0fd96df50e01bb0ec895629743b46099329dbaae1fa04813be3e00e1c",
+    "src/mjlab/tasks/tracking/config/pupper/export_trick.py": "d0972344e8ee52e62a47c6d4af6cb52f31fa121c5e3e0e4729de3577b920722f",
+    "src/mjlab/tasks/tracking/config/pupper/native_actor.py": "abcef8c2883f7ad270ff2bf0c2d097e463ae5ab356553faaffe45cf73c5661aa",
+    "src/mjlab/tasks/tracking/config/pupper/rl_cfg.py": "6635456e4756a40e54ab7d559cdec5d207bd4833d39be0bd691f6218fb77e932",
+    "src/mjlab/tasks/tracking/rl/runner.py": "e164fea87e81810a691a82a2afbcb0f8f9212d79df971662d2329fe7045e278b"
+  },
+  "source_unchanged_after": {
+    "src/mjlab/asset_zoo/robots/pupper_v3/pupper_constants.py": true,
+    "src/mjlab/envs/manager_based_rl_env.py": true,
+    "src/mjlab/rl/runner.py": true,
+    "src/mjlab/rl/vecenv_wrapper.py": true,
+    "src/mjlab/sim/sim.py": true,
+    "src/mjlab/tasks/pupper/export.py": true,
+    "src/mjlab/tasks/tracking/config/pupper/env_cfgs.py": true,
+    "src/mjlab/tasks/tracking/config/pupper/export_trick.py": true,
+    "src/mjlab/tasks/tracking/config/pupper/native_actor.py": true,
+    "src/mjlab/tasks/tracking/config/pupper/rl_cfg.py": true,
+    "src/mjlab/tasks/tracking/rl/runner.py": true
+  },
+  "status": "pass",
+  "torch_interop_threads": 2,
+  "torch_threads": 2,
+  "wall_seconds": 19.14371287499671
+}

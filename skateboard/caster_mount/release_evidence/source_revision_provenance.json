@@ -1,0 +1,69 @@
+{
+  "contract": "caster_source_revision_provenance_v1",
+  "current_source_hashes_are_in": "release_manifest.json source_files",
+  "current_source_physical_rerun_performed": false,
+  "integrated_upstream_commit": "c492fb3858d2edc1ded86de2ce8709688b6ec6da",
+  "new_inference_or_physics_by_packaging": 0,
+  "original_qualification_upstream_base_commit": "d2cb7d7bafdbf2dfb6166e0e8824223b55a78b69",
+  "policy_and_native_bytes_changed": false,
+  "purpose": "Link original execution evidence to the current reviewable source without rewriting execution receipts or claiming a new physical run.",
+  "qualification_launcher_delta": {
+    "actual_replacement_entry_sha256": "3d5ff91b6590e77d09cd3a46e6ada74e490e600be1c5260131fea147a1ab1dc9",
+    "archived_entry_sha256": "c4e7cca195f7fea88ea09ddd8a76b331ddf1b5e4acc73caeac995759fa66c891",
+    "change": "Replace empty-array expansion under Bash set -u with a validated optional scalar, tested with zero and one --resume argument.",
+    "new_test": "tests/test_caster_qualification_shell.py",
+    "record": "release_evidence/qualification_launcher_failure.json",
+    "source_archive_unchanged": true
+  },
+  "runtime_file_byte_identical_to_executed": true,
+  "source_gate_provenance": "Fitter reports retain original_teacher_law_sha256 for the data-generating source and teacher_law_sha256 for the actual current source; exact accepted source hashes are explicitly pinned.",
+  "source_stages": [
+    {
+      "name": "original executed source",
+      "record": "release_evidence/nominal_development.json",
+      "runtime_sha256": "6ba115fd18f8792cc5d358672b7312d5de494498554ed2c6f86d043bed6a7b43",
+      "sequence_sha256": "71915695a54299ca93c113cd4e03136e5db73ad01788eb8f3161616e883955da"
+    },
+    {
+      "all_files_literal_ast_equal": false,
+      "controller_literal_ast_equal_to_executed": true,
+      "name": "Ruff formatting and explicit compatibility/provenance edits",
+      "record": "release_evidence/format_provenance.json",
+      "record_sha256": "a0275bcd8f456f2b456ab71d41b0c06ffa104dd365eecd0dd689f89d43bd91e4",
+      "runtime_sha256": "6ba115fd18f8792cc5d358672b7312d5de494498554ed2c6f86d043bed6a7b43",
+      "sequence_sha256": "1f0df26c2f3f9fb9b8f8414e0b6e41814fd2beca38f49b64dfb9b9547dd695b6"
+    },
+    {
+      "controller_changes": "Adds type annotations/casts and an explicit teacher variable for optional teacher reporting; does not change the selected learned control law, timing, gains, targets, fades or physics.",
+      "literal_ast_equality_to_previous_stage_claimed": false,
+      "name": "typing fixes and legacy native actor validation",
+      "native_validation_change": "Projects legacy actor.* keys for model_state_dict checkpoint validation consistently with existing runner migration; actual checkpoint loading unchanged.",
+      "record": "release_evidence/introduced_type_fixes.json",
+      "record_sha256": "a15b69e9bcd3119c976e0be81e46928d1f0c794567852b8eeac12c9eb51885d7",
+      "runtime_sha256": "6ba115fd18f8792cc5d358672b7312d5de494498554ed2c6f86d043bed6a7b43",
+      "sequence_sha256": "f1a8524633b764a6b3618d40b68e195e5ee949a513f3609ac009fa27653467ac"
+    },
+    {
+      "accepted_exact_source_hashes": [
+        "5f1be690a8444cd1ac4be8078c076a002c4a52ff1ffc52deec49b093270e8b77",
+        "f8759585bc0cc64f04b24de93471a43ccc82b92fdba41c5afc85a860879af638",
+        "887c2c46b3cca9fab07013729f90121fb8f6462661e83574f984e90fdb52acf9"
+      ],
+      "change": "Accept the exact typed teacher source in the shared source guard and expose the actual pre-fit guard to regression tests; preserve original and formatted accepted hashes.",
+      "files": {
+        "skateboard/caster_mount/distill.py": "96de9395744ce7154a9bb2ad5de8f7752e60880357f56ea18f7b9004fa951fe0",
+        "tests/test_caster_mount_distill.py": "845d2510b197bdf7f378e5e8788732b44b3a75d18334eb1bc5a835527e1f6d9d"
+      },
+      "name": "teacher exact-source guard follow-up",
+      "targeted_validation": {
+        "meaningful_gate_checks": "Actual teacher file accepted; changed correction gain rejected.",
+        "new_NN_or_physics": 0,
+        "passed": 5,
+        "pytest_seconds": 0.12,
+        "ruff": "passed",
+        "source": "source owner execution receipt"
+      },
+      "teacher_delta_from_formatted_source": "Only a local arrays: dict[str, Any] annotation in save_dataset; numerical teacher law unchanged."
+    }
+  ]
+}

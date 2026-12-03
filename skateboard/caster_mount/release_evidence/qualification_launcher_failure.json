@@ -1,0 +1,20 @@
+{
+  "recorded_utc": "2026-12-03T03:20:47.742334+00:00",
+  "event": "qualification_launcher_failure_diagnosed_fixed",
+  "job_id": "54500189",
+  "state": "FAILED",
+  "exit_code": "1:0",
+  "allocation_seconds": 10,
+  "CPU_seconds": 0.852,
+  "MaxRSS_KiB": 97336,
+  "controls": 0,
+  "physics_steps": 0,
+  "NN_samples": 0,
+  "cause": "Bash set-u rejects empty caster_args array expansion before Apptainer exec",
+  "fix": "validated optional scalar expansion",
+  "entry_sha256": "3d5ff91b6590e77d09cd3a46e6ada74e490e600be1c5260131fea147a1ab1dc9",
+  "regression": "2 full entryscript cases pass Bash3.2.57 using recording container stand-in; noML/physics",
+  "archive_reused_sha256": "80c277253bc74396f869dfc51b4821ed2818c52590efe2a457ad071271099100",
+  "archived_entry_sha256": "c4e7cca195f7fea88ea09ddd8a76b331ddf1b5e4acc73caeac995759fa66c891",
+  "run_directories": "empty; retained as failed attempt; newrunname required because no batch.json"
+}

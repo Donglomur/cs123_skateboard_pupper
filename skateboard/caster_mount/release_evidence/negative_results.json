@@ -1,0 +1,168 @@
+{
+  "cases": [
+    {
+      "control_steps": 2184,
+      "failure": null,
+      "failure_reasons": [
+        [
+          "joint_limit"
+        ]
+      ],
+      "joint_limit_ever": [
+        true
+      ],
+      "learned_goal_pass": false,
+      "pass": false,
+      "passed": 0,
+      "run": "bc_controller_cpu_s43",
+      "shell_collision_ever": [
+        false
+      ],
+      "source_report_sha256": "b9fd8235e32112333f247487c5c0da0481454eda89bd095958e11066ef75ab1a",
+      "tipped_ever": [
+        false
+      ],
+      "trials": 1
+    },
+    {
+      "control_steps": 1092,
+      "failure": "RuntimeError: Controller tilt/nonfinite stop at t=21.000000s",
+      "failure_reasons": [
+        [
+          "shell_collision",
+          "tipped",
+          "hold_duration_or_terminal_readiness",
+          "ride_duration_contact_or_speed"
+        ]
+      ],
+      "joint_limit_ever": [
+        false
+      ],
+      "learned_goal_pass": false,
+      "pass": false,
+      "passed": 0,
+      "run": "distill_v1_controller_cpu_s43",
+      "shell_collision_ever": [
+        true
+      ],
+      "source_report_sha256": "32ad7f9078020c7cac503163fd8883390b57ee2d236562cad772ddc68806e311",
+      "tipped_ever": [
+        true
+      ],
+      "trials": 1
+    },
+    {
+      "control_steps": 900,
+      "failure": null,
+      "failure_reasons": [
+        [
+          "shell_collision",
+          "joint_limit",
+          "tipped",
+          "torque_saturation",
+          "hold_duration_or_terminal_readiness"
+        ]
+      ],
+      "joint_limit_ever": [
+        true
+      ],
+      "learned_goal_pass": null,
+      "pass": false,
+      "passed": 0,
+      "run": "refine_v3_cpu_eval_50_s43",
+      "shell_collision_ever": [
+        true
+      ],
+      "source_report_sha256": "e8f53f40819658ed8df4c5cf5f616d42e108395cebc72ba17c8fa30b50acd805",
+      "tipped_ever": [
+        true
+      ],
+      "trials": 1
+    },
+    {
+      "control_steps": 900,
+      "failure": null,
+      "failure_reasons": [
+        [
+          "shell_collision",
+          "joint_limit",
+          "tipped",
+          "torque_saturation",
+          "hold_duration_or_terminal_readiness"
+        ]
+      ],
+      "joint_limit_ever": [
+        true
+      ],
+      "learned_goal_pass": null,
+      "pass": false,
+      "passed": 0,
+      "run": "refine_v3_cpu_eval_100_s43",
+      "shell_collision_ever": [
+        true
+      ],
+      "source_report_sha256": "70cb747203c77919c5bdeefeaeba29a1b9b1e99636e7c35758ba96c15f8d803f",
+      "tipped_ever": [
+        true
+      ],
+      "trials": 1
+    },
+    {
+      "control_steps": 900,
+      "failure": null,
+      "failure_reasons": [
+        [
+          "shell_collision",
+          "joint_limit",
+          "tipped",
+          "hold_duration_or_terminal_readiness"
+        ]
+      ],
+      "joint_limit_ever": [
+        true
+      ],
+      "learned_goal_pass": null,
+      "pass": false,
+      "passed": 0,
+      "run": "refine_v3_cpu_eval_250_s43",
+      "shell_collision_ever": [
+        true
+      ],
+      "source_report_sha256": "8996575b8a3e4febb35a437ec749a210a82b783d4a1b381e0bf4e08b101997bb",
+      "tipped_ever": [
+        true
+      ],
+      "trials": 1
+    },
+    {
+      "control_steps": 900,
+      "failure": null,
+      "failure_reasons": [
+        [
+          "shell_collision",
+          "joint_limit",
+          "tipped",
+          "torque_saturation",
+          "hold_duration_or_terminal_readiness"
+        ]
+      ],
+      "joint_limit_ever": [
+        true
+      ],
+      "learned_goal_pass": null,
+      "pass": false,
+      "passed": 0,
+      "run": "refine_v3_cpu_eval_367_s43",
+      "shell_collision_ever": [
+        true
+      ],
+      "source_report_sha256": "915d2278f2d9817a8f9d3b7e0c94c5d7c41eb33392aa9ec2dd3b80ddf5a57750",
+      "tipped_ever": [
+        true
+      ],
+      "trials": 1
+    }
+  ],
+  "scope": "Historical development negatives; original BC and whole-network v1 controller cases used the approximate initialization transcription. PPO cases are raw nominal evaluations. No reverse-curriculum success is claimed.",
+  "selected_policy_sha256": "176dd31ecd9d8c8211b3a9351dc18a3d7deae7c00c31cd690297f3da7e6fbbf2"
+}

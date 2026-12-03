@@ -1,0 +1,62 @@
+{
+  "schema_version": 1,
+  "criteria_version": "caster_mount_physical_v1",
+  "recorded_before_scientific_execution": true,
+  "source_base": "d2cb7d7bafdbf2dfb6166e0e8824223b55a78b69",
+  "primary_endpoint": "Continuous learned walk -> circle mount -> automatic final-frame hold >=3 s -> square v19 forward ride; actual controller init/fades, no resets or teleports",
+  "optional_controller_route": "Also test triangle split hold (5 s initialization then >=3 s held stance) as an additional route, not a required step in the primary flow",
+  "raw_actor_diagnostic": {
+    "reference": "corrected gravity-feed-forward reference, explicitly scripted not learned",
+    "motion_s": 15.0,
+    "terminal_hold_s": 3.0,
+    "control_hz": 50,
+    "physics_hz": 250,
+    "development_seeds": [43, 44],
+    "initial_cases": 2,
+    "initial_profile": "nominal: no hardware randomization, exact board pose, straight caster"
+  },
+  "protected_evaluation": {
+    "seeds": [101, 102, 103, 104, 105, 106, 107, 108, 109, 110, 111, 112, 113, 114, 115, 116],
+    "exposure_rule": "Do not execute until a fixed candidate passes development; if exposed, retain results and declare them development before any tuning",
+    "prepared_envelope": {"board_x_m": [-0.01, 0.01], "board_y_m": [-0.01, 0.01], "board_yaw_rad": [-0.05, 0.05], "caster_angle_degrees": [-15, 15]},
+    "hardware": "Retain upstream play-mode hardware spread for prepared-envelope tests",
+    "arbitrary_caster_angles": "Separate stress test; no claim of arbitrary-caster feasibility"
+  },
+  "mount_hold": {
+    "hold_s": 3.0,
+    "terminal_continuous_ready_s": 1.5,
+    "required_support": "Both left feet carry >=1 N deck-normal load within traced-deck inset/height; both right feet carry >=1 N floor-normal load at floor height",
+    "absolute_relative_yaw_rad_lt": 0.08,
+    "absolute_xy_offset_error_m_lt": [0.04, 0.025],
+    "joint_rms_from_split_rad_lt": 0.3,
+    "absolute_body_roll_pitch_error_rad_lt": 0.15,
+    "robot_planar_speed_mps_lt": 0.10,
+    "board_planar_speed_mps_lt": 0.08,
+    "robot_and_board_angular_speed_radps_lt": 0.3
+  },
+  "whole_sequence": {
+    "nonzero_teleop_approach_s_at_least": 1.0,
+    "walking_real_displacement_required": true,
+    "reset_count": 0,
+    "shell_collision_count": 0,
+    "measured_joint_limit_violations": 0,
+    "joint_limit_tolerance_rad": 0.0001,
+    "finite_state_required": true,
+    "torque_model_limit_Nm": 3.0,
+    "torque_saturation_threshold_fraction": 0.95,
+    "maximum_saturated_physics_sample_fraction": 0.05,
+    "maximum_board_deck_or_chassis_tilt_rad": 0.35,
+    "maximum_robot_tilt_rad": 0.6,
+    "measurement": "Hard joint limits, finite physics state and actual actuator torque every physics substep; contacts and body geometry each control step"
+  },
+  "ride": {
+    "rider": "split_caster1_steer_v19_max0.3_policy.json",
+    "nonzero_forward_command_duration_s_at_least": 10.0,
+    "minimum_each_deck_foot_support_fraction": 0.9,
+    "mean_board_forward_speed_command_ratio": [0.7, 1.3],
+    "stationary_mount_limits_during_forward_ride": false,
+    "ground_contact_fraction": "Report each floor foot; do not require both feet continuously while walking/pushing"
+  },
+  "exit_codes": {"0": "physical criteria passed", "1": "valid completed evaluation failed physical criteria", "2": "configuration/runtime error; not a scientific result"},
+  "costs": "Record wall/process CPU seconds, physics steps, control samples and NN samples for every attempted evaluation"
+}

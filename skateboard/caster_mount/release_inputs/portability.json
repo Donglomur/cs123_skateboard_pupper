@@ -1,0 +1,338 @@
+{
+  "contract": "caster_release_metadata_portability_v1",
+  "failed_approach_status_preserved": true,
+  "fitter_pins_changed": false,
+  "metadata_path_string_replacements": 17,
+  "motion_reference_sha256_unchanged": "77ff9aa2d128295c94914167ab014f9cb0a18bd92b2d11a7d0e2f42ab7d74855",
+  "native_all_non_path_values_equal": true,
+  "native_all_tensors_bitwise_equal": true,
+  "native_array_records": [],
+  "native_changed_fields": [
+    {
+      "field": "/infos/caster_residual_distillation/physical_teacher_trajectories/0/path",
+      "portable_value": "bc_limit_teacher_cpu_s43/teacher_data.npz"
+    },
+    {
+      "field": "/infos/caster_residual_distillation/physical_teacher_trajectories/1/path",
+      "portable_value": "bc_limit_teacher_approach_cpu_s44/teacher_data.npz"
+    }
+  ],
+  "native_tensor_records": [
+    {
+      "dtype": "torch.float32",
+      "field": "/actor_state_dict/obs_normalizer._mean",
+      "sha256": "8843468341364e09b38f6db4ad32fea350e0c3426ec3778961a6a5cf0bada7bf",
+      "shape": [
+        1,
+        69
+      ]
+    },
+    {
+      "dtype": "torch.float32",
+      "field": "/actor_state_dict/obs_normalizer._var",
+      "sha256": "631b8409366e2d66927df6fe851b1476565c8766520858e1b6185a433cb884c2",
+      "shape": [
+        1,
+        69
+      ]
+    },
+    {
+      "dtype": "torch.float32",
+      "field": "/actor_state_dict/obs_normalizer._std",
+      "sha256": "b76fbb197e90bdbf9d196ce3d017259d68e851118f7a268a69ad37a16aa25773",
+      "shape": [
+        1,
+        69
+      ]
+    },
+    {
+      "dtype": "torch.int64",
+      "field": "/actor_state_dict/obs_normalizer.count",
+      "sha256": "bfd9863dc08d3f6725e3b5421cda77a45faf1b61fa4a8df7a7fdd13ba1b44f30",
+      "shape": []
+    },
+    {
+      "dtype": "torch.float32",
+      "field": "/actor_state_dict/distribution.std_param",
+      "sha256": "0acbc599246263385fe1452a4fe7d6a1cebd3d0e51e6cfe8eb3e636f423768a5",
+      "shape": [
+        12
+      ]
+    },
+    {
+      "dtype": "torch.float32",
+      "field": "/actor_state_dict/mlp.0.weight",
+      "sha256": "6c2e84333bb92b89dbc3c6862a6839499c917c214d7006101133a3644184311d",
+      "shape": [
+        320,
+        69
+      ]
+    },
+    {
+      "dtype": "torch.float32",
+      "field": "/actor_state_dict/mlp.0.bias",
+      "sha256": "ac8e83b0f669e0506740881e098eb865f34279d8a1c87fb50e42a68b935b6892",
+      "shape": [
+        320
+      ]
+    },
+    {
+      "dtype": "torch.float32",
+      "field": "/actor_state_dict/mlp.2.weight",
+      "sha256": "9bbbd0164f58203d0556710dbf2c60b88bbb7b394c4b7f225d2a6431d63d30ab",
+      "shape": [
+        192,
+        320
+      ]
+    },
+    {
+      "dtype": "torch.float32",
+      "field": "/actor_state_dict/mlp.2.bias",
+      "sha256": "b3ab940e56282cb5f5878c33903b8a5bee7262851a270b61bfc9d7d5b6a6318a",
+      "shape": [
+        192
+      ]
+    },
+    {
+      "dtype": "torch.float32",
+      "field": "/actor_state_dict/mlp.4.weight",
+      "sha256": "765cf25829665e2ee174baaf7cc196b1f38cc96b9a1fd71b5f8c82d14807ee61",
+      "shape": [
+        192,
+        192
+      ]
+    },
+    {
+      "dtype": "torch.float32",
+      "field": "/actor_state_dict/mlp.4.bias",
+      "sha256": "24fec7cb9c1f1a7de5f5d14fdadf620865d4d16cb9526e701d6c888af901307f",
+      "shape": [
+        192
+      ]
+    },
+    {
+      "dtype": "torch.float32",
+      "field": "/actor_state_dict/mlp.6.weight",
+      "sha256": "691040ed8631df3af04e18897143fe402d7f5a3a43565466216a78f38ab42ee6",
+      "shape": [
+        12,
+        192
+      ]
+    },
+    {
+      "dtype": "torch.float32",
+      "field": "/actor_state_dict/mlp.6.bias",
+      "sha256": "ae89cd9340201ac73c2e763a4e8d4953786e4f5e611fb04533e620ba79426706",
+      "shape": [
+        12
+      ]
+    },
+    {
+      "dtype": "torch.float32",
+      "field": "/critic_state_dict/obs_normalizer._mean",
+      "sha256": "afc249b32e5549092c980b1995ea5401e73af3fcda168c1da9ae1bdbfce0d447",
+      "shape": [
+        1,
+        156
+      ]
+    },
+    {
+      "dtype": "torch.float32",
+      "field": "/critic_state_dict/obs_normalizer._var",
+      "sha256": "3566b71e0f7a0f8bdd338a11010641bae6cc42f8154104eec94b8e5c2ce4b14a",
+      "shape": [
+        1,
+        156
+      ]
+    },
+    {
+      "dtype": "torch.float32",
+      "field": "/critic_state_dict/obs_normalizer._std",
+      "sha256": "3566b71e0f7a0f8bdd338a11010641bae6cc42f8154104eec94b8e5c2ce4b14a",
+      "shape": [
+        1,
+        156
+      ]
+    },
+    {
+      "dtype": "torch.int64",
+      "field": "/critic_state_dict/obs_normalizer.count",
+      "sha256": "af5570f5a1810b7af78caf4bc70a660f0df51e42baf91d4de5b2328de0e83dfc",
+      "shape": []
+    },
+    {
+      "dtype": "torch.float32",
+      "field": "/critic_state_dict/mlp.0.weight",
+      "sha256": "eb17688be5c921028bb7869a19c891985031f7b0421189e418c3a68dbefeb56f",
+      "shape": [
+        512,
+        156
+      ]
+    },
+    {
+      "dtype": "torch.float32",
+      "field": "/critic_state_dict/mlp.0.bias",
+      "sha256": "0807bd473444d7dfdfa1dd1051056d12433d7c1ff3d92f4a1fa466846bc48e68",
+      "shape": [
+        512
+      ]
+    },
+    {
+      "dtype": "torch.float32",
+      "field": "/critic_state_dict/mlp.2.weight",
+      "sha256": "c6a1b5149044bb5c3b35b26f40215e43125c4cd263827f628f30b02e788826aa",
+      "shape": [
+        256,
+        512
+      ]
+    },
+    {
+      "dtype": "torch.float32",
+      "field": "/critic_state_dict/mlp.2.bias",
+      "sha256": "dd9d69ec740e03f5731183065987c2c36a201ac03a8824e17e456d10d45da3c5",
+      "shape": [
+        256
+      ]
+    },
+    {
+      "dtype": "torch.float32",
+      "field": "/critic_state_dict/mlp.4.weight",
+      "sha256": "c92fd46a9d8a9633dd38496f9567eadaadc9829fde092ba0e86dd9a3c25fcabd",
+      "shape": [
+        128,
+        256
+      ]
+    },
+    {
+      "dtype": "torch.float32",
+      "field": "/critic_state_dict/mlp.4.bias",
+      "sha256": "fae4e10004808e2ca2095ca0a608b659e53b059250dc54f721a2304013351b8e",
+      "shape": [
+        128
+      ]
+    },
+    {
+      "dtype": "torch.float32",
+      "field": "/critic_state_dict/mlp.6.weight",
+      "sha256": "f270a8fa9a7c6d8a752b51168bbaeab69d452cbd2ff26183802687654063ea29",
+      "shape": [
+        1,
+        128
+      ]
+    },
+    {
+      "dtype": "torch.float32",
+      "field": "/critic_state_dict/mlp.6.bias",
+      "sha256": "aadeb33d54777a63e025324cc38f877e04714edf44fe6cc844ae64cd68f2a119",
+      "shape": [
+        1
+      ]
+    }
+  ],
+  "network_forward_calls": 0,
+  "normalizer_and_distribution_tensor_fields": [
+    "/actor_state_dict/obs_normalizer._mean",
+    "/actor_state_dict/obs_normalizer._var",
+    "/actor_state_dict/obs_normalizer._std",
+    "/actor_state_dict/obs_normalizer.count",
+    "/actor_state_dict/distribution.std_param",
+    "/critic_state_dict/obs_normalizer._mean",
+    "/critic_state_dict/obs_normalizer._var",
+    "/critic_state_dict/obs_normalizer._std",
+    "/critic_state_dict/obs_normalizer.count"
+  ],
+  "original_native_checkpoint_sha256": "7fd6ff02b67d4170fef3309b0146b51bb2f07fb4fb56c63d8c63a57a7cea11fa",
+  "original_training_archive_sha256": "b44efcc91084987b3ef68db68f6e4f863e0a484d1b0b1efefda0dff18c4d2168",
+  "physics_steps": 0,
+  "portable_native_checkpoint_sha256": "aa0fbf5fad6d8c39791bdc4ff4032382786ae98cc76ffd8be8675ebff25b7872",
+  "portable_reports": [
+    {
+      "changes": [
+        {
+          "field": "/arguments/output",
+          "portable_value": "bc_cpu_nominal_fixed_s44"
+        }
+      ],
+      "non_path_JSON_values_unchanged": true,
+      "original_sha256": "54456d532a19edf7768fa06975b23cda20fb8dd86cb607d1ecd287058cd54021",
+      "path": "bc_cpu_nominal_fixed_s44/report.json",
+      "portable_sha256": "be856cbf9657b36b71b87996461111ed95c382f9928dc74935206574ccb817ed"
+    },
+    {
+      "changes": [
+        {
+          "field": "/policies/walk/path",
+          "portable_value": "external/pupper_gait_deploy/policies/default_policy.json"
+        },
+        {
+          "field": "/policies/mount/path",
+          "portable_value": "bc_cpu_nominal_fixed_s44/policy.json"
+        },
+        {
+          "field": "/policies/ride/path",
+          "portable_value": "skateboard/policies/split_caster1_steer_v19_max0.3_policy.json"
+        },
+        {
+          "field": "/artifacts/trace.npz/path",
+          "portable_value": "bc_limit_teacher_cpu_s43/trace.npz"
+        },
+        {
+          "field": "/artifacts/template_model.mjb/path",
+          "portable_value": "bc_limit_teacher_cpu_s43/template_model.mjb"
+        },
+        {
+          "field": "/artifacts/model_fields.npz/path",
+          "portable_value": "bc_limit_teacher_cpu_s43/model_fields.npz"
+        },
+        {
+          "field": "/artifacts/teacher_data.npz/path",
+          "portable_value": "bc_limit_teacher_cpu_s43/teacher_data.npz"
+        }
+      ],
+      "non_path_JSON_values_unchanged": true,
+      "original_sha256": "5cd0d85b91e49608de33a4b7dd03f988fcda80610325061772e75ba0ef800d2a",
+      "path": "bc_limit_teacher_cpu_s43/report.json",
+      "portable_sha256": "a453a27911f263c9e2fc48a9c1b228bfa44811722d3a3bd07d9c168223bc6cde"
+    },
+    {
+      "changes": [
+        {
+          "field": "/policies/walk/path",
+          "portable_value": "external/pupper_gait_deploy/policies/default_policy.json"
+        },
+        {
+          "field": "/policies/mount/path",
+          "portable_value": "bc_cpu_nominal_fixed_s44/policy.json"
+        },
+        {
+          "field": "/policies/ride/path",
+          "portable_value": "skateboard/policies/split_caster1_steer_v19_max0.3_policy.json"
+        },
+        {
+          "field": "/artifacts/trace.npz/path",
+          "portable_value": "bc_limit_teacher_approach_cpu_s44/trace.npz"
+        },
+        {
+          "field": "/artifacts/template_model.mjb/path",
+          "portable_value": "bc_limit_teacher_approach_cpu_s44/template_model.mjb"
+        },
+        {
+          "field": "/artifacts/model_fields.npz/path",
+          "portable_value": "bc_limit_teacher_approach_cpu_s44/model_fields.npz"
+        },
+        {
+          "field": "/artifacts/teacher_data.npz/path",
+          "portable_value": "bc_limit_teacher_approach_cpu_s44/teacher_data.npz"
+        }
+      ],
+      "non_path_JSON_values_unchanged": true,
+      "original_sha256": "2a62d05fe9ecba49bd2ba10fa20602c87445122bef7c777b9fb6e5448cdcbb11",
+      "path": "bc_limit_teacher_approach_cpu_s44/report.json",
+      "portable_sha256": "b6f92b9335a7b322cd864de610e3a10df00694a4efa7aaf4ca8615dc9f4f8be5"
+    }
+  ],
+  "portable_training_archive_sha256": "2f54b88a77a68a644c3bd1816547d02df9522bc722d1f610d9c815a45c214987",
+  "scope": "Public copies normalize machine-specific path metadata only. Original local native checkpoint, reports and archive are retained. No model construction, NN inference, training or physics.",
+  "selected_policy_sha256_unchanged": "176dd31ecd9d8c8211b3a9351dc18a3d7deae7c00c31cd690297f3da7e6fbbf2",
+  "unchanged_ML_input_file_count": 5
+}

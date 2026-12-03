@@ -1,0 +1,97 @@
+{
+  "scope": "stock validators and temporary installer dry run; no hardware or performance qualification",
+  "stock_repository": "https://github.com/cs123-stanford/pupper_gait_deploy",
+  "stock_commit": "70df56dd47e98195b7d51fe7ff7194a2581b0e0d",
+  "stock_source_sha256": {
+    "install.py": "67f65f4f2fd9501cc4b82bf68cf87032010c71fbbf291a582836e35b9f2ddec5",
+    "download_policy.py": "f69f3f82a93bb672282fc7012165b188fad188cc730ab4fe4f9741c5a9fce164",
+    "config.yaml": "d4049ebfe34c53455b469111f14437de93e7eb7f38887c1e59865676869217f3",
+    "launch.py": "b45d17ea2212ecc85a4fd717ec77a262c4c276ae2842a20b0465e32ad08671a5"
+  },
+  "stock_archive_sha256": "652b2f38668a223409d3ba0bb4e0192b92ed854b839bbbcd6cb1c278acf98b73",
+  "checked_mount_repository_path": "skateboard/policies/skate_mount_caster_residual_v2_policy.json",
+  "checked_mount_sha256": "176dd31ecd9d8c8211b3a9351dc18a3d7deae7c00c31cd690297f3da7e6fbbf2",
+  "checked_mount_status": "selected standalone residual v2; corrected stock520 startup nominal simulation PASS in two development cases including one nonzero approach; one prepared CPU development case FAIL; broader robustness and hardware unqualified",
+  "v19_sha256": "d8e0d211a744dd1381434c07b41655f0a4525e6dfac7e3065a0da3b7e1d73f85",
+  "walk_sha256": "ecf3a4ab8ea392dccda64977faa29d813dadc0d6099ae3abff5f84cc57156712",
+  "runbook_sha256": "54c6c10ff005acd976df2565552aad76699dbee5792e0c1ac5ee2e1b54ec0141",
+  "checks": {
+    "stock_mount_validator": {
+      "exit_code": 0,
+      "pass": true
+    },
+    "stock_v19_validator": {
+      "exit_code": 0,
+      "pass": true
+    },
+    "stock_install_dry_run": {
+      "exit_code": 0,
+      "pass": true
+    },
+    "dry_run_destination_unchanged": {
+      "pass": true
+    },
+    "document_bash_syntax": {
+      "pass": true,
+      "blocks": 3,
+      "executed": false,
+      "fail_fast_subshells": true
+    }
+  },
+  "log_sha256": {
+    "stock_mount_validator.stdout.txt": "2d6bd3a0de43d3274540e00a59d851c3c26f45f6920e478b34f84e8d95a01e07",
+    "stock_mount_validator.stderr.txt": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "stock_v19_validator.stdout.txt": "154d117bf86c77589efa0ebb2c49352ffdaef7a44ffa3aa83f50182d1666c29c",
+    "stock_v19_validator.stderr.txt": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "stock_install_dry_run.stdout.txt": "665a102a1dbd29cbe7dd84a7ca4251ff0439c37b518d9fe29ffd47e92fe790e9",
+    "stock_install_dry_run.stderr.txt": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  },
+  "prior_BC_receipt_sha256": "307b14a0fc9d80ad7cbefbeae9306488a23c7dc4a9111c4b4394dff37fcc89f5",
+  "prior_BC_receipt_preserved_outside_git": true,
+  "physics_steps": 0,
+  "NN_evaluations": 0,
+  "ROS_launched": false,
+  "build_executed": false,
+  "hardware_or_SSH_access": false,
+  "network_access": false,
+  "wall_seconds": 0.8362747920036782,
+  "process_tree_cpu_seconds": 0.45292,
+  "temporary_stock_and_destination_removed": true,
+  "qualification_scope_note": "Unchanged policy bytes retain original stock validator/installer dry-run results; no repeat validator or installer was run for this annotation. Corrected v2 simulation passes two nominal development cases, including one approach. One prepared CPU development case failed during mounting despite passing entry parking, with shell-contact/joint-limit/tipping failures and no hold or ride. Broader robustness is unqualified; protected-seed and hardware qualification remain pending.",
+  "nominal_simulation_scope": {
+    "residual_v2_stock520_controller_cpu_s43": {
+      "report_sha256": "75c70cb63f78ef624bd6d616005002a456623a5c3cd65794fa804e6ad09e6e97",
+      "pass": true,
+      "learned_goal_pass": false,
+      "seed": 43,
+      "profile": "nominal",
+      "initialization_target_hz": 520,
+      "policy_inference_hz": 52
+    },
+    "residual_v2_stock520_approach_cpu_s44": {
+      "report_sha256": "ad123119746bb31b5dc3ceaf4f40203520ea1107b55f23561f469b004cabcfce",
+      "pass": true,
+      "learned_goal_pass": true,
+      "seed": 44,
+      "profile": "nominal",
+      "initialization_target_hz": 520,
+      "policy_inference_hz": 52
+    }
+  },
+  "previous_scope_annotation_sha256": "cf1d6a73e22204760d73286e1586afb359f878d5d94de51702a061da214f0cb6",
+  "same_bytes_validation_repeated": false,
+  "prepared_development_failure": {
+    "evidence": "release_evidence/prepared_development_failure.json",
+    "source_report_sha256": "89f946e624eeb7b822a318a3bd8f12858c6d3de4ae122652ec49e64853ec6045",
+    "seed": 43,
+    "device": "cpu",
+    "pass": false,
+    "approach_pass": true,
+    "first_shell_contact_s": 17.3269,
+    "first_shell_contact_reference_frame": 315,
+    "stop_s": 20.961538,
+    "hold_reached": false,
+    "ride_reached": false,
+    "scope": "One prepared development failure; no success-rate claim"
+  }
+}

@@ -1,0 +1,86 @@
+{
+  "approach_pass": true,
+  "candidate_sha256": "176dd31ecd9d8c8211b3a9351dc18a3d7deae7c00c31cd690297f3da7e6fbbf2",
+  "contract": "caster_prepared_development_failure_v1",
+  "control_steps": 1090,
+  "diagnosis": "Further mechanism diagnosis pending; parking passed but mounting failed before hold or ride.",
+  "effect_on_release_scope": "The two nominal cases remain passed. Prepared robustness is not qualified; hardware remains untested.",
+  "executed_harness_sha256": "71915695a54299ca93c113cd4e03136e5db73ad01788eb8f3161616e883955da",
+  "executed_runtime_sha256": "6ba115fd18f8792cc5d358672b7312d5de494498554ed2c6f86d043bed6a7b43",
+  "failure_reasons": [
+    [
+      "shell_collision",
+      "joint_limit",
+      "tipped",
+      "hold_duration_or_terminal_readiness",
+      "ride_duration_contact_or_speed",
+      "controller_safety_stop"
+    ]
+  ],
+  "full_trace_in_git": false,
+  "hold_duration_s": 0.0,
+  "joint_limit_ever": [
+    true
+  ],
+  "learned_goal_pass": false,
+  "mount_entry": {
+    "board_offset_body_m": [
+      0.007897816517908465,
+      0.23105834701292194,
+      -0.12546592950820923
+    ],
+    "expected_offset_xy_m": [
+      0.0035,
+      0.23
+    ],
+    "relative_yaw_rad": 0.05190582668680577,
+    "xy_error_m": [
+      0.004397816517908465,
+      0.0010583470129219286
+    ]
+  },
+  "nonfinite_ever": [
+    false
+  ],
+  "outer_process_cost_root_receipt": {
+    "CPU_seconds": 109.789226,
+    "wall_seconds": 111.7226
+  },
+  "pass": false,
+  "physical_stop": {
+    "exception": "PhysicalSafetyStop",
+    "message": "Controller tilt/nonfinite stop at t=20.961538s",
+    "reason": "controller_safety_stop",
+    "time_s": 20.96153846153846
+  },
+  "physics_steps": 10900,
+  "policy_inferences": 882,
+  "profile": "prepared",
+  "report_internal_cost": {
+    "CPU_seconds": 107.616395,
+    "wall_seconds": 109.30550033401232
+  },
+  "reset_ever": [
+    false
+  ],
+  "ride_duration_s": [
+    0.0
+  ],
+  "run_name": "residual_v2_stock520_prepared_cpu_s43",
+  "scope": "One prepared CPU development case with the frozen selected learned candidate. This is a failure, not a robustness success-rate estimate; protected seeds remain unclaimed.",
+  "seed": 43,
+  "shell_collision_ever": [
+    true
+  ],
+  "source_archive_sha256": "80c277253bc74396f869dfc51b4821ed2818c52590efe2a457ad071271099100",
+  "source_report_sha256": "89f946e624eeb7b822a318a3bd8f12858c6d3de4ae122652ec49e64853ec6045",
+  "tipped_ever": [
+    true
+  ],
+  "trace_sha256": "90713ef4e8328e761ed3ae2dd0062b63cf2e5abc73067b103e95693ea023a1a2",
+  "walking_displacement_m": [
+    0.10027645528316498,
+    -0.006983287166804075,
+    -0.002080470323562622
+  ]
+}

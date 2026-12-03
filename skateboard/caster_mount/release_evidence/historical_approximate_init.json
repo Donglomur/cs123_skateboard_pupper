@@ -1,0 +1,223 @@
+{
+  "actual_nonzero_approach_pass": true,
+  "both_selected_development_cases_pass": true,
+  "candidate_sha256": "176dd31ecd9d8c8211b3a9351dc18a3d7deae7c00c31cd690297f3da7e6fbbf2",
+  "cases": [
+    {
+      "artifact_sha256": {
+        "protocol.json": "f1c4c38f01516f0b6bae2487430745ddb4fcdc8feb6a8717e6d8f509dd14ba2d",
+        "report.json": "78da9abe85c32599957761db57e9b07f8bf57f9e1abe263d0a29e14c213dd1a4",
+        "trace.npz": "0f6a15b606fa3daa35270f94635a0b47b587725f33b1a74c9d07f2d90565fd5b"
+      },
+      "candidate_sha256": "176dd31ecd9d8c8211b3a9351dc18a3d7deae7c00c31cd690297f3da7e6fbbf2",
+      "control_steps": 2184,
+      "exact_stock_cadence_qualified": false,
+      "full_sequence_pass": true,
+      "hold_ready_s": [
+        2.999999999999994
+      ],
+      "learned_goal_pass": false,
+      "minimum_margin_joint_index": 1,
+      "minimum_margin_time_s": 16.28846153846154,
+      "minimum_measured_joint_margin_rad": 0.008981078863143921,
+      "physics_joint_limit_ever": [
+        false
+      ],
+      "physics_steps": 21840,
+      "policy_inferences": 1872,
+      "qualification_scope": "historical approximate initialization transcription only",
+      "repeat_comparison": {
+        "actions_bitwise_equal": true,
+        "prior_partial_controls": 1241,
+        "qpos_bitwise_equal": true,
+        "qpos_max_abs_difference": 0.0
+      },
+      "ride_deck_contact_fraction": [
+        [
+          1.0,
+          0.9826923076923076
+        ]
+      ],
+      "ride_duration_s": [
+        10.0
+      ],
+      "ride_speed_ratio": [
+        1.077701866550885
+      ],
+      "ride_travel_m": [
+        2.155403865588596
+      ],
+      "safety_flags": {
+        "nonfinite_ever": [
+          false
+        ],
+        "reset_ever": [
+          false
+        ],
+        "shell_collision_ever": [
+          false
+        ],
+        "tipped_ever": [
+          false
+        ]
+      },
+      "scope": "Complete nominal52Hz software-button sequence with neutral walking prefix; approach/robustness not established by this case.",
+      "source_protocol_sha256": "f1c4c38f01516f0b6bae2487430745ddb4fcdc8feb6a8717e6d8f509dd14ba2d",
+      "source_report_sha256": "78da9abe85c32599957761db57e9b07f8bf57f9e1abe263d0a29e14c213dd1a4",
+      "source_run": "residual_v2_controller_cpu_s43_complete",
+      "status": "STRICT_NOMINAL_NEUTRAL_PREFIX_PASS",
+      "tested_input_sha256": {
+        "skateboard/caster_mount/controller_runtime.py": "23281062793e9745b11b0aa9e5dd8cb48af42b75c9b2130763a314c89a88cc1e",
+        "skateboard/caster_mount/controller_sequence.py": "dbb27197b0e2b4bd6e448290d92a402e309ffc655308d5e47d34a8e8d4243b80",
+        "skateboard/caster_mount/evaluate.py": "f25ff52847fc3292c23dfe269244719eb0bf8fd30502953f6119bcd511831147",
+        "skateboard/caster_mount/metrics.py": "322d2424a7b3fb31b6b9bfad53fd2d352ec3b946e4bdd714a2e0f254df2a0fc7",
+        "src/mjlab/tasks/tracking/config/pupper/tricks/skate_mount.npz": "77ff9aa2d128295c94914167ab014f9cb0a18bd92b2d11a7d0e2f42ab7d74855"
+      }
+    },
+    {
+      "FR2_min_margin_rad": 0.011647999286651611,
+      "FR2_min_rad": -0.40835198760032654,
+      "artifact_sha256": {
+        "protocol.json": "28427ca85695b44b6b93a3b627887ea3e31d2b79f79f2a61daa23a24ab2028bd",
+        "report.json": "a779dfc6dac9fbd3a39d8e8f1706308caf16cd4abb550eb168ff2700b810e42d",
+        "trace.npz": "fd128546efa9cdc81afe8e4bc21574a79e2835ab05ee5c294dcc768c1ae85aec"
+      },
+      "buttons": [
+        {
+          "button": "x",
+          "mode": "walk",
+          "policy_sha256": "ecf3a4ab8ea392dccda64977faa29d813dadc0d6099ae3abff5f84cc57156712",
+          "time_s": 0.0
+        },
+        {
+          "button": "circle",
+          "mode": "mount",
+          "policy_sha256": "176dd31ecd9d8c8211b3a9351dc18a3d7deae7c00c31cd690297f3da7e6fbbf2",
+          "time_s": 7.0
+        },
+        {
+          "button": "square",
+          "mode": "ride",
+          "policy_sha256": "d8e0d211a744dd1381434c07b41655f0a4525e6dfac7e3065a0da3b7e1d73f85",
+          "time_s": 29.0
+        },
+        {
+          "button": "stop",
+          "mode": "ride",
+          "time_s": 43.0
+        }
+      ],
+      "candidate_sha256": "176dd31ecd9d8c8211b3a9351dc18a3d7deae7c00c31cd690297f3da7e6fbbf2",
+      "control_steps": 2236,
+      "exact_stock_cadence_qualified": false,
+      "fixed_initial_board_x_offset_m": 0.1273,
+      "hold_ready_s": [
+        2.999999999999994
+      ],
+      "learned_goal_pass": true,
+      "minimum_margin_joint_index": 10,
+      "minimum_margin_joint_name": "back-left middle",
+      "minimum_margin_time_s": 17.442307692307693,
+      "minimum_measured_joint_margin_rad": 0.011031091213226318,
+      "mount_entry": {
+        "board_offset_body_m": [
+          0.0035352772272777885,
+          0.23277214747280342,
+          -0.12599478662014008
+        ],
+        "expected_offset_xy_m": [
+          0.0035,
+          0.23
+        ],
+        "relative_yaw_rad": 0.011347824575515197,
+        "xy_error_m": [
+          3.5277227277788394e-05,
+          0.00277214747280341
+        ]
+      },
+      "pass": true,
+      "physics_steps": 22360,
+      "policy_inferences": 1924,
+      "qualification_scope": "historical approximate initialization transcription only",
+      "ride_deck_contact_fraction": [
+        [
+          1.0,
+          0.9807692307692307
+        ]
+      ],
+      "ride_duration_s": [
+        10.0
+      ],
+      "ride_speed_ratio": [
+        1.0774316509476733
+      ],
+      "ride_travel_m": [
+        2.154863434348954
+      ],
+      "runtime_external_teacher": false,
+      "safety_flags": {
+        "joint_limit_ever": [
+          false
+        ],
+        "nonfinite_ever": [
+          false
+        ],
+        "reset_ever": [
+          false
+        ],
+        "shell_collision_ever": [
+          false
+        ],
+        "tipped_ever": [
+          false
+        ]
+      },
+      "scope": "One complete nominal development case at52Hz controller/520Hz physics, using source-transcribed software buttons. Prepared-envelope robustness, physical gamepad/ROS binary execution, and real-robot deployment remain unqualified.",
+      "source_protocol_sha256": "28427ca85695b44b6b93a3b627887ea3e31d2b79f79f2a61daa23a24ab2028bd",
+      "source_report_sha256": "a779dfc6dac9fbd3a39d8e8f1706308caf16cd4abb550eb168ff2700b810e42d",
+      "source_run": "residual_v2_approach_cpu_s44_complete",
+      "status": "STRICT_NOMINAL_WALK_MOUNT_HOLD_RIDE_PASS",
+      "tested_input_sha256": {
+        "skateboard/caster_mount/controller_runtime.py": "23281062793e9745b11b0aa9e5dd8cb48af42b75c9b2130763a314c89a88cc1e",
+        "skateboard/caster_mount/controller_sequence.py": "dbb27197b0e2b4bd6e448290d92a402e309ffc655308d5e47d34a8e8d4243b80",
+        "skateboard/caster_mount/evaluate.py": "f25ff52847fc3292c23dfe269244719eb0bf8fd30502953f6119bcd511831147",
+        "skateboard/caster_mount/metrics.py": "322d2424a7b3fb31b6b9bfad53fd2d352ec3b946e4bdd714a2e0f254df2a0fc7",
+        "src/mjlab/tasks/tracking/config/pupper/tricks/skate_mount.npz": "77ff9aa2d128295c94914167ab014f9cb0a18bd92b2d11a7d0e2f42ab7d74855"
+      },
+      "torque_saturated_fraction": [
+        0.00017889087656529517
+      ],
+      "walk_command_duration_s": 1.0,
+      "walk_command_mps": 0.1,
+      "walking_displacement_m": [
+        0.11059394478797913,
+        -0.0023943318519741297,
+        -0.0024549514055252075
+      ]
+    }
+  ],
+  "complete_case_costs": {
+    "controls": 4420,
+    "cpu_seconds": 442.061676,
+    "nn_samples": 3796,
+    "physics_steps": 44200,
+    "wall_seconds": 456.3936308330158
+  },
+  "contract": "caster_residual_v2_approximate_controller_evidence_v1",
+  "criteria_changed": false,
+  "exact_stock_cadence_qualified": false,
+  "historical_result_note": "Original per-case pass fields below preserve the old harness result; they are not reclassified as exact-stock passes.",
+  "input_contract": "69 inputs, history1; no board/contact observations",
+  "known_transcription_issues": {
+    "initialization_target_update_hz_stock": 520,
+    "initialization_target_update_hz_tested": 52,
+    "prepared_profile_issue": "true joint position versus biased measured joint position mismatch; correction and evaluation pending"
+  },
+  "network": "frozen learned BC plus learned encoder residual compiled into one69\u2192320\u2192192\u2192192\u219212 ELU MLP",
+  "previous_resource_incomplete_attempt": "residual_v2_controller_cpu_s43.receipt.json",
+  "protected_seeds_exposed": [],
+  "qualification_status": "approximate_initialization_transcription_only",
+  "runtime_external_teacher": false,
+  "scope": "Two nominal development cases in an approximate initialization transcription; one has a nonzero approach. Exact stock cadence qualification is pending.",
+  "source_aggregate_sha256": "8b98a94a2913008f576deea61dc477a8ff6e3a81ff4ca27149f7f32580edbde2"
+}

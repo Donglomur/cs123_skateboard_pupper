@@ -1,0 +1,302 @@
+{
+  "actual_nonzero_approach_pass": true,
+  "both_selected_development_cases_pass": true,
+  "candidate_sha256": "176dd31ecd9d8c8211b3a9351dc18a3d7deae7c00c31cd690297f3da7e6fbbf2",
+  "cases": [
+    {
+      "FR2_min_margin_rad": 0.008939981460571289,
+      "FR2_min_rad": -0.41106000542640686,
+      "artifact_sha256": {
+        "protocol.json": "baa90027becfe2ac84989078d0c6d462c4c00adc3e1ed0bb4cab9acdf62fad54",
+        "report.json": "75c70cb63f78ef624bd6d616005002a456623a5c3cd65794fa804e6ad09e6e97",
+        "startup_coordinate_audit.json": "6e94608e0de70ae2e0b4bf310639027cff1962a1e03206048935b3e560c453ff",
+        "trace.npz": "5676769d8cca04f04064636c91d2607089fe2681ca09d8eeabdd619268f96b4f"
+      },
+      "buttons": [
+        {
+          "button": "x",
+          "mode": "walk",
+          "policy_sha256": "ecf3a4ab8ea392dccda64977faa29d813dadc0d6099ae3abff5f84cc57156712",
+          "time_s": 0.0
+        },
+        {
+          "button": "circle",
+          "mode": "mount",
+          "policy_sha256": "176dd31ecd9d8c8211b3a9351dc18a3d7deae7c00c31cd690297f3da7e6fbbf2",
+          "time_s": 6.0
+        },
+        {
+          "button": "square",
+          "mode": "ride",
+          "policy_sha256": "d8e0d211a744dd1381434c07b41655f0a4525e6dfac7e3065a0da3b7e1d73f85",
+          "time_s": 28.0
+        },
+        {
+          "button": "stop",
+          "mode": "ride",
+          "time_s": 42.0
+        }
+      ],
+      "candidate_sha256": "176dd31ecd9d8c8211b3a9351dc18a3d7deae7c00c31cd690297f3da7e6fbbf2",
+      "case": "residual_v2_stock520_controller_cpu_s43",
+      "control_hz": 52,
+      "control_steps": 2184,
+      "controller_contract": "caster_controller_sequence_v2",
+      "fixed_initial_board_x_offset_m": 0.0,
+      "hold_ready_s": [
+        2.999999999999994
+      ],
+      "independent_saved_trace_review": "Confirmed by metrics_review without inference or physics",
+      "initialization_target_hz": 520,
+      "initialization_target_updates": 3120,
+      "input_paths_normalized_for_release": true,
+      "input_sha256": {
+        "skateboard/caster_mount/controller_runtime.py": "6ba115fd18f8792cc5d358672b7312d5de494498554ed2c6f86d043bed6a7b43",
+        "skateboard/caster_mount/controller_sequence.py": "71915695a54299ca93c113cd4e03136e5db73ad01788eb8f3161616e883955da",
+        "skateboard/caster_mount/evaluate.py": "f25ff52847fc3292c23dfe269244719eb0bf8fd30502953f6119bcd511831147",
+        "skateboard/caster_mount/metrics.py": "322d2424a7b3fb31b6b9bfad53fd2d352ec3b946e4bdd714a2e0f254df2a0fc7",
+        "skateboard/policies/skate_mount_caster_residual_v2_policy.json": "176dd31ecd9d8c8211b3a9351dc18a3d7deae7c00c31cd690297f3da7e6fbbf2",
+        "src/mjlab/tasks/tracking/config/pupper/tricks/skate_mount.npz": "77ff9aa2d128295c94914167ab014f9cb0a18bd92b2d11a7d0e2f42ab7d74855"
+      },
+      "joint_measurement": "joint_pos_biased",
+      "learned_goal_pass": false,
+      "minimum_margin_joint_index": 1,
+      "minimum_margin_time_s": 16.28846153846154,
+      "minimum_measured_joint_margin_rad": 0.008939981460571289,
+      "mount_entry": {
+        "board_offset_body_m": [
+          -0.0016754305222766604,
+          0.22858977388317137,
+          -0.1263553500175476
+        ],
+        "expected_offset_xy_m": [
+          0.0035,
+          0.23
+        ],
+        "relative_yaw_rad": -0.003713344472488611,
+        "xy_error_m": [
+          -0.00517543052227666,
+          -0.0014102261168286445
+        ]
+      },
+      "nominal_encoder_bias_max_abs_rad": 0.0,
+      "packaged_startup_audit": "stock520_neutral_startup_audit.json",
+      "pass": true,
+      "physics_hz": 520,
+      "physics_steps": 21840,
+      "policy_inference_hz": 52,
+      "policy_inferences": 1872,
+      "profile": "nominal",
+      "receipt_sha256": "2c59d75f6e383aaaeb02bc90ee31a01b1afb28a1c593097a9f1d86f777af5f1e",
+      "ride_deck_contact_fraction": [
+        [
+          1.0,
+          0.9865384615384616
+        ]
+      ],
+      "ride_duration_s": [
+        10.0
+      ],
+      "ride_speed_ratio": [
+        1.0783355557957928
+      ],
+      "ride_travel_m": [
+        2.156671244156314
+      ],
+      "runtime_external_teacher": false,
+      "safety_flags": {
+        "joint_limit_ever": [
+          false
+        ],
+        "nonfinite_ever": [
+          false
+        ],
+        "reset_ever": [
+          false
+        ],
+        "shell_collision_ever": [
+          false
+        ],
+        "tipped_ever": [
+          false
+        ]
+      },
+      "scope": "Nominal development simulation with corrected stock 520 Hz initialization and 52 Hz software policy/button updates; ideal IMU and rounded motor delay. Protected-envelope robustness, gamepad/ROS binary execution, and hardware remain unqualified.",
+      "seed": 43,
+      "startup_coordinate_audit_pass": true,
+      "status": "STRICT_NOMINAL_STOCK520_PASS",
+      "target_coordinates": "encoder_command_then_single_bias_subtraction_before_actuator_delay",
+      "torque_saturated_fraction": [
+        0.00018315018315018315
+      ],
+      "walk_command_duration_s": 0.0,
+      "walk_command_mps": 0.0,
+      "walking_displacement_m": [
+        0.0,
+        0.0,
+        0.0
+      ]
+    },
+    {
+      "FR2_min_margin_rad": 0.012247174978256226,
+      "FR2_min_rad": -0.4077528119087219,
+      "artifact_sha256": {
+        "protocol.json": "dafe03769fa0e8a948a4cc32a2435e328f0fa5a2df592293a66b16785faa1dbc",
+        "report.json": "ad123119746bb31b5dc3ceaf4f40203520ea1107b55f23561f469b004cabcfce",
+        "startup_coordinate_audit.json": "d07f4514fcf57792755493f1b27c4ef86db9d2a40b6d40b00a25efac8a2f6286",
+        "trace.npz": "1bb96e3270f68c20133daa6b38e5c1b0866d023e471a19a7fbce15292b2ed646"
+      },
+      "buttons": [
+        {
+          "button": "x",
+          "mode": "walk",
+          "policy_sha256": "ecf3a4ab8ea392dccda64977faa29d813dadc0d6099ae3abff5f84cc57156712",
+          "time_s": 0.0
+        },
+        {
+          "button": "circle",
+          "mode": "mount",
+          "policy_sha256": "176dd31ecd9d8c8211b3a9351dc18a3d7deae7c00c31cd690297f3da7e6fbbf2",
+          "time_s": 7.0
+        },
+        {
+          "button": "square",
+          "mode": "ride",
+          "policy_sha256": "d8e0d211a744dd1381434c07b41655f0a4525e6dfac7e3065a0da3b7e1d73f85",
+          "time_s": 29.0
+        },
+        {
+          "button": "stop",
+          "mode": "ride",
+          "time_s": 43.0
+        }
+      ],
+      "candidate_sha256": "176dd31ecd9d8c8211b3a9351dc18a3d7deae7c00c31cd690297f3da7e6fbbf2",
+      "case": "residual_v2_stock520_approach_cpu_s44",
+      "control_hz": 52,
+      "control_steps": 2236,
+      "controller_contract": "caster_controller_sequence_v2",
+      "fixed_initial_board_x_offset_m": 0.1273,
+      "hold_ready_s": [
+        2.999999999999994
+      ],
+      "independent_saved_trace_review": "Confirmed by metrics_review without inference or physics",
+      "initialization_target_hz": 520,
+      "initialization_target_updates": 3120,
+      "input_paths_normalized_for_release": true,
+      "input_sha256": {
+        "skateboard/caster_mount/controller_runtime.py": "6ba115fd18f8792cc5d358672b7312d5de494498554ed2c6f86d043bed6a7b43",
+        "skateboard/caster_mount/controller_sequence.py": "71915695a54299ca93c113cd4e03136e5db73ad01788eb8f3161616e883955da",
+        "skateboard/caster_mount/evaluate.py": "f25ff52847fc3292c23dfe269244719eb0bf8fd30502953f6119bcd511831147",
+        "skateboard/caster_mount/metrics.py": "322d2424a7b3fb31b6b9bfad53fd2d352ec3b946e4bdd714a2e0f254df2a0fc7",
+        "skateboard/policies/skate_mount_caster_residual_v2_policy.json": "176dd31ecd9d8c8211b3a9351dc18a3d7deae7c00c31cd690297f3da7e6fbbf2",
+        "src/mjlab/tasks/tracking/config/pupper/tricks/skate_mount.npz": "77ff9aa2d128295c94914167ab014f9cb0a18bd92b2d11a7d0e2f42ab7d74855"
+      },
+      "joint_measurement": "joint_pos_biased",
+      "learned_goal_pass": true,
+      "minimum_margin_joint_index": 10,
+      "minimum_margin_time_s": 17.442307692307693,
+      "minimum_measured_joint_margin_rad": 0.011295914649963379,
+      "mount_entry": {
+        "board_offset_body_m": [
+          0.0034072473162784825,
+          0.23264953945628625,
+          -0.12604407966136932
+        ],
+        "expected_offset_xy_m": [
+          0.0035,
+          0.23
+        ],
+        "relative_yaw_rad": 0.011572675568110924,
+        "xy_error_m": [
+          -9.275268372151754e-05,
+          0.0026495394562862373
+        ]
+      },
+      "nominal_encoder_bias_max_abs_rad": 0.0,
+      "packaged_startup_audit": "stock520_approach_startup_audit.json",
+      "pass": true,
+      "physics_hz": 520,
+      "physics_steps": 22360,
+      "policy_inference_hz": 52,
+      "policy_inferences": 1924,
+      "profile": "nominal",
+      "receipt_sha256": "15308521c04ac895bcba41e9d3d1c5018c36a87a14412351abd98881db025b87",
+      "ride_deck_contact_fraction": [
+        [
+          1.0,
+          0.9807692307692307
+        ]
+      ],
+      "ride_duration_s": [
+        10.0
+      ],
+      "ride_speed_ratio": [
+        1.077999654204606
+      ],
+      "ride_travel_m": [
+        2.1559994409326464
+      ],
+      "runtime_external_teacher": false,
+      "safety_flags": {
+        "joint_limit_ever": [
+          false
+        ],
+        "nonfinite_ever": [
+          false
+        ],
+        "reset_ever": [
+          false
+        ],
+        "shell_collision_ever": [
+          false
+        ],
+        "tipped_ever": [
+          false
+        ]
+      },
+      "scope": "Nominal development simulation with corrected stock 520 Hz initialization and 52 Hz software policy/button updates; ideal IMU and rounded motor delay. Protected-envelope robustness, gamepad/ROS binary execution, and hardware remain unqualified.",
+      "seed": 44,
+      "startup_coordinate_audit_pass": true,
+      "status": "STRICT_NOMINAL_STOCK520_PASS",
+      "target_coordinates": "encoder_command_then_single_bias_subtraction_before_actuator_delay",
+      "torque_saturated_fraction": [
+        0.00017889087656529517
+      ],
+      "walk_command_duration_s": 1.0,
+      "walk_command_mps": 0.1,
+      "walking_displacement_m": [
+        0.11057119816541672,
+        -0.002321358537301421,
+        -0.0024530887603759766
+      ]
+    }
+  ],
+  "complete_case_costs": {
+    "controls": 4420,
+    "cpu_seconds": 489.49794999999995,
+    "nn_samples": 3796,
+    "physics_steps": 44200,
+    "wall_seconds": 511.0884257089929
+  },
+  "contract": "caster_residual_v2_corrected_controller_evidence_v1",
+  "controller_contract": "caster_controller_sequence_v2",
+  "criteria_changed": false,
+  "exact_stock_cadence_qualified": true,
+  "historical_approximate_startup_evidence": {
+    "original_aggregate_sha256": "8b98a94a2913008f576deea61dc477a8ff6e3a81ff4ca27149f7f32580edbde2",
+    "packaged_historical_summary_sha256": "0fd8dfcdc57e66c6d1226d7aafb49fd4426ae7c83e0a2abe86daa375f6bd673d",
+    "path": "historical_approximate_init.json",
+    "status": "Earlier 52 Hz startup interpolation results retain their original source and meaning; they are not relabeled as stock 520 Hz."
+  },
+  "input_contract": "69 inputs, history 1; no board/contact observations",
+  "network": "Frozen learned BC plus learned encoder residual compiled into one 69 \u2192 320 \u2192 192 \u2192 192 \u2192 12 ELU MLP",
+  "policy_inference_hz": 52,
+  "protected_seeds_exposed": [],
+  "qualification_scope": "Two nominal development simulation cases only; one nonzero walking approach. No hardware or broader-prepared qualification.",
+  "runtime_external_teacher": false,
+  "scope": "Nominal development simulation with corrected stock 520 Hz initialization and 52 Hz software policy/button updates; ideal IMU and rounded motor delay. Protected-envelope robustness, gamepad/ROS binary execution, and hardware remain unqualified.",
+  "source_aggregate_sha256": "3ec47688984b56d12c111df321e91cc936124a6d7120055cdc05f674366e7a92",
+  "startup_target_hz": 520,
+  "weights_changed": false
+}
