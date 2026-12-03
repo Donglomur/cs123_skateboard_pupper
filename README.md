@@ -2,10 +2,12 @@
 
 # mjlab — Pupper v3 fork
 
-> **Team 9 final project: Pupper mounts, rides and steers a skateboard.** Start at
-> [`skateboard/README.md`](skateboard/README.md): what it does, sim clips, the
-> gamepad map, install (`uv sync`, or `pip install -r requirements.txt`) and how
-> to reproduce the policies. Everything below is the course repo's own README.
+> **CS 123 (Stanford), Team 9: Pupper mounts, rides and steers a skateboard.**
+> Start at [`skateboard/README.md`](skateboard/README.md) for the method, sim
+> clips, the gamepad map, install (`uv sync`, or `pip install -r
+> requirements.txt`) and reproduction; the full write-up is
+> [`skateboard/TECHNICAL_APPENDIX.md`](skateboard/TECHNICAL_APPENDIX.md).
+> Everything below is the course repo's own README.
 
 This is a fork of [mjlab](https://github.com/mujocolab/mjlab) that adds the
 **Pupper v3** quadruped (Stanford CS 123): the robot model, locomotion and gait
