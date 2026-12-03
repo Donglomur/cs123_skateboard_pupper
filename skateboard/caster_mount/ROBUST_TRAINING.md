@@ -26,9 +26,13 @@ The training actor uses ideal IMU signals and an eight-physics-step motor delay.
 
 The strict early bank contains recorded boundaries at mount elapsed **0 and 3 s**
 (ticks **0 and 156**). It has nominal seed 44 and prepared seed 43 captured in
-CPU and GPU contexts. These are **two prepared trajectories using one configured
-domain seed, 43**, not two independent prepared seeds. Increasing environment
-count repeats those sources rather than sampling a broader physical distribution.
+CPU and GPU contexts. CPU43 and GPU43 are **two different backend-specific
+physical realizations**, with different paired model parameters. They share the
+configured seed label 43; they are neither the same parameter draw nor independent
+seed replications. A [saved-array audit](early_training_evidence/backend_realizations.json)
+found differences in 15 of 17 model fields, including gains, mass and friction.
+Increasing environment count repeats these recorded worlds rather than sampling
+a broader physical distribution.
 
 Admission requires a clean recorded prefix through the selected boundary. A
 prepared trajectory's later failure is allowed and remains recorded: the task is

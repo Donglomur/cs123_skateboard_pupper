@@ -1,0 +1,119 @@
+{
+  "backend_specific_physical_realizations": 2,
+  "compared_model_fields": 17,
+  "configured_prepared_seed_labels": [
+    43
+  ],
+  "contract": "caster_prepared_backend_realizations_clarification_v1",
+  "independent_seed_replications": false,
+  "interpretation": "CPU43 and GPU43 share the configured seed label but contain different physical parameter realizations. Differences include primary gains, body mass and friction. Some other field differences are derived or rounding-level; the field count is a saved-array comparison, not a count of independently randomized parameters.",
+  "limitations": [
+    "Two backend-specific realizations of one configured seed are not two independent seed replications.",
+    "Replicated parallel environments repeat these recorded worlds; they do not add new randomized placements.",
+    "This comparison does not isolate numerical backend effects from the differing physical parameters or establish a mounting success rate."
+  ],
+  "model_field_inventory_equal": true,
+  "provenance_preservation": {
+    "curated_input_bytes_changed": false,
+    "historical_document_hashes": "Existing verification receipts retain the hashes of the documents originally checked; this later clarification does not relabel that evidence.",
+    "historical_receipts_and_their_hashes_changed": false,
+    "policies_changed": false,
+    "runtime_source_changed": false
+  },
+  "published_base_commit": "f1b9a36c6c8d1ec3857973e8049f33c40c839db9",
+  "qualification": false,
+  "same_physical_parameter_draw": false,
+  "saved_model_field_comparison": {
+    "actuator_acc0": {
+      "byte_equal": false,
+      "max_abs_delta": 16.179901123046875
+    },
+    "actuator_biasprm": {
+      "byte_equal": false,
+      "max_abs_delta": 2.1201179027557373
+    },
+    "actuator_gainprm": {
+      "byte_equal": false,
+      "max_abs_delta": 2.1201179027557373
+    },
+    "body_inertia": {
+      "byte_equal": false,
+      "max_abs_delta": 0.006070476956665516
+    },
+    "body_invweight0": {
+      "byte_equal": false,
+      "max_abs_delta": 13603.263671875
+    },
+    "body_ipos": {
+      "byte_equal": false,
+      "max_abs_delta": 7.450580596923828e-09
+    },
+    "body_iquat": {
+      "byte_equal": false,
+      "max_abs_delta": 1.4142135381698608
+    },
+    "body_mass": {
+      "byte_equal": false,
+      "max_abs_delta": 0.2745099663734436
+    },
+    "body_subtreemass": {
+      "byte_equal": false,
+      "max_abs_delta": 0.35730600357055664
+    },
+    "dof_damping": {
+      "byte_equal": false,
+      "max_abs_delta": 0.001203244086354971
+    },
+    "dof_frictionloss": {
+      "byte_equal": false,
+      "max_abs_delta": 0.012032441794872284
+    },
+    "dof_invweight0": {
+      "byte_equal": false,
+      "max_abs_delta": 37419.109375
+    },
+    "geom_friction": {
+      "byte_equal": false,
+      "max_abs_delta": 0.6886018514633179
+    },
+    "geom_pos": {
+      "byte_equal": false,
+      "max_abs_delta": 0.0006077643483877182
+    },
+    "jnt_stiffness": {
+      "byte_equal": false,
+      "max_abs_delta": 3.2090015411376953
+    },
+    "tendon_invweight0": {
+      "byte_equal": true,
+      "max_abs_delta": 0.0
+    },
+    "tendon_length0": {
+      "byte_equal": true,
+      "max_abs_delta": 0.0
+    }
+  },
+  "scope": "Factual coverage wording and saved-artifact comparison only; no new model, inference, physics, optimization or array-comparison experiment",
+  "selected_strict_bank_sha256": "db755f47329c5b9a270b28a5a9b55aa041c76da484e48d543da05557089e3399",
+  "source_audit": {
+    "artifact": "mount_early_probe_v1_analysis/mapping_contrast.json",
+    "contract": "caster_tick240_saved_mapping_contrast_v1",
+    "method": "Saved trace rows + recorded physical layout, quaternion/yaw transforms and array comparisons only;0model/FK/NN/physics",
+    "sha256": "3f7f9f5af719f60e033d972f7af71c2d3b2387aaa7970b49e3c9b8feab55d86d"
+  },
+  "source_captures": {
+    "cpu_prepared_43": {
+      "backend": "CPU",
+      "configured_seed": 43,
+      "source_model_fields_npz_sha256": "9777daf07556a0d39f51957a76d19ca9d9d6db9f69d0c976f0f611de8fc059ac",
+      "source_trace_npz_sha256": "90713ef4e8328e761ed3ae2dd0062b63cf2e5abc73067b103e95693ea023a1a2"
+    },
+    "gpu_prepared_43": {
+      "backend": "GPU",
+      "configured_seed": 43,
+      "source_model_fields_npz_sha256": "6d175238b0306d84386d4772a684b4ffee4b9ea4e6a1b26d73761dabf3cf1d40",
+      "source_trace_npz_sha256": "70a2dc86975277cb045a774b558ee28f44d9de688eb505a7df0286bf6bf85130"
+    }
+  },
+  "unequal_saved_model_fields": 15
+}
