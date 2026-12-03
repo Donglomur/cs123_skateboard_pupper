@@ -1,0 +1,46 @@
+{
+  "artifact": "caster_mount_button_guard_overlay.tar.gz",
+  "artifact_sha256": "ccf8759e49ee8ce745bf7c0159517486ea6286718cf59e0dd34719cd7b5e941d",
+  "bytes": 50026,
+  "files": 25,
+  "validation": {
+    "pure_state_checks": 41,
+    "actual_adapter_fake_service_checks": 97,
+    "installer_unit_tests": 18,
+    "launch_check_and_wrapper_tests": 10,
+    "real_source_temporary_apply_replan": "PASS",
+    "independent_source_review": "All identified blockers fixed"
+  },
+  "scope_limits": [
+    "No ROS build or actual installed robot binary/config verification",
+    "No NN, physics, robot SSH, deployment or actuation",
+    "Old22s Square trace does not qualify this22.02s minimum guard",
+    "Only mode/time interlock; operator confirms board support; no readiness/contact detector"
+  ],
+  "diff_paths": [
+    "docs/MOUNT_SWITCH_GUARD.md",
+    "install.py",
+    "launch.py",
+    "launch_mount_guard.py",
+    "mount_guard_launch_check.py",
+    "mount_switch_guard_install.py",
+    "patches/LICENSE.pupperv3",
+    "patches/README.md",
+    "patches/estop_mount_guard.patch",
+    "patches/estop_mount_guard_manifest.json",
+    "patches/joy_utils_guard_cmake.patch",
+    "src/mount_switch_guard.hpp",
+    "test/mount_guard_stubs/controller_manager_msgs/srv/list_controllers.hpp",
+    "test/mount_guard_stubs/controller_manager_msgs/srv/switch_controller.hpp",
+    "test/mount_guard_stubs/rclcpp/rclcpp.hpp",
+    "test/mount_guard_stubs/sensor_msgs/msg/joy.hpp",
+    "test/mount_guard_stubs/std_msgs/msg/empty.hpp",
+    "test/run_mount_guard_adapter_test.py",
+    "test/run_mount_switch_guard_test.sh",
+    "test/test_launch_mount_guard.py",
+    "test/test_mount_guard_adapter.cpp",
+    "test/test_mount_guard_launch_check.py",
+    "test/test_mount_switch_guard.cpp",
+    "test/test_mount_switch_guard_install.py"
+  ]
+}
