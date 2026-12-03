@@ -46,6 +46,7 @@ def build_eval_env_cfg(
   wheel_drag_scale: float | None = None,
   control_hz: float = 50.0,
   physics_hz: float = 250.0,
+  prepared_alpha: float | None = None,
 ) -> Any:
   """Shared physical scene for raw actor and controller sequence evaluation.
 
@@ -146,6 +147,19 @@ def build_eval_env_cfg(
     ]
     event.params = {**event.params, "scale_range": (wheel_drag_scale, wheel_drag_scale)}
     cfg.events["wheel_drag"] = event
+  if prepared_alpha is not None:
+    from skateboard.caster_mount.prepared_contraction import (
+      configure_prepared_contraction,
+    )
+
+    if any(
+      x is not None
+      for x in (board_x, board_y, board_yaw, caster_angle, wheel_drag_scale)
+    ):
+      raise ValueError(
+        "prepared contraction cannot be combined with placement/drag overrides"
+      )
+    configure_prepared_contraction(cfg, prepared_alpha, profile)
   return cfg
 
 
@@ -282,6 +296,7 @@ def run(args: argparse.Namespace) -> dict[str, Any]:
     board_yaw=args.board_yaw,
     caster_angle=args.caster_angle,
     wheel_drag_scale=args.wheel_drag_scale,
+    prepared_alpha=getattr(args, "prepared_alpha", None),
   )
   device = args.device or ("cuda:0" if torch.cuda.is_available() else "cpu")
   output = Path(args.output)
@@ -289,6 +304,7 @@ def run(args: argparse.Namespace) -> dict[str, Any]:
   env = None
   acc = None
   trace: dict[str, list[Any]] = {}
+  contraction = None
   try:
     policy_path = Path(args.policy) if args.policy else None
     rl_cfg = pupper_tracking_ppo_runner_cfg()
@@ -296,6 +312,12 @@ def run(args: argparse.Namespace) -> dict[str, Any]:
     if policy_path is not None and policy_path.suffix != ".json":
       native_hidden_dims = configure_native_actor(rl_cfg, policy_path)
     env = ManagerBasedRlEnv(cfg=cfg, device=device)
+    if getattr(args, "prepared_alpha", None) is not None:
+      from skateboard.caster_mount.prepared_contraction import (
+        apply_prepared_contraction,
+      )
+
+      contraction = apply_prepared_contraction(env)
     wrapped = RslRlVecEnvWrapper(env, clip_actions=rl_cfg.clip_actions)
     cmd = install_clamped_motion_clock(env)
     install_physics_monitor(env)
@@ -407,6 +429,11 @@ def run(args: argparse.Namespace) -> dict[str, Any]:
         "nn_samples": 0 if args.reference else acc.steps * env.num_envs,
       },
     )
+    if contraction is not None:
+      report["prepared_contraction"] = contraction
+      report["base_profile"] = args.profile
+      if contraction["alpha"] < 1:
+        report["profile"] = "prepared_contracted"
     np.savez_compressed(
       output / "trace.npz",
       **cast(dict[str, Any], {k: np.asarray(v) for k, v in trace.items()}),
@@ -444,6 +471,9 @@ def run(args: argparse.Namespace) -> dict[str, Any]:
         ),
       },
     }
+    if getattr(args, "prepared_alpha", None) is not None:
+      receipt["prepared_alpha"] = args.prepared_alpha
+      receipt["prepared_contraction"] = contraction
     if trace:
       try:
         np.savez_compressed(
@@ -476,9 +506,21 @@ def main() -> None:
   parser.add_argument("--board-yaw", type=float)
   parser.add_argument("--caster-angle", type=float)
   parser.add_argument("--wheel-drag-scale", type=float)
+  parser.add_argument(
+    "--prepared-alpha",
+    type=float,
+    help="Optional [0,1] contraction toward nominal; development worlds only",
+  )
   parser.add_argument("--device")
   parser.add_argument("--output", required=True)
   args = parser.parse_args()
+  if args.prepared_alpha is not None:
+    from skateboard.caster_mount.prepared_contraction import validate_development_seed
+
+    try:
+      validate_development_seed(args.seed)
+    except ValueError as error:
+      parser.error(str(error))
   if args.num_envs < 1 or args.hold_s < CRITERIA.minimum_hold_s:
     parser.error("num-envs must be positive and hold-s must be at least 3")
   try:

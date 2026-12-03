@@ -61,6 +61,20 @@ def strict_readiness(metrics: dict[str, torch.Tensor]) -> torch.Tensor:
 class EpisodeEvidence:
   """Per-row physical evidence; resetting one episode never clears another."""
 
+  physics_samples: torch.Tensor
+  saturated_samples: torch.Tensor
+  controls: torch.Tensor
+  hold_ticks: torch.Tensor
+  ready_ticks: torch.Tensor
+  joint_limit: torch.Tensor
+  nonfinite: torch.Tensor
+  shell: torch.Tensor
+  tilt: torch.Tensor
+  failed: torch.Tensor
+  finished: torch.Tensor
+  success: torch.Tensor
+  accounted: torch.Tensor
+
   def __init__(self, num_envs: int, device: str | torch.device):
     if num_envs < 1:
       raise ValueError("positive environment count required")
@@ -198,6 +212,18 @@ class TrainingMonitor(EpisodeEvidence):
     self.env = env
     self.last_control_step = -1
     self.metrics: dict[str, torch.Tensor] = {}
+    from skateboard.caster_mount.robust_margin import (
+      REWARD_NAME,
+      PhysicsMarginAccumulator,
+    )
+
+    self.margin = (
+      PhysicsMarginAccumulator(
+        env.num_envs, env.device, substeps_per_control=env.cfg.decimation
+      )
+      if REWARD_NAME in env.cfg.rewards
+      else None
+    )
     self.deck_ids, _ = env.scene["board"].find_bodies("deck")
     original_step = env.sim.step
 
@@ -213,8 +239,20 @@ class TrainingMonitor(EpisodeEvidence):
         qpos=env.sim.data.qpos,
         qvel=env.sim.data.qvel,
       )
+      if self.margin is not None:
+        self.margin.observe(
+          env.common_step_counter,
+          q=robot.data.joint_pos,
+          qd=robot.data.joint_vel,
+          limits=robot.data.joint_pos_limits,
+        )
 
     env.sim.step = monitored_step
+
+  def reset(self, env_ids: torch.Tensor | slice | None = None) -> None:
+    super().reset(env_ids)
+    if self.margin is not None:
+      self.margin.reset(env_ids)
 
   @torch.inference_mode()
   def update(self) -> None:
@@ -239,6 +277,14 @@ def _monitor(env: Any) -> TrainingMonitor:
   if not hasattr(env, "_caster_robust_monitor"):
     env._caster_robust_monitor = TrainingMonitor(env)
   return env._caster_robust_monitor
+
+
+def anticipatory_joint_margin(env: Any) -> torch.Tensor:
+  """Unweighted current-control cost; RewardManager applies -5 and dt once."""
+  margin = _monitor(env).margin
+  if margin is None:
+    raise RuntimeError("anticipatory joint margin is enabled only by goal_reverse_v2")
+  return margin.value(env.common_step_counter - 1)
 
 
 class StrictMountFailure:
@@ -295,7 +341,9 @@ def consume_completed_episodes(
   if len(completed):
     command = env.command_manager.get_term("motion")
     curriculum.observe(
-      command.selected_entry_ids[completed], monitor.success[completed]
+      command.selected_entry_ids[completed],
+      monitor.success[completed],
+      env_ids=completed,
     )
     monitor.accounted[completed] = True
   partial = (monitor.controls[ids] > 0) & ~done[ids] & ~monitor.accounted[ids]
@@ -403,9 +451,16 @@ def configure_stock_target_clip(cfg: Any) -> dict[str, tuple[float, float]]:
   return limits
 
 
-def configure_robust_env(cfg: Any, bank_path: Path) -> dict[str, Any]:
+def configure_robust_env(
+  cfg: Any, bank_path: Path, *, recipe: str = "paired_v1"
+) -> dict[str, Any]:
   """Configure the selected paired-state pilot, with no ambient reset DR."""
   from skateboard.caster_mount.robust_entry import configure_robust_entry
+  from skateboard.caster_mount.robust_margin import (
+    REWARD_NAME,
+    REWARD_WEIGHT,
+    margin_contract,
+  )
 
   from mjlab.managers.curriculum_manager import CurriculumTermCfg
   from mjlab.managers.observation_manager import ObservationTermCfg
@@ -416,6 +471,8 @@ def configure_robust_env(cfg: Any, bank_path: Path) -> dict[str, Any]:
     skate_mount_residual_env_cfg as upstream,
   )
 
+  if recipe not in ("paired_v1", "goal_reverse_v2"):
+    raise ValueError("unknown robustness environment recipe")
   if tuple(cfg.observations["actor"].terms) != ACTOR_TERMS:
     raise ValueError("robust mount requires the unchanged ordered69-input actor")
   cfg.sim.mujoco.timestep = 1 / PHYSICS_HZ
@@ -470,7 +527,13 @@ def configure_robust_env(cfg: Any, bank_path: Path) -> dict[str, Any]:
   cfg.rewards["mounted"] = RewardTermCfg(
     func=mounted_strict, weight=upstream.MOUNTED_WEIGHT
   )
-  return {
+  if recipe == "goal_reverse_v2":
+    if not cfg.scale_rewards_by_dt:
+      raise ValueError("v2 physical-margin reward requires control-dt reward scaling")
+    cfg.rewards[REWARD_NAME] = RewardTermCfg(
+      func=anticipatory_joint_margin, weight=REWARD_WEIGHT
+    )
+  result = {
     "contract": CONTRACT,
     "bank": receipt,
     "control_hz": CONTROL_HZ,
@@ -494,3 +557,7 @@ def configure_robust_env(cfg: Any, bank_path: Path) -> dict[str, Any]:
     "training_geometry_boundary": "framework pre-reset termination boundary, derived quantities stale by one physics substep; independent post-forward controller qualification authoritative",
     "qualification": "training gates only; independent fullcontroller test remains required",
   }
+  if recipe == "goal_reverse_v2":
+    result["recipe"] = recipe
+    result["anticipatory_joint_margin"] = margin_contract()
+  return result

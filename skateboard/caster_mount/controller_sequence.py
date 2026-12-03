@@ -74,6 +74,11 @@ def parse_args(argv=None):
   p.add_argument(
     "--profile", choices=("nominal", "prepared", "upstream"), default="nominal"
   )
+  p.add_argument(
+    "--prepared-alpha",
+    type=float,
+    help="Optional [0,1] contraction toward nominal; development worlds only",
+  )
   p.add_argument("--control-hz", type=int, choices=(50, 52), default=52)
   p.add_argument("--walk-motion-seconds", type=float, default=0.0)
   p.add_argument("--walk-speed", type=float, default=0.1)
@@ -101,8 +106,33 @@ def parse_args(argv=None):
     help=argparse.SUPPRESS,
   )
   p.set_defaults(include_triangle=False)
+  p.add_argument(
+    "--record-mount-observations",
+    action="store_true",
+    help="Save exact69-value inputs already consumed by mount inferences; no extra inference",
+  )
+  p.add_argument(
+    "--record-joint-margin",
+    action="store_true",
+    help="Record minimum physical joint clearance over every 520 Hz substep",
+  )
   p.add_argument("--max-control-steps", type=int, default=4000)
   a = p.parse_args(argv)
+  if a.record_joint_margin and a.control_hz != 52:
+    p.error("--record-joint-margin requires --control-hz 52 and 520 Hz physics")
+  if a.prepared_alpha is not None:
+    from skateboard.caster_mount.prepared_contraction import (
+      validate_alpha,
+      validate_development_seed,
+    )
+
+    try:
+      validate_alpha(a.prepared_alpha)
+      validate_development_seed(a.seed)
+      if a.profile != "prepared":
+        raise ValueError("--prepared-alpha requires --profile prepared")
+    except ValueError as error:
+      p.error(str(error))
   if a.encoder_limit_teacher and a.reference_mount:
     p.error(
       "--encoder-limit-teacher requires --mount-policy and excludes --reference-mount"
@@ -155,6 +185,26 @@ def read_controller_sensors(robot, joint_ids) -> Sensors:
     _array(robot.data.root_link_quat_w[0]),
     _array(robot.data.root_link_ang_vel_b[0]),
   )
+
+
+def capture_mount_observation(router, result, *, enabled: bool) -> dict:
+  """Copy the input already consumed by this inference, before history mutates.
+
+  Disabled recording returns no keys, preserving the default trace schema.
+  Invalid rows carry zeros plus an explicit mask, never fabricated observations.
+  """
+  if not enabled:
+    return {}
+  valid = router.mode == "mount" and result.inference
+  observation = np.zeros(69, dtype=np.float32)
+  if valid:
+    current = router.current
+    if current is None or current.history.shape != (1, 69):
+      raise ValueError("Mount observation capture requires stock history shape(1,69)")
+    observation = current.history[0].copy()
+    if observation.dtype != np.float32 or not np.isfinite(observation).all():
+      raise ValueError("Mount observation capture requires finite float32 inputs")
+  return {"mount_observation": observation, "mount_observation_valid": bool(valid)}
 
 
 def _json_safe(value):
@@ -318,6 +368,7 @@ def main(argv=None):
   from skateboard.caster_mount.metrics import (
     SequenceAccumulator,
     install_physics_monitor,
+    joint_margin_report,
     snapshot_env,
   )
 
@@ -359,6 +410,7 @@ def main(argv=None):
     profile=args.profile,
     control_hz=hz,
     physics_hz=physics_hz,
+    prepared_alpha=getattr(args, "prepared_alpha", None),
   )
   robot_cfg = cfg.scene.entities["robot"]
   articulation = robot_cfg.articulation
@@ -392,11 +444,16 @@ def main(argv=None):
   cfg.rewards = {}
   cfg.auto_reset = False
   env = ManagerBasedRlEnv(cfg=cfg, device=args.device)
+  contraction = None
+  if getattr(args, "prepared_alpha", None) is not None:
+    from skateboard.caster_mount.prepared_contraction import apply_prepared_contraction
+
+    contraction = apply_prepared_contraction(env)
   env.reset()
   # ONLY initialization may invoke a MotionCommand resample/write_root_state.
   # Every subsequent tick is driven by the exported controller's wall clock.
   cast(Any, env.command_manager).compute = lambda dt: None
-  install_physics_monitor(env)
+  install_physics_monitor(env, record_joint_margin=args.record_joint_margin)
   robot = env.scene["robot"]
   from mjlab.actuator import BuiltinPositionActuator
 
@@ -503,6 +560,9 @@ def main(argv=None):
         command[0] = args.ride_speed
       result = router.step(t, measured, command)
       require_active_controller(result, t)
+      captured_observation = capture_mount_observation(
+        router, result, enabled=args.record_mount_observations
+      )
       if t >= times["ride_start"] - 1e-9:
         phase = "ride"
       elif router.mode == "hold" and result.stage != "init":
@@ -570,6 +630,7 @@ def main(argv=None):
         "kd": result.kd,
         "fade": result.fade,
         "motion_frame": result.motion_frame,
+        **captured_observation,
       }
       for key, value in fields.items():
         records.setdefault(key, []).append(value)
@@ -682,6 +743,23 @@ def main(argv=None):
         "cpu_seconds": time.process_time() - cpu_started,
       }
     )
+    if args.record_joint_margin:
+      report["joint_margin_physics"] = joint_margin_report(env)
+    if args.record_mount_observations:
+      report["mount_observation_capture"] = {
+        "contract": "stock_mount_preinference_input_v1",
+        "width": 69,
+        "history": 1,
+        "count": int(np.count_nonzero(records.get("mount_observation_valid", []))),
+        "source": "copy of router.current.history[0] after successful mount NN inference",
+        "invalid_rows": "zero vector with mount_observation_valid=False",
+        "extra_policy_inferences": 0,
+      }
+    if contraction is not None:
+      report["prepared_contraction"] = contraction
+      report["base_profile"] = args.profile
+      if contraction["alpha"] < 1:
+        report["profile"] = "prepared_contracted"
     np.savez_compressed(
       output / "trace.npz",
       initial_qpos=initial_qpos,

@@ -51,6 +51,33 @@ ANCHOR_SOURCES = (
     "652848710ef4da7b91b011239019c37e47fc1e2d5472f8e04f1697bafdfc9b9c",
   ),
 )
+NOMINAL_RECONSTRUCTION = {
+  "path": "actual_nominal_anchor_reconstruction_v1/nominal_cpu_44/observations.npz",
+  "key": "observations",
+  "rows": 1040,
+  "sha256": "259c8d5f3111a59bca32f04a5106b7395dade613066c48015756659e631289db",
+  "kind": "source_backed_reconstructed_inputs_not_directly_recorded",
+  "source_trace_sha256": "1bb96e3270f68c20133daa6b38e5c1b0866d023e471a19a7fbce15292b2ed646",
+  "source_math_receipt_sha256": "897f5f9e6de652d53d588d7281eada08e8b8a892404487f33ccae3c062570e11",
+  "qualified_policy_sha256": "176dd31ecd9d8c8211b3a9351dc18a3d7deae7c00c31cd690297f3da7e6fbbf2",
+  "measured_raw_action_parity_max": 0.0,
+}
+V2_REPLAY_STRATA = {"nominal_uniform": 96, "nominal_critical": 96, "legacy": 64}
+# Explicit engineering selection after successful reduced-variation collection;
+# changing this dose requires a new frozen recipe, never a v1 default fallback.
+GOAL_REVERSE_V2_SELECTION: dict[str, Any] | None = {
+  "max_updates": 400,
+  "critic_warmup_updates": 40,
+  "num_envs": 512,
+  "checkpoints": [0, 40, 80, 160, 280, 400],
+  "max_seconds": 1800,
+}
+
+
+def selected_goal_reverse_v2_configuration() -> dict[str, Any]:
+  if GOAL_REVERSE_V2_SELECTION is None:
+    raise ValueError("v2 training dose has not been selected")
+  return json.loads(json.dumps(GOAL_REVERSE_V2_SELECTION))
 
 
 def build_anchor_bank(archive: Path, output: Path) -> dict[str, Any]:
@@ -95,22 +122,113 @@ def build_anchor_bank(archive: Path, output: Path) -> dict[str, Any]:
   return {**metadata, "bank_sha256": file_sha256(output)}
 
 
-def validate_anchor_bank(path: Path) -> dict[str, Any]:
+def build_goal_reverse_anchor_bank(
+  legacy_bank: Path,
+  nominal_observations: Path,
+  nominal_trace: Path,
+  source_math_receipt: Path,
+  output: Path,
+) -> dict[str, Any]:
+  """Append only the selected successful nominal reconstruction; no NN/physics."""
+  import numpy as np
+  from skateboard.caster_mount.robust_margin import critical_nominal_mask
+
+  if output.exists():
+    raise FileExistsError("Preserve immutable anchor banks; choose a fresh output")
+  legacy_meta = validate_anchor_bank(legacy_bank)
+  for path, expected in (
+    (nominal_observations, NOMINAL_RECONSTRUCTION["sha256"]),
+    (nominal_trace, NOMINAL_RECONSTRUCTION["source_trace_sha256"]),
+    (source_math_receipt, NOMINAL_RECONSTRUCTION["source_math_receipt_sha256"]),
+  ):
+    if file_sha256(path) != expected:
+      raise ValueError("Selected nominal reconstruction provenance changed")
+  with np.load(legacy_bank, allow_pickle=False) as data:
+    legacy = np.asarray(data["observations"], dtype=np.float32).copy()
+  with np.load(nominal_observations, allow_pickle=False) as data:
+    nominal = np.asarray(data["observations"], dtype=np.float32).copy()
+    indices = np.asarray(data["source_indices"]).copy()
+  if (
+    nominal.shape != (1040, 69)
+    or indices.dtype.kind not in "iu"
+    or not np.array_equal(indices, np.arange(468, 1508))
+  ):
+    raise ValueError("Selected nominal reconstruction row alignment changed")
+  with np.load(nominal_trace, allow_pickle=False) as trace:
+    # Controller trace row i is post-control; inference row i used physical
+    # joint state from row i-1. These are physical limits, not JSON target clips.
+    critical = critical_nominal_mask(
+      trace["joint_pos"][indices - 1],
+      trace["joint_vel"][indices - 1],
+      trace["joint_limits"][indices - 1],
+      source_indices=indices,
+    )
+  if not critical.any():
+    raise ValueError("Selected nominal critical replay stratum is empty")
+  values = np.concatenate((legacy, nominal))
+  metadata = {
+    **legacy_meta,
+    "contract": "caster_nominal_retention_replay_v2",
+    "sources": [*legacy_meta["sources"], NOMINAL_RECONSTRUCTION],
+    "rows": len(values),
+    "observation_sha256": hashlib.sha256(values.tobytes()).hexdigest(),
+    "legacy_bank_sha256": file_sha256(legacy_bank),
+    "legacy_observation_sha256": legacy_meta["observation_sha256"],
+    "nominal_observation_sha256": hashlib.sha256(nominal.tobytes()).hexdigest(),
+    "replay_strata": V2_REPLAY_STRATA,
+    "critical_nominal": {
+      "lookahead_s": 0.06,
+      "margin_rad_lt": 0.02,
+      "preceding_valid_rows": 2,
+      "count": int(critical.sum()),
+      "mask_sha256": hashlib.sha256(critical.tobytes()).hexdigest(),
+      "row_alignment": "physical joint_pos/joint_vel/joint_limits at source_indices-1",
+      "selector_source_sha256": file_sha256(
+        Path(__file__).with_name("robust_margin.py")
+      ),
+    },
+    "reconstruction_scope": "Exact measured raw-action parity on1040 rows; historical gyro/orientation inputs reconstructed, not recorded byte-exact sensor vectors",
+  }
+  output.parent.mkdir(parents=True, exist_ok=True)
+  np.savez_compressed(
+    output,
+    observations=values,
+    critical_nominal_mask=critical,
+    nominal_source_indices=indices,
+    metadata_json=np.asarray(json.dumps(metadata, sort_keys=True)),
+  )
+  validate_anchor_bank(output, recipe="goal_reverse_v2")
+  return {**metadata, "bank_sha256": file_sha256(output)}
+
+
+def validate_anchor_bank(path: Path, *, recipe: str = "paired_v1") -> dict[str, Any]:
   import numpy as np
 
   with np.load(path, allow_pickle=False) as data:
     metadata = json.loads(str(data["metadata_json"].item()))
     values = np.asarray(data["observations"], dtype=np.float32)
+    critical = (
+      data["critical_nominal_mask"].copy() if recipe == "goal_reverse_v2" else None
+    )
+    indices = (
+      data["nominal_source_indices"].copy() if recipe == "goal_reverse_v2" else None
+    )
   expected_sources = [
     {"path": path, "key": key, "rows": rows, "sha256": digest}
     for path, key, rows, digest in ANCHOR_SOURCES
   ]
+  if recipe not in ("paired_v1", "goal_reverse_v2"):
+    raise ValueError("Unknown replay recipe")
+  rows, contract = 5680, "caster_nominal_retention_replay_v1"
+  if recipe == "goal_reverse_v2":
+    rows, contract = 6720, "caster_nominal_retention_replay_v2"
+    expected_sources.append(NOMINAL_RECONSTRUCTION)
   if (
-    metadata.get("contract") != "caster_nominal_retention_replay_v1"
+    metadata.get("contract") != contract
     or metadata.get("sources") != expected_sources
-    or metadata.get("rows") != 5680
+    or metadata.get("rows") != rows
     or metadata.get("prepared_failure_states_included") is not False
-    or values.shape != (5680, 69)
+    or values.shape != (rows, 69)
     or not np.isfinite(values).all()
     or metadata.get("observation_sha256")
     != hashlib.sha256(values.tobytes()).hexdigest()
@@ -118,11 +236,51 @@ def validate_anchor_bank(path: Path) -> dict[str, Any]:
     raise ValueError(
       "Replay bank does not match the selected nominal retention sources"
     )
+  if recipe == "goal_reverse_v2":
+    critical_meta = metadata.get("critical_nominal", {})
+    if (
+      critical is None
+      or indices is None
+      or critical.shape != (1040,)
+      or critical.dtype != np.bool_
+      or not critical.any()
+      or indices.dtype.kind not in "iu"
+      or not np.array_equal(indices, np.arange(468, 1508))
+      or metadata.get("replay_strata") != V2_REPLAY_STRATA
+      or metadata.get("legacy_observation_sha256")
+      != hashlib.sha256(values[:5680].tobytes()).hexdigest()
+      or metadata.get("nominal_observation_sha256")
+      != hashlib.sha256(values[5680:].tobytes()).hexdigest()
+      or critical_meta.get("count") != int(critical.sum())
+      or critical_meta.get("mask_sha256")
+      != hashlib.sha256(critical.tobytes()).hexdigest()
+      or critical_meta.get("lookahead_s") != 0.06
+      or critical_meta.get("margin_rad_lt") != 0.02
+      or critical_meta.get("preceding_valid_rows") != 2
+    ):
+      raise ValueError("V2 replay strata or critical-mask provenance changed")
   return metadata
 
 
 class CheckpointStop(Exception):
   pass
+
+
+def validate_entry_recipe(path: Path, recipe: str) -> None:
+  import numpy as np
+
+  with np.load(path, allow_pickle=False) as data:
+    meta = json.loads(str(data["metadata_json"].item()))
+  if recipe == "paired_v1":
+    if meta.get("contract") != "caster_robust_entry_v1":
+      raise ValueError("paired_v1 requires its original paired-entry bank")
+  elif recipe == "goal_reverse_v2":
+    if meta.get("contract") != "caster_robust_entry_v2" or meta.get(
+      "prepared_start_levels_s"
+    ) != [15, 12, 9, 6, 3, 0]:
+      raise ValueError("goal_reverse_v2 requires the explicit six-level goal bank")
+  else:
+    raise ValueError("Unknown entry recipe")
 
 
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
@@ -131,6 +289,9 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
   p.add_argument("--anchors", type=Path, required=True)
   p.add_argument("--entry-bank", type=Path, required=True)
   p.add_argument("--run-dir", type=Path, required=True)
+  p.add_argument(
+    "--recipe", choices=("paired_v1", "goal_reverse_v2"), default="paired_v1"
+  )
   p.add_argument("--num-envs", type=int, default=512)
   p.add_argument("--total-updates", type=int, default=200)
   p.add_argument("--critic-warmup-updates", type=int, choices=(1, 40), default=40)
@@ -141,9 +302,22 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
   p.add_argument("--resume", type=Path)
   p.add_argument("--stop-file", type=Path)
   a = p.parse_args(argv)
-  if not 0 < a.total_updates <= 200 or not 0 < a.num_envs <= 512 or a.max_seconds <= 0:
+  a.v2_configuration = None
+  maximum_updates, maximum_envs = 200, 512
+  if a.recipe == "goal_reverse_v2":
+    try:
+      a.v2_configuration = selected_goal_reverse_v2_configuration()
+    except ValueError as exc:
+      p.error(str(exc))
+    maximum_updates = a.v2_configuration["max_updates"]
+    maximum_envs = a.v2_configuration["num_envs"]
+  if (
+    not 0 < a.total_updates <= maximum_updates
+    or not 0 < a.num_envs <= maximum_envs
+    or a.max_seconds <= 0
+  ):
     p.error(
-      "selected dose permits1..200 updates,1..512 environments and a positive wall cap"
+      f"selected dose permits1..{maximum_updates} updates,1..{maximum_envs} environments and a positive wall cap"
     )
   if a.critic_warmup_updates == 1 and (a.num_envs, a.total_updates) != (4, 2):
     p.error(
@@ -261,7 +435,7 @@ def save_checkpoint(
       replay
     )
     info = {
-      "contract": CONTRACT,
+      "contract": recipe.get("contract", CONTRACT),
       "recipe_sha256": recipe["sha256"],
       "completed_updates": completed,
       "actor_hidden_dims": [384, 256, 256],
@@ -394,8 +568,19 @@ def main(argv: list[str] | None = None) -> int:
     env_cfg = load_env_cfg(TASK)
     env_cfg.scene.num_envs = args.num_envs
     env_cfg.seed = args.seed
-    env_receipt = configure_robust_env(env_cfg, args.entry_bank)
-    anchor_receipt = validate_anchor_bank(args.anchors)
+    validate_entry_recipe(args.entry_bank, args.recipe)
+    if args.recipe == "paired_v1":
+      env_receipt = configure_robust_env(env_cfg, args.entry_bank)
+    else:
+      env_receipt = configure_robust_env(env_cfg, args.entry_bank, recipe=args.recipe)
+    anchor_receipt = validate_anchor_bank(args.anchors, recipe=args.recipe)
+    schedule = list(SCHEDULE)
+    if args.recipe == "goal_reverse_v2":
+      schedule = (
+        [0, 2]
+        if args.critic_warmup_updates == 1
+        else args.v2_configuration["checkpoints"]
+      )
     motion = Path(cast(MotionCommandCfg, env_cfg.commands["motion"]).motion_file)
     if file_sha256(motion) != MOTION_SHA:
       raise ValueError("Qualified motion reference changed")
@@ -428,6 +613,11 @@ def main(argv: list[str] | None = None) -> int:
       integration_preflight=args.critic_warmup_updates == 1,
       resume_state_path=str(args.resume.resolve()) if args.resume else None,
     )
+    if args.recipe == "goal_reverse_v2":
+      cfg["algorithm"].update(
+        training_recipe=args.recipe,
+        maximum_updates=args.v2_configuration["max_updates"],
+      )
     sources = {
       name: file_sha256(Path(__file__).with_name(name))
       for name in (
@@ -439,6 +629,10 @@ def main(argv: list[str] | None = None) -> int:
         "robust_curriculum.py",
       )
     }
+    if args.recipe == "goal_reverse_v2":
+      sources["robust_margin.py"] = file_sha256(
+        Path(__file__).with_name("robust_margin.py")
+      )
     recipe = {
       "contract": CONTRACT,
       "base_sha256": file_sha256(args.base_checkpoint),
@@ -461,12 +655,24 @@ def main(argv: list[str] | None = None) -> int:
       "integration_preflight": args.critic_warmup_updates == 1,
       "anchor_coefficient": 100.0,
       "anchor_batch_size": 256,
-      "checkpoints": list(SCHEDULE),
+      "checkpoints": schedule,
       "control_hz": 52,
       "physics_hz": 520,
       "motion_fps": 50,
       "fresh_physics_on_resume": True,
     }
+    if args.recipe == "goal_reverse_v2":
+      recipe.update(
+        contract="caster_robust_mount_training_v2",
+        recipe=args.recipe,
+        selected_configuration=args.v2_configuration,
+        maximum_updates=2
+        if args.critic_warmup_updates == 1
+        else args.v2_configuration["max_updates"],
+        replay_strata=V2_REPLAY_STRATA,
+        nominal_readout_joint_margin_rad_at_least=0.005,
+        nominal_readout_joint_margin_scope="BL2/FR2 actual520Hz physics substeps",
+      )
     recipe["sha256"] = hashlib.sha256(
       json.dumps(recipe, sort_keys=True).encode()
     ).hexdigest()
@@ -486,13 +692,13 @@ def main(argv: list[str] | None = None) -> int:
         return self.alg
 
       def save(self, path: str, infos: Any = None) -> None:
-        if self.robust_alg.completed_updates in SCHEDULE:
+        if self.robust_alg.completed_updates in schedule:
           save_checkpoint(self, env, run_dir, recipe, durable, reason="scheduled")
 
     runner = Runner(wrapped, cfg, str(run_dir), args.device)
-    if len(runner.robust_alg.anchors) != 5680:
+    if len(runner.robust_alg.anchors) != anchor_receipt["rows"]:
       raise ValueError(
-        "Selected pilot replay bank must contain3600+1040+1040 nominal rows"
+        "Selected pilot replay bank row count disagrees with its validated recipe"
       )
     if args.resume is not None:
       saved = torch.load(args.resume, map_location=args.device, weights_only=False)
@@ -501,7 +707,7 @@ def main(argv: list[str] | None = None) -> int:
       runner.robust_alg.load(saved, None, True)
       info = saved["infos"]["caster_robust_training"]
       if (
-        info["contract"] != CONTRACT
+        info["contract"] != recipe["contract"]
         or info["completed_updates"] != runner.robust_alg.completed_updates
         or info["actor_state_sha256"] != actor_state_sha(runner.robust_alg.get_policy())
       ):
@@ -527,7 +733,7 @@ def main(argv: list[str] | None = None) -> int:
       original_log(*values, **keywords)
       if stopping():
         raise CheckpointStop()
-      if runner.robust_alg.completed_updates in SCHEDULE:
+      if runner.robust_alg.completed_updates in schedule:
         save_checkpoint(runner, env, run_dir, recipe, durable, reason="scheduled")
 
     runner.logger.log = boundary  # ty: ignore[invalid-assignment]

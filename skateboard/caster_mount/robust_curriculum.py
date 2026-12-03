@@ -1,4 +1,4 @@
-"""Deterministic bookkeeping for the two-level caster reverse-start curriculum.
+"""Deterministic bookkeeping for recorded caster reverse-start curricula.
 
 The environment supplies completed episode outcomes measured by the unchanged
 physical criteria. This module never inspects physics or changes those criteria.
@@ -18,6 +18,9 @@ from typing import Any
 import torch
 
 CONTRACT = "caster_reverse_start_curriculum_v1"
+CONTRACT_V2 = "caster_reverse_start_curriculum_v2"
+BANK_CONTRACT_V2 = "caster_robust_entry_v2"
+V2_START_LEVELS = (15.0, 12.0, 9.0, 6.0, 3.0, 0.0)
 _INTEGER_DTYPES = (torch.int8, torch.int16, torch.int32, torch.int64, torch.uint8)
 
 
@@ -28,11 +31,14 @@ def _nonnegative_int(value: Any, label: str) -> int:
 
 
 class ReverseStartCurriculum:
-  """Assign fixed sources and promote prepared starts from 3 s to 0 s.
+  """Assign fixed sources and promote only after completed per-source windows.
 
   ``bank_metadata['entries']`` contains dictionaries with ``source_name``,
   ``profile`` (nominal/prepared), and ``start_elapsed_s`` (0/3). Every source
   must have both starts. Entry IDs are their indices in that unchanged list.
+  Explicit v2 banks instead declare all six15/12/9/6/3/0s levels and separate
+  true source ``profile`` from ``curriculum_profile``. V2 outcomes require env
+  IDs so the stage recorded at selection excludes stale nominal episodes too.
 
   ``select(env_ids)`` preserves environment-ID parity and cycles independently
   through each profile's sorted source names. ``observe`` receives completed
@@ -62,16 +68,40 @@ class ReverseStartCurriculum:
       raise ValueError("bank metadata must be finite JSON data") from exc
 
     self.num_envs = num_envs
+    self.is_v2 = bank_metadata.get("contract") == BANK_CONTRACT_V2
+    self.start_levels = V2_START_LEVELS if self.is_v2 else (3.0, 0.0)
+    self.contract = CONTRACT_V2 if self.is_v2 else CONTRACT
+    if self.is_v2:
+      levels = bank_metadata.get("prepared_start_levels_s")
+      if (
+        not isinstance(levels, list)
+        or any(type(value) not in (float, int) for value in levels)
+        or tuple(levels) != V2_START_LEVELS
+      ):
+        raise ValueError("v2 bank must explicitly declare recorded15/12/9/6/3/0 starts")
     self.bank_metadata_sha256 = hashlib.sha256(canonical.encode()).hexdigest()
     self._entries: list[tuple[str, str, float]] = []
     self._entry_ids: dict[tuple[str, float], int] = {}
     source_profiles: dict[str, str] = {}
+    physical_profiles: dict[str, str] = {}
     for entry_id, entry in enumerate(entries):
       if not isinstance(entry, dict):
         raise ValueError(f"bank entry {entry_id} must be a dictionary")
       source, profile, elapsed = (
         entry.get(k) for k in ("source_name", "profile", "start_elapsed_s")
       )
+      physical_profile = profile
+      if self.is_v2:
+        expected_role = {
+          "nominal": "nominal",
+          "prepared": "prepared",
+          "prepared_contracted": "prepared",
+        }.get(profile)
+        profile = entry.get("curriculum_profile")
+        if expected_role is None or profile != expected_role:
+          raise ValueError(
+            "v2 curriculum_profile must preserve the true source profile"
+          )
       if not isinstance(source, str) or not source.strip():
         raise ValueError(f"bank entry {entry_id} needs a nonempty source_name")
       if profile not in ("nominal", "prepared"):
@@ -79,15 +109,18 @@ class ReverseStartCurriculum:
       if (
         isinstance(elapsed, bool)
         or not isinstance(elapsed, (int, float))
-        or elapsed not in (0, 3)
+        or elapsed not in self.start_levels
       ):
-        raise ValueError(f"bank entry {entry_id} must start at 0 or 3 seconds")
+        raise ValueError(f"bank entry {entry_id} must use a declared recorded start")
       if source in source_profiles and source_profiles[source] != profile:
         raise ValueError(f"source {source!r} has inconsistent profiles")
+      if source in physical_profiles and physical_profiles[source] != physical_profile:
+        raise ValueError(f"source {source!r} has inconsistent physical profiles")
       key = (source, float(elapsed))
       if key in self._entry_ids:
         raise ValueError(f"duplicate bank entry for {source!r} at {elapsed} seconds")
       source_profiles[source] = profile
+      physical_profiles[source] = physical_profile
       self._entry_ids[key] = entry_id
       self._entries.append((source, profile, float(elapsed)))
     self.source_names = tuple(sorted(source_profiles))
@@ -97,9 +130,13 @@ class ReverseStartCurriculum:
     }
     if not all(self.profile_sources.values()):
       raise ValueError("bank must contain both nominal and prepared sources")
+    if self.is_v2 and any(
+      len(sources) > num_envs // 2 for sources in self.profile_sources.values()
+    ):
+      raise ValueError("v2 environment assignment must cover every source in each role")
     for source in self.source_names:
-      if any((source, elapsed) not in self._entry_ids for elapsed in (0.0, 3.0)):
-        raise ValueError(f"source {source!r} must have both 0 s and 3 s entries")
+      if any((source, elapsed) not in self._entry_ids for elapsed in self.start_levels):
+        raise ValueError(f"source {source!r} must have every declared recorded start")
 
     self.min_episodes_per_source = math.ceil(0.5 * num_envs / len(self.source_names))
     self.stage = 0
@@ -111,10 +148,14 @@ class ReverseStartCurriculum:
     self._lifetime_successes = dict.fromkeys(self.source_names, 0)
     self._window_attempts = dict.fromkeys(self.source_names, 0)
     self._window_successes = dict.fromkeys(self.source_names, 0)
+    self._promotion_history: list[dict[str, Any]] = []
+    # Per-episode tokens are intentionally not checkpointed: resumed physics
+    # starts fresh, and every selected row receives the restored active stage.
+    self._episode_tokens: dict[int, tuple[int, int]] = {}
 
   @property
   def prepared_start_elapsed_s(self) -> float:
-    return (3.0, 0.0)[self.stage]
+    return self.start_levels[self.stage]
 
   def _assignment_contract(self) -> dict[str, Any]:
     return {
@@ -131,7 +172,7 @@ class ReverseStartCurriculum:
       "success_threshold": 0.6,
       "min_episodes_per_source": self.min_episodes_per_source,
       "nominal_start_elapsed_s": 0.0,
-      "prepared_start_levels_s": [3.0, 0.0],
+      "prepared_start_levels_s": list(self.start_levels),
       "window_policy": "clear after every complete per-source batch, including failed gates",
     }
 
@@ -157,13 +198,21 @@ class ReverseStartCurriculum:
       source = sources[(env_id // 2) % len(sources)]
       elapsed = 0.0 if profile == "nominal" else self.prepared_start_elapsed_s
       selected.append(self._entry_ids[(source, elapsed)])
+      if self.is_v2:
+        self._episode_tokens[env_id] = (selected[-1], self.stage)
     return torch.tensor(selected, dtype=torch.long, device=env_ids.device)
 
-  def observe(self, entry_ids: torch.Tensor, success: torch.Tensor) -> bool:
+  def observe(
+    self,
+    entry_ids: torch.Tensor,
+    success: torch.Tensor,
+    *,
+    env_ids: torch.Tensor | None = None,
+  ) -> bool:
     """Record completed outcomes and return True only on a new promotion.
 
-    Prepared 3 s episodes already in flight when promotion occurred are
-    counted as ignored stale outcomes, not as evidence for the new level.
+    Episodes already in flight when promotion occurred are ignored in v2,
+    including unchanged nominal0s starts. Legacy v1 ignores old3s suffixes.
     Invalid entries raise before any state changes.
     """
     ids = self._integer_vector(entry_ids, "entry_ids")
@@ -176,13 +225,32 @@ class ReverseStartCurriculum:
     if len(ids) != success.numel():
       raise ValueError("entry_ids and success must have equal lengths")
     outcomes = success.detach().cpu().tolist()
+    rows: list[int] = []
+    if self.is_v2:
+      if env_ids is None:
+        raise ValueError("v2 completed outcomes require selected environment IDs")
+      rows = self._integer_vector(env_ids, "env_ids")
+      if len(rows) != len(ids) or len(set(rows)) != len(rows):
+        raise ValueError("v2 outcomes require distinct matching environment IDs")
+      if any(row not in self._episode_tokens for row in rows):
+        raise ValueError("v2 outcome lacks an active selected episode")
+      if any(
+        self._episode_tokens[row][0] != entry
+        for row, entry in zip(rows, ids, strict=True)
+      ):
+        raise ValueError("v2 outcome entry differs from its selected episode")
     accepted: list[tuple[str, bool]] = []
     stale = 0
-    for entry_id, passed in zip(ids, outcomes, strict=True):
+    for position, (entry_id, passed) in enumerate(zip(ids, outcomes, strict=True)):
       if entry_id < 0 or entry_id >= len(self._entries):
         raise ValueError("entry_ids are outside the bank range")
       source, profile, elapsed = self._entries[entry_id]
-      if profile == "prepared" and elapsed == 3.0 and self.stage == 1:
+      stale_episode = (
+        self._episode_tokens[rows[position]][1] < self.stage
+        if self.is_v2
+        else profile == "prepared" and elapsed == 3.0 and self.stage == 1
+      )
+      if stale_episode:
         stale += 1
         continue
       expected = 0.0 if profile == "nominal" else self.prepared_start_elapsed_s
@@ -191,6 +259,8 @@ class ReverseStartCurriculum:
           "completed entry does not belong to the active curriculum stage"
         )
       accepted.append((source, passed))
+    for row in rows:
+      del self._episode_tokens[row]
     self.ignored_stale_episodes += stale
     for source, passed in accepted:
       self._lifetime_attempts[source] += 1
@@ -210,7 +280,7 @@ class ReverseStartCurriculum:
         5 * self._window_successes[source] >= 3 * self._window_attempts[source]
         for source in self.source_names
       )
-      promoted = self.stage == 0 and passed_gate
+      promoted = self.stage < len(self.start_levels) - 1 and passed_gate
       self.last_window = {
         "stage": self.stage,
         "attempts": self._window_attempts.copy(),
@@ -220,7 +290,16 @@ class ReverseStartCurriculum:
       }
       self.completed_windows += 1
       if promoted:
-        self.stage = 1
+        if self.is_v2:
+          self._promotion_history.append(
+            {
+              "stage": self.stage,
+              "window_index": self.completed_windows,
+              "attempts": self._window_attempts.copy(),
+              "successes": self._window_successes.copy(),
+            }
+          )
+        self.stage += 1
         self.promotions += 1
       self._window_attempts = dict.fromkeys(self.source_names, 0)
       self._window_successes = dict.fromkeys(self.source_names, 0)
@@ -230,7 +309,7 @@ class ReverseStartCurriculum:
     """Return independent JSON-serializable state, including source assignment."""
     return copy.deepcopy(
       {
-        "contract": CONTRACT,
+        "contract": self.contract,
         "bank_metadata_sha256": self.bank_metadata_sha256,
         "num_envs": self.num_envs,
         "source_names": list(self.source_names),
@@ -245,6 +324,7 @@ class ReverseStartCurriculum:
         "lifetime_successes": self._lifetime_successes,
         "window_attempts": self._window_attempts,
         "window_successes": self._window_successes,
+        **({"promotion_history": self._promotion_history} if self.is_v2 else {}),
       }
     )
 
@@ -265,7 +345,7 @@ class ReverseStartCurriculum:
         raise ValueError(f"curriculum state {key} does not match")
     stage = _nonnegative_int(state["stage"], "stage")
     promotions = _nonnegative_int(state["promotions"], "promotions")
-    if stage not in (0, 1) or promotions != stage:
+    if stage not in range(len(self.start_levels)) or promotions != stage:
       raise ValueError("curriculum stage and promotion count are inconsistent")
     ignored = _nonnegative_int(
       state["ignored_stale_episodes"], "ignored_stale_episodes"
@@ -303,10 +383,15 @@ class ReverseStartCurriculum:
         raise ValueError("first curriculum window must equal lifetime counts")
       if la - wa < completed_windows * self.min_episodes_per_source:
         raise ValueError("completed windows lack minimum earlier evidence")
-      if stage == 1 and (
-        not completed_windows or la - wa < self.min_episodes_per_source
+      if stage > 0 and (
+        completed_windows < stage or la - wa < stage * self.min_episodes_per_source
       ):
         raise ValueError("promoted curriculum lacks minimum earlier evidence")
+    if self.is_v2 and all(
+      counts["window_attempts"][source] >= self.min_episodes_per_source
+      for source in self.source_names
+    ):
+      raise ValueError("v2 current window cannot already be a completed decision")
     last_window = state["last_window"]
     if completed_windows == 0:
       if last_window is not None:
@@ -321,7 +406,7 @@ class ReverseStartCurriculum:
       }:
         raise ValueError("last_window fields do not match")
       previous_stage = _nonnegative_int(last_window["stage"], "last_window.stage")
-      if previous_stage not in (0, 1) or previous_stage > stage:
+      if previous_stage not in range(len(self.start_levels)) or previous_stage > stage:
         raise ValueError("last_window stage is inconsistent")
       for key in ("attempts", "successes"):
         values = last_window[key]
@@ -349,13 +434,16 @@ class ReverseStartCurriculum:
       ):
         raise ValueError("last_window gate result does not match counts")
       if type(last_window["promoted"]) is not bool or last_window["promoted"] != (
-        previous_stage == 0 and passed
+        previous_stage < len(self.start_levels) - 1 and passed
       ):
         raise ValueError("last_window promotion result does not match counts")
-      if previous_stage == 0 and stage != int(last_window["promoted"]):
+      if (self.is_v2 or previous_stage == 0) and stage != previous_stage + int(
+        last_window["promoted"]
+      ):
         raise ValueError("last_window does not explain the active stage")
     if stage == 0 and ignored:
       raise ValueError("unpromoted curriculum cannot contain stale outcomes")
+    history = self._validate_promotion_history(state, counts) if self.is_v2 else []
     self.stage, self.promotions, self.ignored_stale_episodes = (
       stage,
       promotions,
@@ -369,3 +457,84 @@ class ReverseStartCurriculum:
     self._lifetime_successes = counts["lifetime_successes"]
     self._window_attempts = counts["window_attempts"]
     self._window_successes = counts["window_successes"]
+    if self.is_v2:
+      self._promotion_history = history
+      self._episode_tokens.clear()
+
+  def _validate_promotion_history(self, state: dict, counts: dict) -> list[dict]:
+    """Require an actual successful all-source window for every v2 transition."""
+    history = state["promotion_history"]
+    if not isinstance(history, list) or len(history) != state["stage"]:
+      raise ValueError("v2 promotion history must explain every stage transition")
+    total_attempts = dict.fromkeys(self.source_names, 0)
+    total_successes = dict.fromkeys(self.source_names, 0)
+    previous_index = 0
+    for stage, record in enumerate(history):
+      if not isinstance(record, dict) or set(record) != {
+        "stage",
+        "window_index",
+        "attempts",
+        "successes",
+      }:
+        raise ValueError("invalid v2 promotion history record")
+      index = _nonnegative_int(record["window_index"], "promotion window_index")
+      if (
+        _nonnegative_int(record["stage"], "promotion stage") != stage
+        or not previous_index < index <= state["completed_windows"]
+      ):
+        raise ValueError("v2 promotion history stages/windows are inconsistent")
+      previous_index = index
+      for key in ("attempts", "successes"):
+        if not isinstance(record[key], dict) or set(record[key]) != set(
+          self.source_names
+        ):
+          raise ValueError("v2 promotion history requires every source")
+      for source in self.source_names:
+        attempts = _nonnegative_int(record["attempts"][source], "promotion attempts")
+        successes = _nonnegative_int(record["successes"][source], "promotion successes")
+        if (
+          attempts < self.min_episodes_per_source
+          or successes > attempts
+          or 5 * successes < 3 * attempts
+        ):
+          raise ValueError(
+            "v2 promotion history lacks a successful completed source window"
+          )
+        total_attempts[source] += attempts
+        total_successes[source] += successes
+      if index == state["completed_windows"]:
+        last = state["last_window"]
+        if not last["promoted"] or any(
+          record[key] != last[key] for key in ("stage", "attempts", "successes")
+        ):
+          raise ValueError("v2 promotion history disagrees with last completed window")
+    last = state["last_window"]
+    if (
+      last
+      and last["promoted"]
+      and (not history or history[-1]["window_index"] != state["completed_windows"])
+    ):
+      raise ValueError("v2 last promotion is absent from history")
+    # A non-promoting last window is distinct from every promotion receipt;
+    # its counts cannot reuse the same closed lifetime evidence.
+    known_windows = len(history)
+    if last and not last["promoted"]:
+      known_windows += 1
+      for source in self.source_names:
+        total_attempts[source] += last["attempts"][source]
+        total_successes[source] += last["successes"][source]
+    other_windows = state["completed_windows"] - known_windows
+    for source in self.source_names:
+      attempts = counts["lifetime_attempts"][source] - counts["window_attempts"][source]
+      successes = (
+        counts["lifetime_successes"][source] - counts["window_successes"][source]
+      )
+      remaining_attempts = attempts - total_attempts[source]
+      remaining_successes = successes - total_successes[source]
+      if (
+        remaining_attempts < other_windows * self.min_episodes_per_source
+        or not 0 <= remaining_successes <= remaining_attempts
+        or (other_windows == 0 and (remaining_attempts or remaining_successes))
+      ):
+        raise ValueError("v2 promotion history exceeds completed lifetime evidence")
+    return copy.deepcopy(history)

@@ -10,7 +10,7 @@ import argparse
 import hashlib
 import json
 from collections.abc import Callable, Mapping, Sequence
-from dataclasses import dataclass, fields
+from dataclasses import asdict, dataclass, fields
 from pathlib import Path
 from typing import Any, cast
 
@@ -34,6 +34,8 @@ from mjlab.managers.event_manager import (
 from mjlab.tasks.tracking.mdp.commands import MotionCommand, MotionCommandCfg
 
 CONTRACT = "caster_robust_entry_v1"
+CONTRACT_V2 = "caster_robust_entry_v2"
+SUCCESSFUL_START_LEVELS_S = (15.0, 12.0, 9.0, 6.0, 3.0, 0.0)
 MODEL_FIELDS = (
   "actuator_acc0",
   "actuator_biasprm",
@@ -68,7 +70,168 @@ STATE_SHAPES = {
 }
 SOURCE_HARNESS = "71915695a54299ca93c113cd4e03136e5db73ad01788eb8f3161616e883955da"
 SOURCE_RUNTIME = "6ba115fd18f8792cc5d358672b7312d5de494498554ed2c6f86d043bed6a7b43"
+CAPTURE_HARNESS = "9c5cd504489c4fac92592cc6db81fe9b76eede6a9be836c27443e97ec322a27d"
+CONTRACTION_SOURCE = "bb2ed7044616a5be6ab2567613980e508654014be0bfd4d0dee89a49d6a5fe02"
 Selector = Callable[[Any, torch.Tensor], torch.Tensor]
+
+
+def entry_curriculum_profile(entry: Mapping[str, Any]) -> str:
+  """Training category is explicit; it never renames the recorded distribution."""
+  actual = entry["profile"]
+  category = entry.get("curriculum_profile", actual)
+  if actual in {"nominal", "prepared"} and category == actual:
+    return category
+  alpha = entry.get("contraction_alpha")
+  if (
+    actual == "prepared_contracted"
+    and category == "prepared"
+    and entry.get("base_profile") == "prepared"
+    and isinstance(alpha, (int, float))
+    and not isinstance(alpha, bool)
+    and np.isfinite(alpha)
+    and 0 <= alpha < 1
+  ):
+    return category
+  raise ValueError("Unsupported or relabeled source profile/category")
+
+
+def _digest(value: Any) -> bool:
+  return (
+    isinstance(value, str)
+    and len(value) == 64
+    and all(c in "0123456789abcdef" for c in value)
+  )
+
+
+def source_profile_metadata(report: Mapping[str, Any]) -> dict:
+  profile = report["profile"]
+  info = {"profile": profile, "curriculum_profile": profile}
+  contraction = report.get("prepared_contraction")
+  if profile == "prepared_contracted":
+    if (
+      not isinstance(contraction, dict)
+      or contraction.get("contract") != "caster_prepared_contraction_v1"
+      or contraction.get("source_sha256") != CONTRACTION_SOURCE
+      or contraction.get("applied_before_first_reset") is not True
+      or contraction.get("state_transplant") is not False
+      or report.get("base_profile") != "prepared"
+      or not all(
+        _digest(contraction.get(k))
+        for k in (
+          "compiled_primary_sha256",
+          "prepared_draw_sha256",
+          "contracted_primary_sha256",
+        )
+      )
+    ):
+      raise ValueError("Missing or changed contracted-world provenance")
+    info.update(
+      curriculum_profile="prepared",
+      base_profile="prepared",
+      contraction_alpha=contraction.get("alpha"),
+      prepared_contraction=contraction,
+    )
+  elif contraction is not None or report.get("base_profile") is not None:
+    raise ValueError("Contraction provenance cannot be labeled nominal/full prepared")
+  entry_curriculum_profile(info)
+  return info
+
+
+def validate_source_report(
+  report: Mapping[str, Any], policy_sha: str, *, successful_trajectory: bool
+) -> dict:
+  """Validate frozen execution and, for v2, an actually successful full sequence."""
+  info = source_profile_metadata(report)
+  expected_harnesses = (
+    {SOURCE_HARNESS, CAPTURE_HARNESS} if successful_trajectory else {SOURCE_HARNESS}
+  )
+  if (
+    report["mount_kind"] != "learned_exported_policy"
+    or report["harness_source_sha256"] not in expected_harnesses
+    or report["runtime_source_sha256"] != SOURCE_RUNTIME
+    or report["policies"]["mount"]["sha256"] != policy_sha
+  ):
+    raise ValueError(
+      "Source policy/controller hashes or learned-actor contract changed"
+    )
+  if info["profile"] == "prepared_contracted" and (
+    not successful_trajectory or report["harness_source_sha256"] != CAPTURE_HARNESS
+  ):
+    raise ValueError("Contracted sources require successful v2 captured trajectories")
+  if (
+    report["failure"] is not None
+    or not report["no_reset_after_initialization"]
+    or any(report["reset_ever"])
+  ):
+    raise ValueError("Runtime failure or reset invalidates source")
+  if (
+    report["contract"],
+    report["control_hz"],
+    report["physics_hz"],
+    report["actuator_delay_steps"],
+    report["decimation"],
+  ) != ("caster_controller_sequence_v2", 52, 520, 8, 10):
+    raise ValueError("Source timing contract changed")
+  if successful_trajectory:
+    hold = report["terminal_hold"]
+    if (
+      report["pass"] is not True
+      or report["learned_goal_pass"] is not True
+      or report["require_ride"] is not True
+      or report["trials"] != 1
+      or report["passed"] != 1
+      or report["pass_per_trial"] != [True]
+      or report["failure_reasons"] != [[]]
+      or report.get("physical_stop") is not None
+      or report["criteria"] != asdict(CRITERIA)
+      or hold["criteria"] != asdict(CRITERIA)
+      or hold["pass"] is not True
+      or hold["hold_duration_s"] + 1e-8 < CRITERIA.minimum_hold_s
+      or min(hold["hold_terminal_ready_s"]) + 1e-8 < CRITERIA.terminal_ready_dwell_s
+      or min(report["ride_duration_s"]) + 1e-8 < CRITERIA.minimum_ride_s
+      or (report["approach_required"] and report["approach_pass"] is not True)
+      or any(
+        any(report[k])
+        for k in (
+          "joint_limit_ever",
+          "shell_collision_ever",
+          "tipped_ever",
+          "nonfinite_ever",
+        )
+      )
+      or max(report["torque_saturated_fraction"]) > CRITERIA.maximum_saturated_fraction
+    ):
+      raise ValueError(
+        "Successful trajectory requires unchanged strict full-sequence PASS"
+      )
+  return info
+
+
+def load_verified_source_report(
+  directory: Path,
+  policy_sha: str,
+  *,
+  successful_trajectory: bool,
+  expected_report_sha256: str | None = None,
+) -> tuple[dict, dict]:
+  """Pin the report externally, then verify every paired artifact it names."""
+  report_path = directory / "report.json"
+  if successful_trajectory and not _digest(expected_report_sha256):
+    raise ValueError("Successful source requires an expected report SHA256")
+  if (
+    expected_report_sha256 is not None
+    and file_sha256(report_path) != expected_report_sha256
+  ):
+    raise ValueError("Changed source report")
+  report = json.loads(report_path.read_text())
+  info = validate_source_report(
+    report, policy_sha, successful_trajectory=successful_trajectory
+  )
+  for name in ("trace.npz", "template_model.mjb", "model_fields.npz"):
+    expected = report["artifacts"][name]["sha256"]
+    if not _digest(expected) or file_sha256(directory / name) != expected:
+      raise ValueError(f"Changed source artifact: {name}")
+  return report, info
 
 
 def array_sha256(value: np.ndarray) -> str:
@@ -132,7 +295,9 @@ def read_robust_bank(path: Path) -> tuple[dict, dict[str, np.ndarray]]:
   with np.load(path, allow_pickle=False) as z:
     meta = json.loads(str(z["metadata_json"].item()))
     arrays = {k: z[k].copy() for k in z.files if k != "metadata_json"}
-  if meta.get("contract") != CONTRACT or meta.get("model_fields") != list(MODEL_FIELDS):
+  if meta.get("contract") not in {CONTRACT, CONTRACT_V2} or meta.get(
+    "model_fields"
+  ) != list(MODEL_FIELDS):
     raise ValueError("Unknown robust entry contract/model fields")
   n = len(meta["entries"])
   if n < 1 or tuple(meta["joint_names"]) != JOINT_NAMES:
@@ -171,8 +336,11 @@ def read_robust_bank(path: Path) -> tuple[dict, dict[str, np.ndarray]]:
     failure = entry["first_failure_boundary_s"]
     if failure is not None and entry["source_boundary_s"] >= failure:
       raise ValueError("Bank starts at/after source physical failure")
-    if entry["profile"] not in {"nominal", "prepared"}:
+    if meta["contract"] == CONTRACT and entry["profile"] not in {"nominal", "prepared"}:
       raise ValueError("Unsupported source profile")
+    entry_curriculum_profile(entry)
+  if meta["contract"] == CONTRACT_V2:
+    _validate_successful_bank_metadata(meta)
   # A world ID may vary in state/phase only, never in its physical parameters.
   source_rows: dict[str, int] = {}
   for i, entry in enumerate(meta["entries"]):
@@ -189,6 +357,57 @@ def read_robust_bank(path: Path) -> tuple[dict, dict[str, np.ndarray]]:
   return meta, arrays
 
 
+def _validate_successful_bank_metadata(meta: Mapping[str, Any]) -> None:
+  if meta.get("prepared_start_levels_s") != list(SUCCESSFUL_START_LEVELS_S):
+    raise ValueError(
+      "Successful bank must declare the six recorded reverse-start levels"
+    )
+  source_names = {e["source_name"] for e in meta["entries"]}
+  if set(meta["sources"]) != source_names:
+    raise ValueError("Successful bank source inventory differs from entries")
+  for name, source in meta["sources"].items():
+    profile_info = source_profile_metadata(source)
+    if any(
+      source.get(k) != profile_info.get(k)
+      for k in ("profile", "curriculum_profile", "base_profile", "contraction_alpha")
+    ):
+      raise ValueError(
+        "Source distribution metadata disagrees with contraction receipt"
+      )
+    if (
+      source.get("source_full_sequence_pass") is not True
+      or source.get("first_failure_boundary_s") is not None
+      or source.get("source_harness_sha256") not in {SOURCE_HARNESS, CAPTURE_HARNESS}
+      or source.get("source_runtime_sha256") != SOURCE_RUNTIME
+      or source.get("source_policy_sha256") != meta["source_policy_sha256"]
+      or not all(
+        _digest(source.get(k))
+        for k in (
+          "source_report_sha256",
+          "source_trace_npz_sha256",
+          "source_template_model_mjb_sha256",
+          "source_model_fields_npz_sha256",
+        )
+      )
+    ):
+      raise ValueError("Successful bank source provenance changed")
+    if (
+      source["profile"] == "prepared_contracted"
+      and source["source_harness_sha256"] != CAPTURE_HARNESS
+    ):
+      raise ValueError("Contracted bank source used an unsupported harness")
+    entries = [e for e in meta["entries"] if e["source_name"] == name]
+    levels = [e["start_elapsed_s"] for e in entries]
+    if sorted(levels) != sorted(SUCCESSFUL_START_LEVELS_S):
+      raise ValueError("Each successful source needs all six recorded start levels")
+    for entry in entries:
+      if entry.get("first_failure_boundary_s") is not None or any(
+        entry.get(k) != source.get(k)
+        for k in ("profile", "curriculum_profile", "base_profile", "contraction_alpha")
+      ):
+        raise ValueError("Entry distribution metadata differs from its source world")
+
+
 def extract_robust_bank(
   sources: Mapping[str, Path],
   output: Path,
@@ -196,6 +415,8 @@ def extract_robust_bank(
   mount_policy: Path,
   start_seconds: Sequence[float] = (0.0, 3.0),
   source_origins: Mapping[str, Sequence[float]] | None = None,
+  successful_trajectories: bool = False,
+  source_report_sha256: Mapping[str, str] | None = None,
 ) -> dict:
   """Read original artifacts, validating each world's model and clean prefix."""
   import mujoco
@@ -217,41 +438,24 @@ def extract_robust_bank(
     )
   ):
     raise ValueError("Starts must be distinct recorded52Hz boundaries within motion")
+  if successful_trajectories and sorted(start_seconds) != sorted(
+    SUCCESSFUL_START_LEVELS_S
+  ):
+    raise ValueError("Successful v2 extraction requires all six recorded start levels")
+  if source_report_sha256 is not None and set(source_report_sha256) != set(sources):
+    raise ValueError("Expected report SHA inventory differs from selected sources")
   rows: dict[str, list] = {
     k: [] for k in (*STATE_SHAPES, *(f"model__{k}" for k in MODEL_FIELDS))
   }
   entries, provenance, layout = [], {}, None
   for source_name, directory in sources.items():
     directory = Path(directory)
-    r = json.loads((directory / "report.json").read_text())
-    if (
-      r["profile"] not in {"nominal", "prepared"}
-      or r["mount_kind"] != "learned_exported_policy"
-    ):
-      raise ValueError("Expected learned nominal/prepared controller source")
-    if (
-      r["failure"] is not None
-      or not r["no_reset_after_initialization"]
-      or any(r["reset_ever"])
-    ):
-      raise ValueError("Runtime failure or reset invalidates source")
-    if (
-      r["contract"],
-      r["control_hz"],
-      r["physics_hz"],
-      r["actuator_delay_steps"],
-      r["decimation"],
-    ) != ("caster_controller_sequence_v2", 52, 520, 8, 10):
-      raise ValueError("Source timing contract changed")
-    if (
-      r["harness_source_sha256"] != SOURCE_HARNESS
-      or r["runtime_source_sha256"] != SOURCE_RUNTIME
-      or r["policies"]["mount"]["sha256"] != policy_sha
-    ):
-      raise ValueError("Source policy/controller hashes changed")
-    for name in ("trace.npz", "template_model.mjb", "model_fields.npz"):
-      if file_sha256(directory / name) != r["artifacts"][name]["sha256"]:
-        raise ValueError(f"Changed source artifact: {name}")
+    r, profile_info = load_verified_source_report(
+      directory,
+      policy_sha,
+      successful_trajectory=successful_trajectories,
+      expected_report_sha256=(source_report_sha256 or {}).get(source_name),
+    )
     model = mujoco.MjModel.from_binary_path(str(directory / "template_model.mjb"))
     this_layout = physical_layout(model)
     if (
@@ -290,6 +494,14 @@ def extract_robust_bank(
     failure_time = (
       None if failure_index is None else float(trace["time_s"][failure_index])
     )
+    if successful_trajectories and (
+      failure_index is not None
+      or len(trace["time_s"]) != r["control_steps"]
+      or not np.isclose(trace["time_s"][-1], r["timeline_s"]["stop"], atol=1e-9, rtol=0)
+    ):
+      raise ValueError(
+        "Successful source trace is incomplete or contains a strict failure"
+      )
     start = r["timeline_s"]["mount_motion_start"]
     latch = _boundary(trace["time_s"], r["timeline_s"]["circle"] + 2)
     frame_zero = _boundary(trace["time_s"], start)
@@ -300,7 +512,7 @@ def extract_robust_bank(
       np.float32
     )
     provenance[source_name] = {
-      "profile": r["profile"],
+      **profile_info,
       "source_report_sha256": file_sha256(directory / "report.json"),
       **{
         f"source_{name.replace('.', '_')}_sha256": file_sha256(directory / name)
@@ -312,6 +524,8 @@ def extract_robust_bank(
       "source_policy_sha256": policy_sha,
       "first_failure_boundary_s": failure_time,
     }
+    if successful_trajectories:
+      provenance[source_name]["source_full_sequence_pass"] = True
     for tick in ticks:
       seconds, boundary_s = tick / 52, start + tick / 52
       i = _boundary(trace["time_s"], boundary_s)
@@ -363,7 +577,7 @@ def extract_robust_bank(
       entries.append(
         {
           "source_name": source_name,
-          "profile": r["profile"],
+          **{k: v for k, v in profile_info.items() if k != "prepared_contraction"},
           "start_elapsed_s": seconds,
           "start_control_tick": tick,
           "next_reference_frame": tick * 50 // 52,
@@ -379,7 +593,7 @@ def extract_robust_bank(
     for k, v in rows.items()
   }
   meta = {
-    "contract": CONTRACT,
+    "contract": CONTRACT_V2 if successful_trajectories else CONTRACT,
     "entries": entries,
     "sources": provenance,
     "layout": layout,
@@ -408,6 +622,8 @@ def extract_robust_bank(
     "reference_translation": "Privileged bodyXY anchored at original frame0 entry, never suffix position; frozen actor orientation/q/qd unchanged.",
     "scope": "Paired recorded model/state initialization, not bitwise continuation; replicated rows are not independent hardware draws.",
   }
+  if successful_trajectories:
+    meta["prepared_start_levels_s"] = list(SUCCESSFUL_START_LEVELS_S)
   output.parent.mkdir(parents=True, exist_ok=True)
   with output.open("xb") as f:
     np.savez_compressed(
@@ -645,7 +861,10 @@ class RobustEntryMotionCommand(PreparedEntryMotionCommand):
     self.entry_start_s[env_ids] = self.reference_control_ticks[env_ids] / 52
     self.entry_stage[env_ids] = torch.round(self.entry_start_s[env_ids]).long()
     self.entry_prepared[env_ids] = torch.tensor(
-      [self.bank_metadata["entries"][i]["profile"] == "prepared" for i in ids.tolist()],
+      [
+        entry_curriculum_profile(self.bank_metadata["entries"][i]) == "prepared"
+        for i in ids.tolist()
+      ],
       device=self.device,
     )
     offset = self.entry["yaw_offset"][ids]
@@ -714,7 +933,7 @@ def configure_robust_entry(
   }
   cfg.episode_length_s = 18.0
   return {
-    "contract": CONTRACT,
+    "contract": meta["contract"],
     "bank_sha256": file_sha256(bank_path),
     "entries": len(meta["entries"]),
     "source_policy_sha256": meta["source_policy_sha256"],
@@ -735,11 +954,25 @@ def main(argv=None):
   )
   p.add_argument("--mount-policy", type=Path, required=True)
   p.add_argument("--start-seconds", type=float, nargs="+", default=[0.0, 3.0])
+  p.add_argument(
+    "--successful-trajectories",
+    action="store_true",
+    help="Write v2 from strict full-PASS sources at all six recorded start levels",
+  )
+  p.add_argument(
+    "--source-report-sha256",
+    action="append",
+    default=[],
+    help="source_name=expected_report_sha256; required for every v2 source",
+  )
   p.add_argument("--output", type=Path, required=True)
   args = p.parse_args(argv)
   sources = dict(s.split("=", 1) for s in args.source)
   if len(sources) != len(args.source):
     raise ValueError("Duplicate source names")
+  report_hashes = dict(s.split("=", 1) for s in args.source_report_sha256)
+  if len(report_hashes) != len(args.source_report_sha256):
+    raise ValueError("Duplicate source report hashes")
   print(
     json.dumps(
       extract_robust_bank(
@@ -747,6 +980,8 @@ def main(argv=None):
         args.output,
         mount_policy=args.mount_policy,
         start_seconds=args.start_seconds,
+        successful_trajectories=args.successful_trajectories,
+        source_report_sha256=report_hashes or None,
       ),
       indent=2,
     )

@@ -7,6 +7,10 @@ only {candidate_policy}, {walk_policy}, {ride_policy}, {motion}, {output} tokens
 A prepared case must require an earlier nominal case for that same candidate.
 No evaluation is selected when this file is absent. This pilot does not expose
 the protected seeds101..116. A later protected experiment needs its own selection.
+
+An optional training-recipe.json selects goal_reverse_v2 explicitly. V2 requires
+both a selected trainer dose and a matching explicit readout plan; neither is
+inferred from the legacy pilot defaults.
 """
 
 from __future__ import annotations
@@ -91,22 +95,82 @@ def option(argv: list[str], flag: str) -> str:
   return argv[index + 1]
 
 
-def selected_readouts(source: Path) -> list[dict]:
+def validate_readout_options(argv: list[str]) -> None:
+  """Reject argparse abbreviations/overrides before any selected physics runs."""
+  values = {
+    "--mount-policy",
+    "--walk-policy",
+    "--ride-policy",
+    "--reference-motion",
+    "--output",
+    "--profile",
+    "--seed",
+    "--device",
+    "--control-hz",
+    "--walk-motion-seconds",
+    "--walk-speed",
+    "--walk-settle-seconds",
+    "--board-start-x-offset",
+    "--mount-final-hold-seconds",
+    "--ride-seconds",
+    "--ride-speed",
+    "--max-control-steps",
+    "--prepared-alpha",
+  }
+  switches = {"--skip-triangle", "--record-joint-margin"}
+  seen = set()
+  index = 0
+  while index < len(argv):
+    flag = argv[index]
+    if flag in seen or flag not in values | switches:
+      raise ValueError(
+        f"Readout contains duplicate or unsupported exact option: {flag}"
+      )
+    seen.add(flag)
+    index += 1
+    if flag in values:
+      if index == len(argv) or argv[index].startswith("--"):
+        raise ValueError(f"Readout lacks a value for {flag}")
+      index += 1
+
+
+def selected_readouts(
+  source: Path,
+  *,
+  training_recipe: str | None = None,
+  checkpoints: tuple[int, ...] = (40, 56, 104, 200),
+) -> list[dict]:
   path = source / "selected-readouts.json"
   if not path.exists():
+    if training_recipe is not None:
+      raise ValueError("v2 readout plan has not been selected")
     return []
   plan = json.loads(path.read_text())
   if plan.get("schema_version") != 1 or not isinstance(plan.get("cases"), list):
     raise ValueError("Invalid root-owned readout plan")
+  if plan.get("recipe") != training_recipe:
+    raise ValueError("Readout plan does not match the selected training recipe")
+  if training_recipe is not None and not plan["cases"]:
+    raise ValueError("v2 readout plan has not been selected")
   prior = {}
   for case in plan["cases"]:
     name = case["name"]
     if not re.fullmatch(r"[A-Za-z0-9_-]+", name) or name in prior:
       raise ValueError("Readout names must be unique safe path components")
-    if case["candidate_update"] not in (40, 56, 104, 200):
+    if (
+      type(case["candidate_update"]) is not int
+      or case["candidate_update"] not in checkpoints
+    ):
       raise ValueError("Readout must select a declared pilot checkpoint")
-    if case["profile"] not in ("nominal", "prepared"):
-      raise ValueError("Only selected nominal/prepared readouts are supported")
+    profiles = (
+      ("nominal", "prepared", "prepared_contracted")
+      if training_recipe == "goal_reverse_v2"
+      else ("nominal", "prepared")
+    )
+    if case["profile"] not in profiles:
+      raise ValueError(
+        "Readout profile is unsupported for the selected training recipe"
+      )
     if type(case["seed"]) is not int or case["seed"] < 0 or 101 <= case["seed"] <= 116:
       raise ValueError("This pilot may not expose protected seeds101..116")
     if type(case["max_seconds"]) is not int or not 1 <= case["max_seconds"] <= 360:
@@ -115,7 +179,7 @@ def selected_readouts(source: Path) -> list[dict]:
       x not in prior for x in case["requires"]
     ):
       raise ValueError("Readout prerequisites must name earlier cases")
-    if case["profile"] == "prepared" and not any(
+    if case["profile"] in ("prepared", "prepared_contracted") and not any(
       prior[x]["profile"] == "nominal"
       and prior[x]["candidate_update"] == case["candidate_update"]
       for x in case["requires"]
@@ -126,13 +190,24 @@ def selected_readouts(source: Path) -> list[dict]:
     argv = case["argv"]
     if not isinstance(argv, list) or not all(isinstance(x, str) for x in argv):
       raise ValueError("Readout argv must be an explicit string list")
+    validate_readout_options(argv)
+    if (
+      training_recipe == "goal_reverse_v2"
+      and case["profile"] == "nominal"
+      and "--record-joint-margin" not in argv
+    ):
+      raise ValueError(
+        "V2 nominal readout requires the selected520Hz joint-margin monitor"
+      )
     required = {
       "--mount-policy": "{candidate_policy}",
       "--walk-policy": "{walk_policy}",
       "--ride-policy": "{ride_policy}",
       "--reference-motion": "{motion}",
       "--output": "{output}",
-      "--profile": case["profile"],
+      "--profile": "prepared"
+      if case["profile"] == "prepared_contracted"
+      else case["profile"],
       "--seed": str(case["seed"]),
       "--device": "cuda:0",
       "--control-hz": "52",
@@ -140,6 +215,22 @@ def selected_readouts(source: Path) -> list[dict]:
     for flag, expected in required.items():
       if option(argv, flag) != expected:
         raise ValueError(f"Readout {flag} differs from frozen selection")
+    if case["profile"] == "prepared_contracted":
+      alpha = case.get("prepared_alpha")
+      if (
+        type(alpha) not in (int, float)
+        or not math.isfinite(alpha)
+        or not 0 <= alpha < 1
+      ):
+        raise ValueError(
+          "Contracted v2 readout requires explicit finite alpha in [0,1)"
+        )
+      if float(option(argv, "--prepared-alpha")) != alpha:
+        raise ValueError("Readout --prepared-alpha differs from frozen selection")
+    elif "prepared_alpha" in case or any(
+      value.startswith("--prepared-alpha") for value in argv
+    ):
+      raise ValueError("Only contracted v2 readouts may select --prepared-alpha")
     if "--reference-mount" in argv or "--encoder-limit-teacher" in argv:
       raise ValueError("Readout must evaluate the learned candidate")
     expected_counts = case.get("expected_counts", {})
@@ -152,19 +243,85 @@ def selected_readouts(source: Path) -> list[dict]:
   return plan["cases"]
 
 
+def selected_training_configuration(source: Path) -> dict | None:
+  """Resolve explicit v2 selection without importing model or physics libraries."""
+  path = source / "training-recipe.json"
+  if not path.exists():
+    return None
+  if json.loads(path.read_text()) != {"recipe": "goal_reverse_v2"}:
+    raise ValueError("Unknown or malformed explicit training recipe selection")
+  from skateboard.caster_mount.robust_train import (
+    selected_goal_reverse_v2_configuration,
+  )
+
+  config = selected_goal_reverse_v2_configuration()
+  fields = {
+    "max_updates",
+    "critic_warmup_updates",
+    "num_envs",
+    "checkpoints",
+    "max_seconds",
+  }
+  if not isinstance(config, dict) or not fields.issubset(config):
+    raise ValueError("Selected v2 training configuration is incomplete")
+  for key in ("max_updates", "num_envs"):
+    if type(config[key]) is not int or config[key] <= 0:
+      raise ValueError(f"Selected v2 {key} must be a positive integer")
+  if config["max_updates"] < 2 or config["num_envs"] < 4:
+    raise ValueError(
+      "Selected v2 dose must include its mandatory4env/2update preflight"
+    )
+  warmup = config["critic_warmup_updates"]
+  if type(warmup) is not int or not 0 <= warmup < config["max_updates"]:
+    raise ValueError("Selected v2 critic warmup must leave an actor update")
+  if warmup != 40:
+    raise ValueError(
+      "Selected v2 main critic warmup must match the trainer's40-update contract"
+    )
+  seconds = config["max_seconds"]
+  if type(seconds) not in (int, float) or not math.isfinite(seconds) or seconds <= 0:
+    raise ValueError("Selected v2 wall cap must be finite and positive")
+  checkpoints = config["checkpoints"]
+  if (
+    not isinstance(checkpoints, (list, tuple))
+    or not checkpoints
+    or any(
+      type(value) is not int or not 0 <= value <= config["max_updates"]
+      for value in checkpoints
+    )
+    or list(checkpoints) != sorted(set(checkpoints))
+    or checkpoints[0] != 0
+    or checkpoints[-1] != config["max_updates"]
+  ):
+    raise ValueError(
+      "Selected v2 checkpoint schedule must include initial and final updates"
+    )
+  return {**config, "checkpoints": list(checkpoints)}
+
+
 def recipe(source: Path, archive_sha: str) -> dict:
   if not re.fullmatch(r"[0-9a-f]{64}", archive_sha):
     raise ValueError("Expected frozen source archive SHA256")
+  config = selected_training_configuration(source)
   hashes = {name: digest(source / path) for name, path in INPUTS.items()}
   if hashes["base"] not in BASE_HASHES or any(
     hashes[k] != v for k, v in PINNED.items()
   ):
     raise ValueError("Qualified base/rider/walking/reference input changed")
-  return {
+  readouts = (
+    selected_readouts(source)
+    if config is None
+    else selected_readouts(
+      source,
+      training_recipe="goal_reverse_v2",
+      checkpoints=tuple(config["checkpoints"]),
+    )
+  )
+  selected: dict = {
     "contract": "caster_robust_pilot_pipeline_v1",
     "archive_sha256": archive_sha,
     "inputs": hashes,
-    "readouts": selected_readouts(source),
+    "readouts": readouts,
     "preflight": {
       "envs": 4,
       "updates": 2,
@@ -181,6 +338,20 @@ def recipe(source: Path, archive_sha: str) -> dict:
     "fresh_physics_on_resume": True,
     "qualified": False,
   }
+  if config is not None:
+    selected.update(
+      contract="caster_robust_pilot_pipeline_v2", recipe="goal_reverse_v2"
+    )
+    selected["preflight"].update(recipe="goal_reverse_v2", max_seconds=300)
+    selected["train"] = {
+      "recipe": "goal_reverse_v2",
+      "envs": config["num_envs"],
+      "updates": config["max_updates"],
+      "critic_warmup_updates": config["critic_warmup_updates"],
+      "max_seconds": config["max_seconds"],
+      "checkpoints": config["checkpoints"],
+    }
+  return selected
 
 
 class StopLatch:
@@ -347,13 +518,95 @@ def train_argv(
       str(spec["max_seconds"]),
     )
   )
+  if spec.get("recipe") is not None:
+    if spec["recipe"] != "goal_reverse_v2":
+      raise ValueError("Unknown explicit child training recipe")
+    command.extend(("--recipe", spec["recipe"]))
   if resume is not None:
     command.extend(("--resume", str(resume)))
   return command
 
 
+def nominal_joint_margin_gate(report: dict) -> dict:
+  """Validate recorded physics-step evidence without executing model code."""
+  margin = report.get("joint_margin_physics")
+  expected = {
+    "contract": "caster_joint_margin_520hz_v1",
+    "physics_hz": 520,
+    "scope": "all_phases",
+    "sampling": "post_integration_each_physics_step",
+  }
+  if not isinstance(margin, dict) or any(
+    margin.get(key) != value for key, value in expected.items()
+  ):
+    raise ValueError("Missing or incompatible nominal520Hz joint-margin evidence")
+  names = margin.get("joint_names")
+  canonical = {
+    f"leg_{end}_{side}_{joint}"
+    for end in ("front", "back")
+    for side in ("l", "r")
+    for joint in (1, 2, 3)
+  }
+  if (
+    not isinstance(names, list)
+    or len(names) != 12
+    or any(type(name) is not str for name in names)
+    or set(names) != canonical
+  ):
+    raise ValueError("Nominal joint-margin evidence has unknown or duplicate joints")
+  samples = margin.get("samples_per_trial")
+  rows = margin.get("per_joint_minimum_margin_rad")
+  overall = margin.get("minimum_margin_rad")
+  finite = margin.get("finite_per_trial")
+  if (
+    not isinstance(samples, list)
+    or len(samples) != 1
+    or type(samples[0]) is not int
+    or samples[0] < 0
+    or samples[0] != report.get("physics_steps")
+    or not isinstance(rows, list)
+    or len(rows) != 1
+    or not isinstance(rows[0], list)
+    or len(rows[0]) != 12
+    or not isinstance(overall, list)
+    or len(overall) != 1
+    or not isinstance(finite, list)
+    or len(finite) != 1
+    or type(finite[0]) is not bool
+  ):
+    raise ValueError("Malformed nominal joint-margin counts or per-trial shape")
+  if finite[0]:
+    if samples[0] == 0 or any(
+      type(value) not in (int, float) or not math.isfinite(value)
+      for value in [*rows[0], overall[0]]
+    ):
+      raise ValueError("Nominal joint-margin finite flag contradicts its samples")
+    if not math.isclose(min(rows[0]), overall[0], rel_tol=0, abs_tol=1e-9):
+      raise ValueError("Nominal joint-margin overall minimum contradicts its joints")
+  elif any(value is not None for value in [*rows[0], overall[0]]):
+    raise ValueError("Invalid nominal joint-margin samples must remain null")
+  retained = {
+    name: rows[0][names.index(name)] for name in ("leg_back_l_2", "leg_front_r_2")
+  }
+  return {
+    "contract": expected["contract"],
+    "scope": "all_phases",
+    "minimum_required_rad": 0.005,
+    "measured_minimum_rad": retained,
+    "samples_per_trial": samples,
+    "pass": finite[0]
+    and samples[0] > 0
+    and all(value >= 0.005 for value in retained.values()),
+  }
+
+
 def readout_report(
-  output: Path, case: dict, policy: Path, code: int, source: Path
+  output: Path,
+  case: dict,
+  policy: Path,
+  code: int,
+  source: Path,
+  training_recipe: str | None = None,
 ) -> dict:
   report = json.loads((output / "report.json").read_text())
   expected = {
@@ -379,6 +632,27 @@ def readout_report(
     raise ValueError("Readout runtime or contract failure")
   if report.get("failure") is not None or (code == 0) != (report.get("pass") is True):
     raise ValueError("Readout outcome/exit mismatch")
+  contraction = report.get("prepared_contraction")
+  if case["profile"] == "prepared_contracted":
+    if (
+      not isinstance(contraction, dict)
+      or any(
+        contraction.get(key) != value
+        for key, value in {
+          "contract": "caster_prepared_contraction_v1",
+          "alpha": case["prepared_alpha"],
+          "applied_before_first_reset": True,
+          "state_transplant": False,
+          "source_sha256": digest(
+            source / "skateboard/caster_mount/prepared_contraction.py"
+          ),
+        }.items()
+      )
+      or report.get("base_profile") != "prepared"
+    ):
+      raise ValueError("Contracted readout provenance differs from selection")
+  elif contraction is not None:
+    raise ValueError("Uncontracted readout unexpectedly reduced prepared variation")
   for key in (
     "max_target_transport_error_rad",
     "max_physical_target_transport_error_rad",
@@ -439,6 +713,13 @@ def readout_report(
     report.get(key) != value for key, value in case.get("expected_counts", {}).items()
   ):
     raise ValueError("Passing readout did not complete the selected workload")
+  if training_recipe == "goal_reverse_v2" and case["profile"] == "nominal":
+    gate = nominal_joint_margin_gate(report)
+    return {
+      **report,
+      "selected_readout_pass": report["pass"] is True and gate["pass"],
+      "nominal_joint_margin_gate": gate,
+    }
   return report
 
 
@@ -572,12 +853,19 @@ def run(args, stop: StopLatch) -> int:
     preserve(args.run, args.durable)
     if process["returncode"] == 75:
       return 75
-    report = readout_report(output, case, policy, process["returncode"], args.source)
+    report = readout_report(
+      output, case, policy, process["returncode"], args.source, selected.get("recipe")
+    )
     record = complete(
       stage,
       output,
       identity,
-      strict_pass=report["pass"] is True,
+      strict_pass=report.get("selected_readout_pass", report["pass"]) is True,
+      **(
+        {"nominal_joint_margin_gate": report["nominal_joint_margin_gate"]}
+        if "nominal_joint_margin_gate" in report
+        else {}
+      ),
       controller_counts={
         key: report.get(key)
         for key in ("control_steps", "physics_steps", "policy_inferences")

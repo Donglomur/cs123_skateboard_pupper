@@ -277,3 +277,256 @@ def test_failed_windows_do_not_lock_out_improving_policy_and_resume():
   assert complete_all(restored, successes=3, failures=2)
   assert set(restored.state_dict()["lifetime_successes"].values()) == {3}
   assert restored.completed_windows == 4
+
+
+def metadata_v2():
+  return {
+    "contract": "caster_robust_entry_v2",
+    "prepared_start_levels_s": [15.0, 12.0, 9.0, 6.0, 3.0, 0.0],
+    "entries": [
+      {
+        "source_name": source,
+        "profile": profile,
+        "curriculum_profile": role,
+        "start_elapsed_s": elapsed,
+        "recorded_source_hash": source + "_fixture",
+      }
+      for source, profile, role in (
+        ("gpu_prepared", "prepared_contracted", "prepared"),
+        ("gpu_nominal", "nominal", "nominal"),
+        ("cpu_prepared", "prepared_contracted", "prepared"),
+        ("cpu_nominal", "nominal", "nominal"),
+      )
+      for elapsed in (15.0, 12.0, 9.0, 6.0, 3.0, 0.0)
+    ],
+  }
+
+
+def complete_v2(curriculum, outcomes=(True, True, True, True)):
+  rows = torch.arange(4)
+  entries = curriculum.select(rows)
+  return curriculum.observe(entries, torch.tensor(outcomes), env_ids=rows)
+
+
+def test_v2_uses_recorded_goal_starts_retains_nominal_and_requires_full_window():
+  bank = metadata_v2()
+  curriculum = ReverseStartCurriculum(bank, 40)
+  selected = curriculum.select(torch.arange(40))
+  entries = [bank["entries"][i] for i in selected.tolist()]
+  assert sum(e["profile"] == "prepared_contracted" for e in entries) == 20
+  assert all(
+    e["start_elapsed_s"] == (15 if e["curriculum_profile"] == "prepared" else 0)
+    for e in entries
+  )
+  # Each call below supplies four completed episode records, one per source;
+  # no physical success evidence is invented by this bookkeeping fixture.
+  for _ in range(4):
+    assert not complete_v2(curriculum)
+    assert curriculum.prepared_start_elapsed_s == 15
+  assert complete_v2(curriculum)
+  assert curriculum.prepared_start_elapsed_s == 12
+  state = curriculum.state_dict()
+  assert state["contract"] == "caster_reverse_start_curriculum_v2"
+  assert state["promotion_history"] == [
+    {
+      "stage": 0,
+      "window_index": 1,
+      "attempts": dict.fromkeys(curriculum.source_names, 5),
+      "successes": dict.fromkeys(curriculum.source_names, 5),
+    }
+  ]
+
+
+def test_v2_each_stage_needs_fresh_nominal_and_prepared_success_evidence():
+  curriculum = ReverseStartCurriculum(metadata_v2(), 40)
+  # Perfect prepared outcomes cannot compensate for failed nominal retention.
+  for _ in range(5):
+    assert not complete_v2(curriculum, (False, True, True, True))
+  assert curriculum.completed_windows == 1 and curriculum.stage == 0
+  for level in (15, 12, 9, 6, 3):
+    assert curriculum.prepared_start_elapsed_s == level
+    for episode in range(5):
+      promoted = complete_v2(curriculum, (episode < 3,) * 4)
+      assert promoted == (episode == 4)
+    assert len(curriculum.state_dict()["promotion_history"]) == curriculum.stage
+  assert curriculum.prepared_start_elapsed_s == 0
+  for _ in range(5):
+    assert not complete_v2(curriculum)
+  assert curriculum.stage == curriculum.promotions == 5
+  assert curriculum.completed_windows == 7
+
+
+def test_v2_stale_nominal_and_prepared_episodes_are_ignored_and_consumed_once():
+  curriculum = ReverseStartCurriculum(metadata_v2(), 8)
+  old_rows = torch.tensor([4, 5, 6, 7])
+  old_entries = curriculum.select(old_rows)
+  assert complete_v2(curriculum)  # min source count is one at8env
+  before = curriculum.state_dict()
+  assert not curriculum.observe(
+    old_entries, torch.ones(4, dtype=torch.bool), env_ids=old_rows
+  )
+  after = curriculum.state_dict()
+  assert after["ignored_stale_episodes"] == 4
+  for key in (
+    "lifetime_attempts",
+    "lifetime_successes",
+    "window_attempts",
+    "window_successes",
+  ):
+    assert after[key] == before[key]
+  with pytest.raises(ValueError, match="active selected episode"):
+    curriculum.observe(old_entries, torch.ones(4, dtype=torch.bool), env_ids=old_rows)
+
+
+def test_v2_wrong_episode_and_future_entries_reject_atomically():
+  bank = metadata_v2()
+  curriculum = ReverseStartCurriculum(bank, 4)
+  rows = torch.arange(4)
+  entries = curriculum.select(rows)
+  invalid = entries.clone()
+  invalid[1] = source_entry(bank, "cpu_prepared", 12)
+  before = curriculum.state_dict()
+  for entry_ids, env_ids in ((invalid, rows), (entries, torch.tensor([0, 1, 2, 2]))):
+    with pytest.raises(ValueError):
+      curriculum.observe(entry_ids, torch.ones(4, dtype=torch.bool), env_ids=env_ids)
+    assert curriculum.state_dict() == before
+  with pytest.raises(ValueError, match="require selected environment"):
+    curriculum.observe(entries, torch.ones(4, dtype=torch.bool))
+  assert curriculum.observe(entries, torch.ones(4, dtype=torch.bool), env_ids=rows)
+
+
+def test_v2_roundtrip_every_stage_requires_fresh_episode_selection_after_resume():
+  for stage in range(6):
+    original = ReverseStartCurriculum(metadata_v2(), 40)
+    for _ in range(stage):
+      for _ in range(5):
+        complete_v2(original)
+    complete_v2(original, (True, False, True, True))
+    selected = original.select(torch.arange(4))
+    state = json.loads(json.dumps(original.state_dict()))
+    restored = ReverseStartCurriculum(metadata_v2(), 40)
+    restored.load_state_dict(state)
+    assert restored.state_dict() == state
+    with pytest.raises(ValueError, match="active selected episode"):
+      restored.observe(
+        selected, torch.ones(4, dtype=torch.bool), env_ids=torch.arange(4)
+      )
+    assert torch.equal(restored.select(torch.arange(4)), selected)
+    assert complete_v2(restored) == complete_v2(original)
+    assert restored.state_dict() == original.state_dict()
+
+
+def test_v2_resume_rejects_missing_corrupt_or_reused_promotion_evidence_atomically():
+  curriculum = ReverseStartCurriculum(metadata_v2(), 4)
+  assert complete_v2(curriculum)
+  assert complete_v2(curriculum)
+  before = curriculum.state_dict()
+  corruptions = []
+  for missing in ([], before["promotion_history"][:1]):
+    bad = copy.deepcopy(before)
+    bad["promotion_history"] = missing
+    corruptions.append(bad)
+  for field, value in (("window_index", 1), ("stage", 0)):
+    bad = copy.deepcopy(before)
+    bad["promotion_history"][1][field] = value
+    corruptions.append(bad)
+  bad = copy.deepcopy(before)
+  bad["promotion_history"][0]["successes"]["cpu_nominal"] = 0
+  corruptions.append(bad)
+  bad = copy.deepcopy(before)
+  bad["last_window"]["stage"] = 0
+  corruptions.append(bad)
+  for bad in corruptions:
+    with pytest.raises(ValueError):
+      curriculum.load_state_dict(bad)
+    assert curriculum.state_dict() == before
+
+
+def test_v2_metadata_requires_explicit_roles_all_levels_and_source_coverage():
+  bank = metadata_v2()
+  mutations = [
+    {**bank, "prepared_start_levels_s": [15, 0]},
+    {**bank, "entries": bank["entries"][1:]},
+    {
+      **bank,
+      "entries": [
+        dict(e, curriculum_profile="nominal") if i == 0 else e
+        for i, e in enumerate(bank["entries"])
+      ],
+    },
+    {
+      **bank,
+      "entries": [
+        {k: v for k, v in e.items() if k != "curriculum_profile"}
+        for e in bank["entries"]
+      ],
+    },
+  ]
+  for bad in mutations:
+    with pytest.raises(ValueError):
+      ReverseStartCurriculum(bad, 4)
+  with pytest.raises(ValueError, match="cover every source"):
+    ReverseStartCurriculum(bank, 2)
+
+
+def test_v1_serialized_contract_and_optional_bridge_argument_remain_unchanged():
+  old = ReverseStartCurriculum(metadata(), 4)
+  state = old.state_dict()
+  assert state["contract"] == "caster_reverse_start_curriculum_v1"
+  assert "promotion_history" not in state
+  assert state["configuration"]["prepared_start_levels_s"] == [3.0, 0.0]
+  entries = old.select(torch.arange(4))
+  assert old.observe(entries, torch.ones(4, dtype=torch.bool), env_ids=torch.arange(4))
+  restored = ReverseStartCurriculum(metadata(), 4)
+  restored.load_state_dict(json.loads(json.dumps(old.state_dict())))
+  assert restored.state_dict() == old.state_dict()
+
+
+def test_v2_resume_rejects_already_complete_undecided_window():
+  curriculum = ReverseStartCurriculum(metadata_v2(), 4)
+  before = curriculum.state_dict()
+  bad = copy.deepcopy(before)
+  for key in (
+    "lifetime_attempts",
+    "lifetime_successes",
+    "window_attempts",
+    "window_successes",
+  ):
+    bad[key] = dict.fromkeys(curriculum.source_names, 1)
+  with pytest.raises(ValueError, match="completed decision"):
+    curriculum.load_state_dict(bad)
+  assert curriculum.state_dict() == before
+
+
+def test_v2_resume_cannot_reuse_promotion_evidence_for_last_failed_window():
+  curriculum = ReverseStartCurriculum(metadata_v2(), 4)
+  assert complete_v2(curriculum)
+  before = curriculum.state_dict()
+  bad = copy.deepcopy(before)
+  bad["completed_windows"] = 2
+  bad["lifetime_attempts"] = dict.fromkeys(curriculum.source_names, 6)
+  bad["lifetime_successes"] = dict.fromkeys(curriculum.source_names, 5)
+  bad["promotion_history"][0]["attempts"] = dict.fromkeys(curriculum.source_names, 5)
+  bad["promotion_history"][0]["successes"] = dict.fromkeys(curriculum.source_names, 5)
+  bad["last_window"] = {
+    "stage": 1,
+    "attempts": dict.fromkeys(curriculum.source_names, 5),
+    "successes": {s: 0 if s == "cpu_nominal" else 5 for s in curriculum.source_names},
+    "passed_gate": False,
+    "promoted": False,
+  }
+  with pytest.raises(ValueError, match="lifetime evidence"):
+    curriculum.load_state_dict(bad)
+  assert curriculum.state_dict() == before
+
+
+def test_v2_resume_rejects_closed_evidence_with_no_remaining_completed_window():
+  curriculum = ReverseStartCurriculum(metadata_v2(), 4)
+  assert complete_v2(curriculum)
+  before = curriculum.state_dict()
+  bad = copy.deepcopy(before)
+  bad["lifetime_attempts"] = dict.fromkeys(curriculum.source_names, 2)
+  bad["lifetime_successes"] = dict.fromkeys(curriculum.source_names, 2)
+  with pytest.raises(ValueError, match="lifetime evidence"):
+    curriculum.load_state_dict(bad)
+  assert curriculum.state_dict() == before

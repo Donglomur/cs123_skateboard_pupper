@@ -717,3 +717,275 @@ def test_captured_paired_bank_has_four_worlds_and_both_clean_boundaries():
     )
   assert {entry["profile"] for entry in metadata["entries"]} == {"nominal", "prepared"}
   assert np.any(arrays["encoder_bias"] != 0)
+
+
+def successful_report(*, contracted=True):
+  """Report contract double; no invented physical rollout is executed."""
+  from dataclasses import asdict
+
+  from skateboard.caster_mount.metrics import CRITERIA
+  from skateboard.caster_mount.robust_entry import (
+    CAPTURE_HARNESS,
+    CONTRACTION_SOURCE,
+    SOURCE_HARNESS,
+    SOURCE_RUNTIME,
+  )
+
+  report = {
+    "profile": "prepared_contracted" if contracted else "nominal",
+    "mount_kind": "learned_exported_policy",
+    "harness_source_sha256": CAPTURE_HARNESS if contracted else SOURCE_HARNESS,
+    "runtime_source_sha256": SOURCE_RUNTIME,
+    "policies": {"mount": {"sha256": "a" * 64}},
+    "failure": None,
+    "physical_stop": None,
+    "no_reset_after_initialization": True,
+    "reset_ever": [False],
+    "contract": "caster_controller_sequence_v2",
+    "control_hz": 52,
+    "physics_hz": 520,
+    "actuator_delay_steps": 8,
+    "decimation": 10,
+    "pass": True,
+    "learned_goal_pass": True,
+    "require_ride": True,
+    "trials": 1,
+    "passed": 1,
+    "pass_per_trial": [True],
+    "failure_reasons": [[]],
+    "criteria": asdict(CRITERIA),
+    "terminal_hold": {
+      "criteria": asdict(CRITERIA),
+      "pass": True,
+      "hold_duration_s": 3.0,
+      "hold_terminal_ready_s": [3.0],
+    },
+    "ride_duration_s": [10.0],
+    "approach_required": True,
+    "approach_pass": True,
+    "joint_limit_ever": [False],
+    "shell_collision_ever": [False],
+    "tipped_ever": [False],
+    "nonfinite_ever": [False],
+    "torque_saturated_fraction": [0.01],
+  }
+  if contracted:
+    report.update(
+      base_profile="prepared",
+      prepared_contraction={
+        "contract": "caster_prepared_contraction_v1",
+        "alpha": 0.125,
+        "source_sha256": CONTRACTION_SOURCE,
+        "applied_before_first_reset": True,
+        "state_transplant": False,
+        "compiled_primary_sha256": "b" * 64,
+        "prepared_draw_sha256": "c" * 64,
+        "contracted_primary_sha256": "d" * 64,
+      },
+    )
+  return report
+
+
+def test_contracted_source_keeps_distribution_separate_from_curriculum_category():
+  from skateboard.caster_mount.robust_entry import validate_source_report
+
+  info = validate_source_report(
+    successful_report(), "a" * 64, successful_trajectory=True
+  )
+  assert info["profile"] == "prepared_contracted"
+  assert info["curriculum_profile"] == "prepared"
+  assert info["base_profile"] == "prepared"
+  assert info["contraction_alpha"] == 0.125
+  assert info["prepared_contraction"]["prepared_draw_sha256"] == "c" * 64
+
+
+@pytest.mark.parametrize(
+  "change",
+  [
+    "failed",
+    "relaxed_criteria",
+    "bad_hold",
+    "bad_ride",
+    "bad_approach",
+    "shell",
+    "stop",
+    "wrong_harness",
+    "wrong_runtime",
+    "wrong_helper",
+    "relabeled",
+    "nan_alpha",
+    "full_alpha",
+    "missing_draw",
+    "transplant",
+    "late_contraction",
+    "old_prefix_mode",
+  ],
+)
+def test_contracted_source_rejects_unqualified_or_relabelled_provenance(change):
+  from skateboard.caster_mount.robust_entry import validate_source_report
+
+  report = successful_report()
+  if change == "failed":
+    report["pass"] = False
+  elif change == "relaxed_criteria":
+    report["criteria"]["joint_limit_tolerance_rad"] = 0.01
+  elif change == "bad_hold":
+    report["terminal_hold"]["hold_terminal_ready_s"] = [0.5]
+  elif change == "bad_ride":
+    report["ride_duration_s"] = [9.0]
+  elif change == "bad_approach":
+    report["approach_pass"] = False
+  elif change == "shell":
+    report["shell_collision_ever"] = [True]
+  elif change == "stop":
+    report["physical_stop"] = {"time_s": 14}
+  elif change == "wrong_harness":
+    report["harness_source_sha256"] = "f" * 64
+  elif change == "wrong_runtime":
+    report["runtime_source_sha256"] = "f" * 64
+  elif change == "wrong_helper":
+    report["prepared_contraction"]["source_sha256"] = "f" * 64
+  elif change == "relabeled":
+    report["profile"] = "prepared"
+  elif change == "nan_alpha":
+    report["prepared_contraction"]["alpha"] = float("nan")
+  elif change == "full_alpha":
+    report["prepared_contraction"]["alpha"] = 1.0
+  elif change == "missing_draw":
+    del report["prepared_contraction"]["prepared_draw_sha256"]
+  elif change == "transplant":
+    report["prepared_contraction"]["state_transplant"] = True
+  elif change == "late_contraction":
+    report["prepared_contraction"]["applied_before_first_reset"] = False
+  with pytest.raises(ValueError):
+    validate_source_report(
+      report, "a" * 64, successful_trajectory=change != "old_prefix_mode"
+    )
+
+
+def test_new_source_report_and_every_paired_artifact_must_match_pinned_hashes(tmp_path):
+  from skateboard.caster_mount.robust_entry import (
+    file_sha256,
+    load_verified_source_report,
+  )
+
+  report = successful_report()
+  report["artifacts"] = {}
+  for name in ("trace.npz", "template_model.mjb", "model_fields.npz"):
+    (tmp_path / name).write_bytes(name.encode())
+    report["artifacts"][name] = {"sha256": file_sha256(tmp_path / name)}
+  report_path = tmp_path / "report.json"
+  report_path.write_text(json.dumps(report))
+  digest = file_sha256(report_path)
+  _, info = load_verified_source_report(
+    tmp_path, "a" * 64, successful_trajectory=True, expected_report_sha256=digest
+  )
+  assert info["contraction_alpha"] == 0.125
+  with pytest.raises(ValueError, match="expected report"):
+    load_verified_source_report(tmp_path, "a" * 64, successful_trajectory=True)
+  with pytest.raises(ValueError, match="Changed source report"):
+    load_verified_source_report(
+      tmp_path, "a" * 64, successful_trajectory=True, expected_report_sha256="f" * 64
+    )
+  for name in report["artifacts"]:
+    original = (tmp_path / name).read_bytes()
+    (tmp_path / name).write_bytes(b"changed")
+    with pytest.raises(ValueError, match="Changed source artifact"):
+      load_verified_source_report(
+        tmp_path, "a" * 64, successful_trajectory=True, expected_report_sha256=digest
+      )
+    (tmp_path / name).write_bytes(original)
+
+
+def successful_bank_double():
+  from skateboard.caster_mount.robust_entry import (
+    CONTRACT_V2,
+    SUCCESSFUL_START_LEVELS_S,
+    source_profile_metadata,
+  )
+
+  meta, original = synthetic_bank()
+  arrays = {k: np.repeat(v, 6, axis=0) for k, v in original.items()}
+  meta["contract"] = CONTRACT_V2
+  meta["prepared_start_levels_s"] = list(SUCCESSFUL_START_LEVELS_S)
+  meta["source_policy_sha256"] = "a" * 64
+  meta["sources"] = {}
+  meta["entries"] = []
+  for source_index, name in enumerate(("nominal", "contracted")):
+    report = successful_report(contracted=source_index == 1)
+    info = source_profile_metadata(report)
+    meta["sources"][name] = {
+      **info,
+      "source_full_sequence_pass": True,
+      "first_failure_boundary_s": None,
+      "source_report_sha256": "1" * 64,
+      "source_trace_npz_sha256": "2" * 64,
+      "source_template_model_mjb_sha256": "3" * 64,
+      "source_model_fields_npz_sha256": "4" * 64,
+      "source_harness_sha256": report["harness_source_sha256"],
+      "source_runtime_sha256": report["runtime_source_sha256"],
+      "source_policy_sha256": "a" * 64,
+    }
+    for level in SUCCESSFUL_START_LEVELS_S:
+      tick = int(level * 52)
+      arrays["start_control_tick"][len(meta["entries"])] = tick
+      meta["entries"].append(
+        {
+          **{k: v for k, v in info.items() if k != "prepared_contraction"},
+          "source_name": name,
+          "start_control_tick": tick,
+          "start_elapsed_s": level,
+          "next_reference_frame": tick * 50 // 52,
+          "source_boundary_s": 11 + level,
+          "first_failure_boundary_s": None,
+        }
+      )
+  return meta, arrays
+
+
+def test_successful_v2_bank_preserves_all_recorded_levels_and_actual_profiles(tmp_path):
+  meta, arrays = successful_bank_double()
+  path = tmp_path / "synthetic_v2.npz"
+  write_bank(path, meta, arrays, rehash=True)
+  loaded, _ = read_robust_bank(path)
+  assert loaded["sources"]["contracted"]["profile"] == "prepared_contracted"
+  assert loaded["sources"]["contracted"]["contraction_alpha"] == 0.125
+  assert loaded["entries"][6]["start_control_tick"] == 780
+  assert loaded["entries"][6]["next_reference_frame"] == 750
+
+
+@pytest.mark.parametrize(
+  "change",
+  [
+    "missing_level",
+    "relabeled_entry",
+    "source_alpha",
+    "receipt_alpha",
+    "source_hash",
+    "not_full_pass",
+    "source_failure",
+    "missing_source",
+  ],
+)
+def test_v2_bank_rejects_changed_source_or_level_provenance(tmp_path, change):
+  meta, arrays = successful_bank_double()
+  if change == "missing_level":
+    meta["prepared_start_levels_s"].pop()
+  elif change == "relabeled_entry":
+    meta["entries"][6]["profile"] = "prepared"
+  elif change == "source_alpha":
+    meta["sources"]["contracted"]["contraction_alpha"] = 0.25
+  elif change == "receipt_alpha":
+    meta["sources"]["contracted"]["prepared_contraction"]["alpha"] = 0.25
+  elif change == "source_hash":
+    meta["sources"]["contracted"]["source_runtime_sha256"] = "f" * 64
+  elif change == "not_full_pass":
+    meta["sources"]["contracted"]["source_full_sequence_pass"] = False
+  elif change == "source_failure":
+    meta["sources"]["contracted"]["first_failure_boundary_s"] = 30.0
+  elif change == "missing_source":
+    del meta["sources"]["contracted"]
+  path = tmp_path / "invalid_v2.npz"
+  write_bank(path, meta, arrays, rehash=True)
+  with pytest.raises(ValueError):
+    read_robust_bank(path)

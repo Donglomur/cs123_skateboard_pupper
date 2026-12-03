@@ -8,7 +8,7 @@ See [controller operation](CONTROLLER_RUNBOOK.md) and the
 [existing nominal evidence](README.md). New checkpoints require their own
 continuous controller evaluation. No hardware performance is established here.
 
-## Model and pilot scope
+## Shared model and reproducible v1 pilot
 
 `robust_actor.py` preserves the qualified `176dd31e…6fbbf2` mount network and its
 normalizer. A new zero-output **69→64→64→64→12 ELU** residual receives all ordinary
@@ -19,7 +19,7 @@ and are not added to the actor. Frozen slices, zero cross-connections, normalize
 exploration standard deviation and optimizer moments are validated on update and
 resume. Freezing base weights alone does not guarantee retention of its behavior.
 
-The first pilot uses four recorded sources: CPU/GPU nominal seed 44 and CPU/GPU
+The first pilot (`paired_v1`, still the CLI default) uses four recorded sources: CPU/GPU nominal seed 44 and CPU/GPU
 prepared seed 43, each with entries at mount elapsed time 0 and 3 s. Nominal CPU
 and GPU repeats are not independent placement samples. Each entry restores its
 paired physical model, state, encoder bias, action history and motor queue.
@@ -48,7 +48,85 @@ by the qualified base once and checkpointed. A failed pilot is evidence for
 revising the initialization or learning mechanism; it does not select an
 automatic extension past 200 updates.
 
-## Inputs
+That 200-update pilot produced **zero prepared training successes**, so its
+curriculum stayed at 3 s. Updates 40/56 retained the nominal controller pass;
+update 200 crossed the BL2 upper physical limit by approximately **1.459 mrad**
+and failed the strict endpoint. Its frozen-base invariants held: the mean replay
+penalty alone did not prevent closed-loop drift. Preserve these negative results
+and the original archives; v2 starts from the original qualified base with a new
+zero-output residual, not from update 200.
+
+## Selected v2: goal-near starts and physical retention
+
+`--recipe goal_reverse_v2` explicitly selects the revised recipe. Its bank has
+**24 entries**: six elapsed-reference levels **15 → 12 → 9 → 6 → 3 → 0 s** for
+each of four successful recorded sources. Those sources are the two nominal
+CPU/GPU repeats and reduced-variation CPU cases: prepared contraction alpha
+`0.0625`, seed 43, and alpha `0.125`, seed 44. Their actual profiles stay labeled
+`prepared_contracted`. Nominal rows still start at 0 s; the varied half begins at
+15 s, learning the final free-board hold before progressing backward through
+the same per-source success gate. Starts retain the correct reference phase.
+These four sources are a limited training set; their passes do not establish the
+full prepared envelope. This remains a Pupper adaptation of goal-near learning,
+with recorded free-board goals rather than the paper's initially fixed board.
+
+V2 replay has **6,720 rows**: the legacy 5,680 plus 1,040 observations reconstructed
+from the qualified nominal CPU controller trace. Their recorded raw-action parity
+was exact; gyro/orientation inputs remain explicitly labeled reconstructed.
+No duplicate alpha-zero observations are added. Each 256-row replay minibatch
+draws **96 uniform nominal + 96 critical nominal + 64 legacy** rows, with
+replacement. The selected critical stratum contains **22 rows**: predicted
+physical margin below 0.02 rad, plus two preceding valid inference rows.
+Prediction uses physical pre-action `q`, `qd` and joint limits from trace row
+`source_indices-1`, with a 0.06 s outward-velocity lookahead. The coefficient-100
+raw-action MSE remains; targets are always the qualified base's means.
+
+An additional training reward penalizes the worst anticipatory joint-margin cost
+across all 12 joints and all ten physics substeps. For predicted margin `m`, the
+cost is `min(4, max(relu(1-m/0.01)^2))`, weighted by `-5`; the reward manager applies
+control duration once. Actual physical-limit termination is unchanged. The
+predictor is a learning signal, not a safety guarantee or an actor input.
+
+The selected dose is **400 updates / 512 environments**, including 40 critic-only
+updates; other PPO settings above stay fixed. Save updates **0, 40, 80, 160, 280,
+400**. Main caps at 1,800 s; GPU preflight caps at 300 s after the earlier cold
+preflight nearly exhausted 180 s. The v2 allocation is 45 minutes, one GPU/four
+CPUs/24 GiB, with the same wall-time warning and checkpoint handling. Neither this
+selection nor integration checks establish robust v2 mounting performance.
+
+With the environment variables below set and the selected v2 inputs supplied,
+the CPU integration command is:
+
+```bash
+FORCE_CPU=1 CUDA_VISIBLE_DEVICES="" OMP_NUM_THREADS=4 \
+  "$PYTHON" -m skateboard.caster_mount.robust_train --recipe goal_reverse_v2 \
+  --base-checkpoint "$BASE_CHECKPOINT" --anchors "$INPUT_DIR/anchors.npz" \
+  --entry-bank "$INPUT_DIR/robust_entry.npz" --run-dir "$RUNS/v2-preflight" \
+  --num-envs 4 --total-updates 2 --critic-warmup-updates 1 \
+  --seed 42 --device cpu --max-seconds 300
+```
+
+The GPU batch runs that 1+1-update preflight with `--device cuda:0`, then a fresh
+main child with `--recipe goal_reverse_v2 --num-envs 512 --total-updates 400
+--critic-warmup-updates 40 --seed 42 --device cuda:0 --max-seconds 1800` and the
+same input flags. Main entails at most 4,915,200 controls/49,152,000 physics
+substeps. The input preparation API is
+`build_goal_reverse_anchor_bank(legacy_bank, nominal_observations, nominal_trace,
+source_math_receipt, output)` in `robust_train.py`; it runs no NN or physics and
+pins source bytes, row alignment, critical mask and reconstruction provenance.
+
+| Selected v2 artifact | SHA256 |
+| --- | --- |
+| 6,720-row `anchors.npz` | `1c72b9ec30a9ad6d473aca6b6eeac2d92bde0783df5181d7e769334f1c6d5815` |
+| 24-entry `robust_entry.npz` | `0c9dc6cb5682bf9da12ee8d7ecbb31857a718a5d292dcf9de89c39ca0d845edb` |
+
+The v2 archive additionally requires `training-recipe.json` containing exactly
+`{"recipe":"goal_reverse_v2"}` and a separately selected `selected-readouts.json`
+with that recipe discriminator. Do not reuse the v1 readout template. Submit and
+resume using the commands below with **`--time=00:45:00`** added to `sbatch`; the
+script's 30-minute default preserves v1. Keep the original archive bytes on resume.
+
+## Common setup and v1 input preparation
 
 Commands below run from this checkout with its matching dependencies/assets.
 Use an existing compatible Python environment (MuJoCo 3.10, MuJoCo-Warp 3.10.0.2,
@@ -170,14 +248,15 @@ no enclosing directory or symlinks. Include complete required `src` and
 | Archive path | Content |
 | --- | --- |
 | `inputs/base.pt` | Portable native base above |
-| `inputs/anchors.npz` | Selected 5,680-row replay bank |
+| `inputs/anchors.npz` | Selected version's replay bank: v1 5,680 / v2 6,720 rows |
 | `inputs/robust_entry.npz` | Selected paired bank |
 | `inputs/base_policy.json` | Qualified `176dd31e…6fbbf2` JSON |
 | `inputs/default_policy.json` | Frozen walking policy `ecf3a4ab…6712` |
 | `skateboard/policies/skate_mount_caster_residual_v2_policy.json` | Same qualified JSON; required by environment configuration |
 | `skateboard/policies/split_caster1_steer_v19_max0.3_policy.json` | Frozen v19 `d8e0d211…3f85` |
 | `src/mjlab/tasks/tracking/config/pupper/tricks/skate_mount.npz` | Corrected motion `77ff9aa2…4855` |
-| `selected-readouts.json` | Copy of `robust_selected_readouts.json` |
+| `selected-readouts.json` | v1 template, or separately selected v2 plan |
+| `training-recipe.json` | Required for v2; absent means v1 |
 
 The submitted entry script must match its archived copy byte-for-byte. Set
 `SOURCE_ARCHIVE`, its recorded `ARCHIVE_SHA256`, `ENTRY_SCRIPT`, a fresh
@@ -193,7 +272,7 @@ Results live at `$SCRATCH/pupper_caster_mount/runs/$RUN_NAME`; durable copies li
 at `$GROUP_HOME/$USER/pupper_caster_mount/results/$RUN_NAME`. Preserve the whole
 tree, including `batch.json`, stage receipts and adjacent checkpoint manifests.
 Training writes `model_N.pt`, `policy_N.json`, `candidate_N.json` and latest
-aliases at updates **0, 40, 56, 104, 200**, plus a completed-update checkpoint when
+aliases at v1 updates **0, 40, 56, 104, 200** (v2 schedule above), plus a completed-update checkpoint when
 stopped. Candidate JSON pins native/export/actor hashes, parity, curriculum
 per-source attempts/successes/windows and cumulative costs. `result.json`
 records invocation costs, interrupted episodes and completion status.
@@ -221,7 +300,7 @@ completed main checkpoint can resume only the remaining readouts.
 
 ## Candidate decisions
 
-The frozen readout plan runs full software-button controller sequences, one CUDA
+The v1 readout plan runs full software-button controller sequences, one CUDA
 context at a time: update 40 nominal seed 44; updates 56 and 200 nominal seed 44,
 then prepared seed 43 only if that same checkpoint's nominal case passes.
 Update 104 is retained without automatic evaluation. Each case has a 360 s cap:
@@ -229,6 +308,24 @@ Update 104 is retained without automatic evaluation. Each case has a 360 s cap:
 and 10 s v19 ride. The maximum is five cases / 11,180 controls / 111,800 physics
 substeps / 9,620 policy inferences. A failed update-56 case does not select a
 training extension or suppress the separately selected update-200 nominal case.
+
+V2 compares **update 40** (the compiled zero-residual comparator) with **update
+400**: each selects nominal seed 44 and contracted alpha `0.25` seeds 43/44.
+Contracted cases require that checkpoint's nominal pass. Update 400 full-prepared
+seed 43 runs only if its nominal and both contracted cases pass. This is at most
+seven continuous cases / 15,652 controls / 156,520 physics substeps / 13,468 policy
+inferences, with the same approach, 3 s hold, 10 s v19 ride and 360 s case caps.
+Intermediate checkpoints are retained without automatic physical readouts.
+
+All seven v2 cases request `--record-joint-margin`. Nominal selection additionally
+requires **BL2 and FR2 physical margin ≥0.005 rad at every recorded 520 Hz physics
+substep**, with sample-count and joint-order validation. A nominal case can pass
+the original criteria while failing this added retention gate; dependent cases
+then stay skipped. This is not a 52 Hz trace estimate. Contracted readout argv
+uses `--profile prepared --prepared-alpha 0.25`, while its declared and reported
+profile stays `prepared_contracted`. The primary development question is whether
+update 400 improves at least one matched alpha-0.25 case while retaining nominal
+physical margin. It does not establish general placement or hardware reliability.
 
 Use the unchanged [physical criteria](evaluation_protocol.json) and
 `metrics.py`: actual loaded foot support and settled hold, valid approach,

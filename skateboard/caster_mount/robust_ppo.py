@@ -52,6 +52,39 @@ def load_anchor_observations(path: Path, device: str) -> torch.Tensor:
   return torch.from_numpy(values).to(device)
 
 
+def replay_indices(
+  generator: torch.Generator,
+  *,
+  recipe: str,
+  rows: int,
+  batch_size: int,
+  critical_indices: torch.Tensor | None = None,
+) -> torch.Tensor:
+  """Draw CPU replay indices; v1 retains its original single RNG operation."""
+  if recipe == "paired_v1":
+    return torch.randint(rows, (batch_size,), generator=generator)
+  if recipe != "goal_reverse_v2" or (rows, batch_size) != (6720, 256):
+    raise ValueError("V2 replay requires6720 rows and the selected96/96/64 batch")
+  if (
+    critical_indices is None
+    or critical_indices.device.type != "cpu"
+    or critical_indices.dtype != torch.long
+    or critical_indices.ndim != 1
+    or len(critical_indices) == 0
+    or bool(((critical_indices < 5680) | (critical_indices >= 6720)).any())
+  ):
+    raise ValueError("V2 replay requires nonempty nominal critical indices")
+  return torch.cat(
+    (
+      torch.randint(1040, (96,), generator=generator) + 5680,
+      critical_indices[
+        torch.randint(len(critical_indices), (96,), generator=generator)
+      ],
+      torch.randint(5680, (64,), generator=generator),
+    )
+  )
+
+
 class RobustPPO(PPO):
   """Fixed actor/critic groups; critic-only warmup then PPO + replay MSE."""
 
@@ -70,10 +103,31 @@ class RobustPPO(PPO):
     resume_state_path: str | None = None,
     critic_warmup_updates: int = WARMUP_UPDATES,
     integration_preflight: bool = False,
+    training_recipe: str = "paired_v1",
+    maximum_updates: int | None = None,
     **kwargs: Any,
   ) -> None:
     from skateboard.caster_mount.robust_actor import initialize
 
+    v2_metadata = None
+    self.critical_anchor_indices = None
+    if training_recipe == "goal_reverse_v2":
+      from skateboard.caster_mount.robust_train import (
+        selected_goal_reverse_v2_configuration,
+        validate_anchor_bank,
+      )
+
+      selection = selected_goal_reverse_v2_configuration()
+      if maximum_updates != selection["max_updates"] or anchor_batch_size != 256:
+        raise ValueError("V2 dose/replay differs from explicit selected configuration")
+      v2_metadata = validate_anchor_bank(Path(anchor_path), recipe=training_recipe)
+      with np.load(anchor_path, allow_pickle=False) as data:
+        self.critical_anchor_indices = torch.from_numpy(
+          np.flatnonzero(data["critical_nominal_mask"]).astype(np.int64) + 5680
+        )
+    elif training_recipe != "paired_v1" or maximum_updates is not None:
+      raise ValueError("V1 recipe does not accept a changed update budget")
+    self.training_recipe = training_recipe
     if actor.is_recurrent or critic.is_recurrent:
       raise ValueError("Selected robust PPO requires feedforward models")
     for key in ("rnd_cfg", "symmetry_cfg", "multi_gpu_cfg"):
@@ -113,7 +167,7 @@ class RobustPPO(PPO):
     self.guard.install_optimizer_guards(self.optimizer)
     self.completed_updates = 0
     self.warmup_updates = critic_warmup_updates
-    self.max_updates = 2 if integration_preflight else MAX_UPDATES
+    self.max_updates = 2 if integration_preflight else (maximum_updates or MAX_UPDATES)
     self.anchor_coefficient = anchor_coefficient
     self.anchor_batch_size = anchor_batch_size
     self.anchor_generator = torch.Generator(device="cpu").manual_seed(anchor_seed)
@@ -146,6 +200,14 @@ class RobustPPO(PPO):
       "desired_kl": self.desired_kl,
       "adam_settings": ADAM_SETTINGS,
     }
+    if v2_metadata is not None:
+      self.identity.update(
+        contract="caster_constrained_residual_ppo_v2",
+        recipe=training_recipe,
+        selected_maximum_updates=maximum_updates,
+        replay_strata=v2_metadata["replay_strata"],
+        critical_nominal=v2_metadata["critical_nominal"],
+      )
     self.costs = {
       name: 0
       for name in (
@@ -222,7 +284,7 @@ class RobustPPO(PPO):
 
   def update(self) -> dict[str, float]:
     if self.completed_updates >= self.max_updates:
-      raise RuntimeError("Selected200-update dose exhausted")
+      raise RuntimeError(f"Selected{self.max_updates}-update dose exhausted")
     self.validate_invariants()
     warming = self.completed_updates < self.warmup_updates
     losses = {
@@ -288,8 +350,12 @@ class RobustPPO(PPO):
           -advantages * ratio.clamp(1 - self.clip_param, 1 + self.clip_param),
         ).mean()
         entropy = self.actor.output_entropy.mean()
-        indices = torch.randint(
-          len(self.anchors), (self.anchor_batch_size,), generator=self.anchor_generator
+        indices = replay_indices(
+          self.anchor_generator,
+          recipe=self.training_recipe,
+          rows=len(self.anchors),
+          batch_size=self.anchor_batch_size,
+          critical_indices=self.critical_anchor_indices,
         ).to(self.device)
         replay = self.anchors[indices]
         # Direct mean forward preserves the PPO distribution computed above.
@@ -297,6 +363,13 @@ class RobustPPO(PPO):
         delta = prediction - self.anchor_targets[indices]
         anchor_loss = delta.square().mean()
         anchor_max = delta.detach().abs().max()
+        if self.training_recipe == "goal_reverse_v2":
+          for name, part in (
+            ("anchor_nominal_uniform_mse", delta[:96]),
+            ("anchor_nominal_critical_mse", delta[96:192]),
+            ("anchor_legacy_mse", delta[192:]),
+          ):
+            losses[name] = losses.get(name, 0.0) + float(part.detach().square().mean())
         self.costs["anchor_actor_samples"] += self.anchor_batch_size
         loss = loss + surrogate + self.anchor_coefficient * anchor_loss
       self.optimizer.zero_grad(set_to_none=True)

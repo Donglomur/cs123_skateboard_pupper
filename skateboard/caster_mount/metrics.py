@@ -52,7 +52,7 @@ def _finite_list(value: np.ndarray) -> list[float | None]:
   return [float(v) if np.isfinite(v) else None for v in value]
 
 
-def install_physics_monitor(env: Any) -> None:
+def install_physics_monitor(env: Any, *, record_joint_margin: bool = False) -> None:
   """Collect q-limit, finite-state and saturation evidence every substep.
 
   Only the original physics step mutates the simulation. Counters live on the
@@ -60,9 +60,16 @@ def install_physics_monitor(env: Any) -> None:
   """
   import torch
 
-  from mjlab.asset_zoo.robots.pupper_v3.pupper_constants import PUPPER_EFFORT_LIMIT
+  from mjlab.asset_zoo.robots.pupper_v3.pupper_constants import (
+    JOINT_NAMES,
+    PUPPER_EFFORT_LIMIT,
+  )
 
   if hasattr(env, "_caster_physics_monitor"):
+    if (
+      record_joint_margin and "minimum_joint_margin" not in env._caster_physics_monitor
+    ):
+      raise ValueError("Cannot add joint-margin recording after monitor installation")
     return
   robot = env.scene["robot"]
   state: dict[str, Any] = {
@@ -72,6 +79,23 @@ def install_physics_monitor(env: Any) -> None:
     "nonfinite": torch.zeros(env.num_envs, device=env.device, dtype=torch.bool),
     "peak_torque": torch.zeros(env.num_envs, device=env.device),
   }
+  if record_joint_margin:
+    names = tuple(robot.joint_names)
+    if len(names) != 12 or set(names) != set(JOINT_NAMES):
+      raise ValueError("Joint-margin recording requires the twelve known Pupper joints")
+    if not np.isfinite(env.physics_dt) or abs(env.physics_dt - 1 / 520) > 1e-12:
+      raise ValueError("Joint-margin recording requires actual 520 Hz physics")
+    if robot.data.joint_pos.shape != (env.num_envs, 12) or (
+      robot.data.joint_pos_limits.shape not in ((12, 2), (env.num_envs, 12, 2))
+    ):
+      raise ValueError("Joint-margin recording requires matching physical joint bounds")
+    state["joint_margin_names"] = names
+    state["minimum_joint_margin"] = torch.full(
+      (env.num_envs, 12), float("inf"), device=env.device
+    )
+    state["joint_margin_finite"] = torch.ones(
+      env.num_envs, dtype=torch.bool, device=env.device
+    )
   original = env.sim.step
 
   def monitored_step() -> None:
@@ -95,10 +119,56 @@ def install_physics_monitor(env: Any) -> None:
     state["peak_torque"] = torch.maximum(
       state["peak_torque"], torch.nan_to_num(use, nan=float("inf"))
     )
+    if record_joint_margin:
+      margin = torch.minimum(q - limits[..., 0], limits[..., 1] - q)
+      valid_bounds = torch.isfinite(limits).all(dim=-1) & (
+        limits[..., 0] < limits[..., 1]
+      )
+      state["joint_margin_finite"] &= (
+        finite
+        & torch.isfinite(q).all(dim=1)
+        & torch.isfinite(margin).all(dim=1)
+        & valid_bounds.all(dim=-1)
+      )
+      state["minimum_joint_margin"] = torch.minimum(
+        state["minimum_joint_margin"], margin
+      )
     state["samples"] += 1
 
   env.sim.step = monitored_step
   env._caster_physics_monitor = state
+
+
+def joint_margin_report(env: Any) -> dict[str, Any]:
+  """Cumulative physical clearance, including excursions between control samples.
+
+  Invalid or absent samples produce null margins and a false finite flag. This
+  optional diagnostic does not change the independent physical pass criteria.
+  """
+  state = getattr(env, "_caster_physics_monitor", {})
+  if "minimum_joint_margin" not in state:
+    raise ValueError("Joint-margin recording was not enabled before physics")
+  margins = _numpy(state["minimum_joint_margin"])
+  valid = _numpy(state["joint_margin_finite"]).astype(bool)
+  samples = state["samples"]
+  valid &= (samples > 0) & np.isfinite(margins).all(axis=1)
+  return {
+    "contract": "caster_joint_margin_520hz_v1",
+    "physics_hz": 520,
+    "scope": "all_phases",
+    "sampling": "post_integration_each_physics_step",
+    "joint_names": list(state["joint_margin_names"]),
+    "samples_per_trial": [samples] * env.num_envs,
+    "per_joint_minimum_margin_rad": [
+      row.tolist() if passed else [None] * len(row)
+      for row, passed in zip(margins, valid, strict=True)
+    ],
+    "minimum_margin_rad": [
+      float(row.min()) if passed else None
+      for row, passed in zip(margins, valid, strict=True)
+    ],
+    "finite_per_trial": valid.tolist(),
+  }
 
 
 def snapshot_env(env: Any) -> dict[str, np.ndarray]:
