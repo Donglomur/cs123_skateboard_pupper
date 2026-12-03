@@ -1,4 +1,4 @@
-b# Pupper Skateboard RL Training Implementation Plan (v9)
+# Pupper Skateboard RL Training Implementation Plan (v9)
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
@@ -300,7 +300,7 @@ FORCE_CPU=1 uv run python skateboard/tools/check_stance.py 0.14 0.17 <the 12 ang
 
 ### Task 12: First real run
 
-Do the steps in [`SIM2REAL.md`](SIM2REAL.md) first (measure the board, fit test).
+Do the steps in [`SIM2REAL.md`](docs/history/SIM2REAL.md) first (measure the board, fit test).
 
 - [ ] **Step 1:** show a TA the sim video and get a sign-off. Balance policy first, ride later.
 - [ ] **Step 2:** tape or wedge the board's wheels for the first balance run so it cannot roll.
@@ -1447,7 +1447,7 @@ check it does not pick these changes up.
 - [ ] Re-measure the study's comparison and put it in the report: reward per
   step (weight times term, summed) for the standing pose against the
   front-leg push pose on a 6.8 cm deck with the board at rest and command
-  0.4. The scripts are in `/Users/ethan/.claude/jobs/bc321137/tmp/pushstudy/`
+  0.4. The scripts are in `<scratch>/pushstudy/`
   (read them, copy what you need into your own scratch directory). Target:
   the push pose pays at least as much as standing. If it does not, report the
   per-term numbers and stop; do not invent further weight changes.
@@ -1558,7 +1558,7 @@ Two runs on 2026-11-17 set this task:
 
 Split ride v3 `3qmtsv4o` rides at 0.2 to 0.4 m/s with no falls, but its joints
 peak at about 9.2 rad/s. A study on 2026-11-17
-(`/Users/ethan/.claude/jobs/bc321137/tmp/research_push_gait.md`, read sections
+(`<scratch>/research_push_gait.md`, read sections
 2, 3 and 5) found:
 
 - The real actuator (SteadyWin GIM4305, 10:1) tops out near 30 rad/s. The
@@ -1659,7 +1659,7 @@ tests/test_pupper_skate_split.py tests/test_pupper_skateboard.py
 tests/test_skate_notebook.py` plus the exporter's test file; `uv run ruff format`,
 `uv run ruff check`, `uv run ty check` on touched files. Do not run `make check`.
 Then export the existing split ride checkpoint
-`/Users/ethan/.claude/jobs/bc321137/tmp/3qmtsv4o/model_1499.pt` to a scratch
+`<scratch>/3qmtsv4o/model_1499.pt` to a scratch
 path with `uv run export-pupper-policy Mjlab-SkateSplit-Ride-Pupper-v3
 --checkpoint-file ... --output ...` and confirm the `heading_hold` block is in
 the JSON. Also run 200 steps of the split ride env on CPU with that checkpoint
@@ -1676,9 +1676,9 @@ that no new term is NaN or orders of magnitude larger than
 `cy8f55bg` lay down on the deck), and it only ever trained on a lowered deck
 (68 to 83 mm) because we assumed a foot cannot reach the floor from the stock
 103 mm deck. A reach study on 2026-11-17 shows it can
-(`/Users/ethan/.claude/jobs/bc321137/tmp/reach103/`: scripts, logs,
+(`<scratch>/reach103/`: scripts, logs,
 `push_poses_103.json`; the summary is in
-`/Users/ethan/.claude/jobs/bc321137/tmp/reach103_summary.md`, read it first):
+`<scratch>/reach103_summary.md`, read it first):
 
 - At 103 mm every leg reaches the floor with 63 to 85 mm to spare, with a body
   crouch of about 3 cm, a tilt of 15 to 25 degrees and a 3 to 4 cm shift toward
@@ -1687,7 +1687,7 @@ that no new term is NaN or orders of magnitude larger than
   with the centre of mass 2 cm inside the support triangle, and its static hold
   passed (peak torque 28% of the limit).
 - Published skateboard policies (DHAL, HUSKY, PAPL; see
-  `/Users/ethan/.claude/jobs/bc321137/tmp/research_push_gait.md` section 1 and
+  `<scratch>/research_push_gait.md` section 1 and
   4c) all use a slow clock: push for part of a 4 to 6 s cycle, then glide with
   every foot on the board. Reference only: no code may be copied from HUSKY
   (CC-BY-NC).
@@ -1718,7 +1718,7 @@ is the still stance, so the robot stands.
 **Global rules for this task:** the centred balance task and both split tasks
 build exactly as before (same rewards, terminations, observations, export).
 The actor observation stays 48 values per frame with the same layout. Nothing
-in `/Users/ethan/claude/cs123/pupper/pupper_gait_deploy` is modified; the
+in the local `pupper_gait_deploy` mirror is modified; the
 exported JSON must pass its `download_policy.py --validate-only`.
 
 **Part A: the reference table**

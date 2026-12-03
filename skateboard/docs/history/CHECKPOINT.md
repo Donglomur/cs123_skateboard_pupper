@@ -27,7 +27,7 @@ no resets.
   `board_drifted` in the gait check, and its retrain v7 (`gkk9a6bj`) fails 9
   ride audit rows. Not rerun since `board_slid` and the elliptic cone.
 - Heading hold is off in every skate export (kp 0) except split steer v5, v6 and v7.
-- File names map to W&B runs in [`policies/README.md`](policies/README.md).
+- File names map to W&B runs in [`policies/README.md`](../../policies/README.md).
 
 ## What does not work
 
@@ -94,7 +94,7 @@ no resets.
    held), or train a seventh run that pays the push foot for time on the
    floor.
 2. Get Ethan's OK and a TA sign-off for the first hardware session.
-3. Run the session from [`HARDWARE_TEST.md`](HARDWARE_TEST.md): board tilt
+3. Run the session from [`HARDWARE_TEST.md`](../../HARDWARE_TEST.md): board tilt
    (test 0), split balance, centred balance, split ride at 0.2 then 0.3 m/s.
 4. Measure truck stiffness and wheel drag (still guesses).
 5. Steering test with split steer v6 (`HARDWARE_TEST.md`, test 5): trucks

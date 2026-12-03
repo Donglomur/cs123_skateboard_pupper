@@ -46,7 +46,7 @@ right-stick press is the e-stop. Tests 4 and 5 need the capped
 `*_max0.3_policy.json` files; tests 1 and 2 use the `_policy.json` files. Do
 not use `./deploy.sh mjlab/<run>` for these tests: it fetches the run's W&B
 export, which is not the capped file. The file table is in
-[`SIM2REAL.md`](SIM2REAL.md) ("Plan before the first real run"). Do not
+[`SIM2REAL.md`](docs/history/SIM2REAL.md) ("Plan before the first real run"). Do not
 improvise other commands. Ride length and the reset after an e-stop are in
 [`DEMO_PREP.md`](DEMO_PREP.md).
 
@@ -106,7 +106,7 @@ the body's along the deck, and the robot square to the board. Tape marks on
 the deck centre line, about 7.5 cm ahead of and behind the board's middle,
 give the two left-foot spots.
 
-![Split stance in sim](media/split_steer_v6_straight_0.3ms_125.png)
+![Split stance in sim](media/split_caster1_v19_straight_0.3ms_150.png)
 
 Sim, steer v6 riding straight at 0.3 m/s (frame 125), seen from above and to
 the robot's right: right feet on the floor, left feet on the deck, body
@@ -536,10 +536,10 @@ v6. The straight ride block in test 5 measures it.
 Seen in the videos: balance held for 17 to 18 s in two clips. The ride did not
 roll: the floor legs stroked and the board stayed put. In one clip the robot
 crept along the deck toward the nose over about 10 s
-([`PLAN_CARPET.md`](PLAN_CARPET.md)). Placement was not as specified (see
+([`PLAN_CARPET.md`](docs/history/PLAN_CARPET.md)). Placement was not as specified (see
 "Placement (read this first)"), and the policy version was not confirmed as
 specified: `PLAN_CARPET.md` logs the ride as steer v6, but the team may have
 run split ride v4, which is not ready. So the run does not count as a test of
 steer v6. The carpet work
-([`PLAN_CARPET.md`](PLAN_CARPET.md), steer v9 and v10) is insurance, not a confirmed
+([`PLAN_CARPET.md`](docs/history/PLAN_CARPET.md), steer v9 and v10) is insurance, not a confirmed
 cause.

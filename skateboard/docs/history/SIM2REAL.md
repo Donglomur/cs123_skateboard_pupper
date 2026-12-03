@@ -213,7 +213,7 @@ signs off before the first powered run (PLAN Task 12).
    the deck, try v7 instead, with the stick within ±0.3. v5 is the fallback
    for full stick only.
 
-The test sheet for this session is [`HARDWARE_TEST.md`](HARDWARE_TEST.md).
+The test sheet for this session is [`HARDWARE_TEST.md`](../../HARDWARE_TEST.md).
 
 Install the local files in `policies/`, not the W&B exports: the ride and
 steer tests need the capped `*_max0.3_policy.json` files, and `./deploy.sh
@@ -898,7 +898,7 @@ of asked (resets):
 - Balance gait numbers updated from the newest exports, which have heading hold
   off.
 - Added the steering section and the hardware test sheet,
-  [`HARDWARE_TEST.md`](HARDWARE_TEST.md).
+  [`HARDWARE_TEST.md`](../../HARDWARE_TEST.md).
 
 ## What changed from v3
 
@@ -915,7 +915,7 @@ of asked (resets):
   candidate for the first steering test. The steering section has its gait
   check, render and ride audit.
 - Policy and media files have descriptive names now; the name to run table is
-  [`policies/README.md`](policies/README.md).
+  [`policies/README.md`](../../policies/README.md).
 - The steering section has a table of steer v5 at deck tops from 75 to
   103 mm, for the choice of wheels and trucks.
 

@@ -80,8 +80,8 @@ Steering stays gated on HARDWARE_TEST test 0 (truck tilt).
 under off-nominal conditions. Nothing does that for a ride policy.
 `skateboard/tools/gait_report.py` runs a ride policy at a fixed speed but only
 at nominal conditions and for 10 s. A working scratch version of the sweep is
-at `/Users/ethan/.claude/jobs/bc321137/tmp/research/ride_sweep.py`; read it and
-`/Users/ethan/.claude/jobs/bc321137/tmp/research/sim_research.md` section A2
+at `<scratch>/research/ride_sweep.py`; read it and
+`<scratch>/research/sim_research.md` section A2
 for how each condition was applied. Build the tool from that, in the style of
 `stance_audit.py` (argument names, table output, exit code).
 
@@ -141,7 +141,7 @@ for how each condition was applied. Build the tool from that, in the style of
    metrics (allow a `--steps` override for this). Mark the smoke test the way
    slow tests in that file are marked, if any are.
 8. Run the full audit once on the current policy:
-   `FORCE_CPU=1 uv run python skateboard/tools/ride_audit.py Mjlab-SkateSplit-Ride-Pupper-v3 skateboard/policies/split_ride_v4_policy.json --speed 0.3 --json /Users/ethan/.claude/jobs/bc321137/tmp/ride_audit_iznjwbka.json`
+   `FORCE_CPU=1 uv run python skateboard/tools/ride_audit.py Mjlab-SkateSplit-Ride-Pupper-v3 skateboard/policies/split_ride_v4_policy.json --speed 0.3 --json <scratch>/ride_audit_iznjwbka.json`
    and paste the table into the report. It is expected to FAIL on several
    rows; that is the baseline, not a bug. If `nominal_10s` fails, stop and
    report.
@@ -163,7 +163,7 @@ for how each condition was applied. Build the tool from that, in the style of
 - Test: the skate test files (`ls tests | grep -i skate`)
 
 **Background:** see "Why" above and
-`/Users/ethan/.claude/jobs/bc321137/tmp/research/sim_research.md` sections A1
+`<scratch>/research/sim_research.md` sections A1
 to A3 (file and line references for every event named below). The current
 policy rides well for 10 s and loses the deck in a third of envs by 30 s
 because the board drifts sideways under the feet.
