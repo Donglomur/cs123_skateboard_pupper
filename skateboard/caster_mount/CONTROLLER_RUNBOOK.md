@@ -156,9 +156,10 @@ triangle split-hold setup. The primary flow below does not use triangle.
 
 ## Install and launch later, with the operator present
 
-These are **hardware launch commands**, not part of the dry run. The project's
-[robot rules](../../gemini_pupper/AGENTS.md) require the student's explicit OK
-at the robot and a TA's OK before the first hardware run of new weights.
+These are **hardware launch commands**, not part of the dry run. Before
+activating a controller, get the student's explicit OK while they are at the
+robot with a hand near the e-stop. A new trained policy also needs a TA's OK
+before its first hardware run.
 
 The stock launcher also starts `camera_ros` on hardware and `foxglove_bridge`,
 even though the policies do not consume camera images. The separate

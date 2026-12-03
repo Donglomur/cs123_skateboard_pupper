@@ -6,8 +6,8 @@ out and prints one JSON line, so the voice tools can quote real numbers.
 
 Usage (repo root; drop FORCE_CPU=1 on a machine with an NVIDIA GPU):
   FORCE_CPU=1 uv run python skateboard/tools/timed_ride.py \\
-    skateboard/policies/split_steer_v6_max0.3_policy.json \\
-    [--yaw-rate 0.3] [--ride-s 5] [--coast-s 4] [--envs 16] [--seed 0] \\
+    skateboard/policies/split_caster1_steer_v19_max0.3_policy.json \\
+    [--task Mjlab-SkateSplit-Steer-Caster1-Pupper-v3] [--yaw-rate 0.3] [--ride-s 5] [--coast-s 4] [--envs 16] [--seed 0] \\
     [--wheel-drag 3] [--slope-deg 3]
 
 The ride phase commands `--speed` and `--yaw-rate` in every env. The coast

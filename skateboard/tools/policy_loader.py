@@ -123,7 +123,7 @@ def fix_hold_clip(env_cfg: Any, clip: float) -> None:
     twist.heading_hold_clip = clip
 
 
-# The split ride's ranges before the carpet plan (skateboard/PLAN_CARPET.md):
+# The split ride's ranges before the carpet plan:
 # wheel drag x0.5 to x3, drawn uniformly, and floor grip 0.5 to 1.2.
 HARD_FLOOR_WHEEL_DRAG_SCALE_RANGE: tuple[float, float] = (0.5, 3.0)
 HARD_FLOOR_FOOT_FRICTION_RANGE: tuple[float, float] = (0.5, 1.2)
