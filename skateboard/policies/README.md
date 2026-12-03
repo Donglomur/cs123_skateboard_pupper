@@ -33,7 +33,3 @@ The walk on X is the course's walking policy and is not in this repo.
 | `split_steer_v5_max0.3_policy.json`, `split_steer_v5_model_23999.pt`, `split_steer_v5_audit.txt` | `Mjlab-SkateSplit-Steer-Pupper-v3` | Ride and steer on the stock trucks, full-stick carves; fixture for `tests/test_skate_policy_loader.py`. | Ride audit 14 of 16. |
 | `split_balance_v3_policy.json`, `split_balance_v3_audit.txt` | `Mjlab-SkateSplit-Balance-Pupper-v3` | Split-stance balance on a free board, no pushing; fixture for `tests/test_skate_policy_loader.py` and default of `tools/stance_audit.py`. | Stance audit 21 of 21. |
 | `split_ride_v4_policy.json` | `Mjlab-SkateSplit-Ride-Pupper-v3` | Straight split-stance ride on the stock trucks; fixture for `tests/test_skate_policy_loader.py` and `tests/test_skate_ride_audit.py`. | |
-| `split_steer_v6_audit.txt`, `split_steer_v7_audit.txt` | stock-truck steer | Partial carves (v6); stronger deck-foot slip penalty (v7). | Ride audit 16 of 16 each. |
-| `split_steer_v13_audit.txt`, `split_steer_v13_gait.txt` | stock-truck steer | Board answers the heading hold at 0.3 times the correction. | Ride audit 18 of 21. Gait check: 20 of 21 runs pass. |
-| `split_caster1_steer_v20_audit.txt` | `Mjlab-SkateSplit-Steer-Caster1-Robust-Pupper-v3` | v19 trained for 1000 more iterations with wider start placements and stronger shoves. | Ride audit 18 of 21. |
-| `centred_balance_v2_audit.txt` | `Mjlab-Skate-Balance-Pupper-v3` | Balance with all four feet on the deck (stock trucks). | Stance audit 14 of 21. |
