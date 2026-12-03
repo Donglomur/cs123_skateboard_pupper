@@ -28,7 +28,7 @@ the robot's stock `neural_controller`, one per gamepad button:
 
 The ride (steer v19) is a PPO policy trained in MuJoCo Warp through mjlab on a
 model of the board as built: one swivel caster at the front and the stock rear
-truck. The mount is Nicholas's scripted motion, replayed through the course's
+truck. The mount is a scripted motion from a teammate's pull request, replayed through the course's
 trick (motion-tracking) slot, with small learned corrections on top. On
 2026-12-02 steer v19 rode and steered both ways on the real board, on thin
 carpet tiles and on a polished hard floor.
@@ -359,7 +359,7 @@ three approaches.
 
 ### 5.1 Staged reverse-curriculum RL (2026-12-01 to 2026-12-02)
 
-Nicholas's pull request 1 brought a reverse curriculum for the stock board: start
+A teammate's pull request 1 brought a reverse curriculum for the stock board: start
 mounted and move the start backward. Its qualified policy needed deck pose
 and contact flags as actor inputs, which the robot cannot sense; on the caster
 board it mounted 7 of 16. We ported its proprioceptive (contract 3) stages to
@@ -412,7 +412,7 @@ the board still but fell before reaching it. One measurement from that work
 explains most of the difficulty: a deck foot pressing about 0.9 N down and 1 N
 sideways drags the free board 5.4 cm and 11° in 0.7 s.
 
-Nicholas's scripted mount (from pull request 1) worked. It is 15 s at 50 Hz
+The teammate's scripted mount (from pull request 1) worked. It is 15 s at 50 Hz
 (751 frames), and the stance never gets narrower than 19 cm:
 
 | Time (s) | Phase |

@@ -210,8 +210,7 @@ have since been removed from the tree. They are still in git history.
 
 ## Credits and licence
 
-CS 123 (Stanford), Team 9. The scripted mount motion is by our teammate
-Nicholas. The board model follows the structure of HUSKY (Han et al.,
+CS 123 (Stanford), Team 9. The board model follows the structure of HUSKY (Han et al.,
 [arXiv:2602.03205](https://arxiv.org/abs/2602.03205)); no HUSKY code is
 included. Built on the course's `pupper-mjlab`, a fork of
 [mjlab](https://github.com/mujocolab/mjlab), under the
