@@ -1,0 +1,29 @@
+--- runtime/late_mount_feedback.hpp
++++ robot_overlay/overlay/src/late_mount_feedback.hpp
+@@ -7,7 +7,7 @@
+ #include <cstdint>
+ #include <string>
+ #include <unordered_map>
+-#include "legacy/exact_mount_feedback.hpp"
++#include "exact_mount_feedback.hpp"
+ 
+ namespace neural_controller {
+ 
+@@ -74,6 +74,17 @@
+ inline LateMountFeedback parse_late_mount_feedback(const Json& policy) {
+   LateMountFeedback result;
+   const auto kind = policy.value("kind", std::string{});
++  // Reject every mismatched or unsupported reserved alias before loading any
++  // network. The live provider accepts v2 numerically, unlike the frozen v1 one.
++  if (policy.contains("obs_spec")) {
++    for (const auto& component : policy.at("obs_spec").at("components")) {
++      const auto name = component.at("name").template get<std::string>();
++      if (name.rfind("motion_anchor_ori_b_feedback", 0) == 0)
++        feedback_require((kind == "exact_mount_feedback_v1" && name == "motion_anchor_ori_b_feedback_v1") ||
++                         (kind == "exact_mount_feedback_v2" && name == "motion_anchor_ori_b_feedback_v2"),
++                         "reserved feedback alias/kind mismatch");
++    }
++  }
+   if (kind != "exact_mount_feedback_v2") {
+     feedback_require(!policy.contains("late_mount"), "late metadata requires v2 kind");
+     // The frozen parser retains v1 and ordinary-policy behavior, and rejects

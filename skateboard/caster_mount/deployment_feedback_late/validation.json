@@ -1,0 +1,115 @@
+{
+  "contract": "pupper_late_runtime_public_source_package_v1",
+  "status": "PASS_SOURCE_PACKAGE",
+  "contains_policy_weights": false,
+  "policy_promotion": false,
+  "hardware_qualification": false,
+  "trained_late_task_qualification": false,
+  "deployment_base_commit": "70df56dd47e98195b7d51fe7ff7194a2581b0e0d",
+  "published_preimage_pr_head": "41e8e30c1bee99488d0d330d145f2a0135473281",
+  "published_preimage_archive_sha256": "da58e6dd16f1e59aa56610916839de13eee8e204c908f3f5460b62f21a3411d8",
+  "archive": {
+    "path": "caster_late_mount_feedback_v2.tar.gz",
+    "sha256": "0092be029e1f82ade1672bf8d5f7a0c6ced9fb561c9672419a046c8c8403390d",
+    "bytes": 153232,
+    "members": 56
+  },
+  "full_patch": {
+    "path": "late_mount_feedback_and_fault_guard.patch",
+    "sha256": "744bffd7f86f3c56c03a696937ef18e82eb5c7bc0a61f304198f5ef6d0cf4147",
+    "base_commit": "70df56dd47e98195b7d51fe7ff7194a2581b0e0d",
+    "apply_and_all_member_readback": "PASS"
+  },
+  "manifest_sha256": "66ce6c5ca4ddedec36c3ec0ba625b76c104b0a858d952cc00187cc2a728c17fe",
+  "incremental_runtime_patch_sha256": "094b86eb092b8114ea9f71eaa1edfe3dafabf1f8e49e849bfa9b9c49b6e3d9cb",
+  "header_adaptation_patch_sha256": "18cf81b4829c1a4c4948d0d6186f47f8f7c1fbff331ea934db66c63f2a01eb87",
+  "runtime_source_provenance": {
+    "implementation_receipt_sha256": "9fb92c013416e558633a4ac5dfe70163664afaac03bc6edf9717fb0943dbc7df",
+    "overlay_manifest_sha256": "681c1ec891fe57b1bc9b2d3f3c8e3a0b032c90d862405f07c676848c3e6a8bcf",
+    "changed_deployment_runtime_files": 8,
+    "all8bytes_reused_unchanged": true,
+    "unchanged_published_files_before_documentation": 39,
+    "prior_independent_source_review": "PASS"
+  },
+  "portable_pure_tests": {
+    "passed": 44,
+    "wall_seconds": 3.25,
+    "paths": [
+      "test/late_runtime/test_late_validator.py",
+      "test/late_runtime/test_robot_overlay.py",
+      "test/test_exact_controller_fault_source.py"
+    ],
+    "test_path_adaptation": {
+      "test_late_validator.py": {
+        "original_sha256": "5567053b68f6b2d40c863c31067682e20b8a4253e56767f2508e09c73b53a832",
+        "portable_sha256": "2dbb839fdead4464237ea53c77396ba5fca91e4c72826d8a3b54ea63e9d5ea3b",
+        "only_changed_binding": "OVERLAY",
+        "all_other_AST_unchanged": true
+      },
+      "test_robot_overlay.py": {
+        "original_sha256": "d32eca67737134a1087a6f99ddea631846eb71e977764e56830ad730af4110e2",
+        "portable_sha256": "d75a46cd84fa81e3afeddbbd0d4efa21322388120cef91718d70f5164affc255",
+        "only_changed_binding": "OVERLAY",
+        "all_other_AST_unchanged": true
+      }
+    },
+    "new_neural_forwards": 0,
+    "new_physics_steps": 0,
+    "new_compiles": 0
+  },
+  "separate_private_header_numerical_evidence": {
+    "completion_sha256": "4a910e25919507f09fd56a4b22da11f69f784ac01bc0821fb93b9928d391e3ee",
+    "pass": true,
+    "neural_forward_samples": 49596,
+    "saved_observations_per_main_path": 12396,
+    "v1_compatibility_samples": 12,
+    "compiler_invocations": 1,
+    "optimizer_updates": 0,
+    "physics_steps": 0,
+    "zero_late_output_matches_actual800_cpp": true,
+    "max_raw_error_vs_actual800": {
+      "late_cpp": 0.0,
+      "late_native": 3.337860107421875e-06,
+      "late_python": 2.384185791015625e-06
+    },
+    "v1_compatibility_max_raw_error": 0.0,
+    "runtime_source_manifest_sha256": "873346ea702fff392fb65b101bab775bb40bd569215fc1bf2613276db91cb5ce",
+    "report_sha256": "907172d8ffcbcd39c5f068510a6cb32422a893b8cf56bd15458d1bb93093cd32",
+    "admission_sha256": "c62c686a49a41a7b36d10e80280e9659e1f154d4286c9d286fbd1ec23b84eac4",
+    "scope": "Separate private-header harness; does not compile or execute deploy-adapted header or ROS controller"
+  },
+  "preserved_fault_guard": {
+    "executable": "estop_controller_mount_guard_fault_v1",
+    "source_cpp_header_sha256": "355afd4cee887f305e6275863f95c1a23ecdd04361df62f4a6edc72924d44bdf",
+    "guard_header_sha256": "96560b61e46231c722a7583462076af7ce4991c7edc5a79a676f4a1fca8e03ac",
+    "guard_adapter_patch_sha256": "9ca326cf26b5091b3e34356e5c2f4f4c8dc76fee2225ca59e617f75c0f8a9d89",
+    "fault_source_and_command_handling_unchanged": true,
+    "minimum_confirmed_mount_seconds": 22.02,
+    "guard_hold_seconds": 3,
+    "operator_requested_hold_seconds": 4,
+    "checks_board_contact": false
+  },
+  "limitations": [
+    "No trained late policy or replacement weights included or promoted.",
+    "No ROS workspace build, actual fault transport, live IMU/extrinsic verification or robot actuation.",
+    "Initial numerical equivalence is not full-route or placement qualification.",
+    "Runtime lineage labels do not cryptographically authenticate embedded weights or installed binaries."
+  ],
+  "preserved_source_whitespace": "Inherited source bytes and preimage test fixtures are preserved exactly; git apply may report whitespace warnings, with successful exact-byte replay.",
+  "independent_packaging_review": {
+    "result": "PASS",
+    "scope": [
+      "all8runtimepostimages match primary source pins",
+      "all55manifestedfiles and embeddedmanifest match56-memberregularfilearchive",
+      "fullbaselinepatch and localdocumentationlinks",
+      "portabletestAST identity except explicitpathbinding",
+      "savednumericalevidence identities and errorvalues",
+      "no privateworkspacepaths,trainedweightsorbinaries",
+      "scope separation: pure deploymentchecks versusprivateheadernumericalproof"
+    ],
+    "archive_sha256": "0092be029e1f82ade1672bf8d5f7a0c6ced9fb561c9672419a046c8c8403390d",
+    "full_patch_sha256": "744bffd7f86f3c56c03a696937ef18e82eb5c7bc0a61f304198f5ef6d0cf4147",
+    "manifest_sha256": "66ce6c5ca4ddedec36c3ec0ba625b76c104b0a858d952cc00187cc2a728c17fe",
+    "review_executed_new_tests_or_science": false
+  }
+}

@@ -1,5 +1,10 @@
 # Exact onboard mount-feedback controller prototype
 
+A newer [late-mount runtime code package](../deployment_feedback_late/README.md)
+supports both v1 and v2 policy formats while retaining this fault guard. It adds
+no replacement policy weights or hardware qualification; this package and its
+historical evidence remain unchanged.
+
 This opt-in controller extension applies a deterministic attitude correction to
 the mount policy's output. **It requires an updated controller and matching policy
 format. Copying an exact-feedback JSON onto the stock controller is insufficient.**
