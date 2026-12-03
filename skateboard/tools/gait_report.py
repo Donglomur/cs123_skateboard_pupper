@@ -4,8 +4,9 @@ Takes a training checkpoint (`model_*.pt`) or an exported `policy.json`.
 
 Usage (repo root; drop FORCE_CPU=1 on a machine with an NVIDIA GPU):
   FORCE_CPU=1 uv run python skateboard/tools/gait_report.py \\
-    Mjlab-SkateSplit-Ride-Pupper-v3 skateboard/policies/split_ride_v0_model_1499.pt \\
-    --speed 0.4 [--envs 16] [--seed 0] [--deck-height 0.103] [--steps 500] \\
+    Mjlab-SkateSplit-Steer-Caster1-Pupper-v3 \\
+    skateboard/policies/split_caster1_steer_v19_model_34495.pt \\
+    --speed 0.3 [--envs 16] [--seed 0] [--deck-height 0.103] [--steps 500] \\
     [--skip 100] [--yaw-rate 0.5]
 
 Rolls out `--envs` environments at once, built from `--seed`, so two runs
