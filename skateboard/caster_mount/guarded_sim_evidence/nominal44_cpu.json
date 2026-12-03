@@ -1,0 +1,269 @@
+{
+  "schema_version": 1,
+  "contract": "caster_cpp_guarded_nominal_simulation_v1",
+  "completed_utc": "2026-12-03T04:55:32.594813+00:00",
+  "qualification": {
+    "physical_pass": true,
+    "learned_goal_pass": true,
+    "guarded_pass": true,
+    "profile": "nominal",
+    "seed": 44,
+    "trials": 1,
+    "hardware_verified": false,
+    "full_prepared_qualified": false
+  },
+  "execution": {
+    "guard": "precomputed_cpp_adapter_plan_with_live_simulator_mode_checks",
+    "services": "Fake ROS ListControllers polls on the first 52Hz control at/after each 100ms boundary; switch applies before immediate synthetic successful ACK. Every confirmed mode and accepted switch is checked against actual simulator router state.",
+    "robot_controller": "Python transcription of ordinary ROS controller source",
+    "board_contact_interlock": false,
+    "imu_model": "Current simulator quaternion and gyro; no extra IMU noise or delay",
+    "actuator_delay_seconds": 0.015384615384615385,
+    "cpu_thread_limit": 4,
+    "watchdog_seconds": 180
+  },
+  "protocol": {
+    "control_hz": 52,
+    "physics_hz": 520,
+    "walk_command_mps": 0.1,
+    "walk_command_seconds": 1,
+    "walk_settle_seconds": 2,
+    "initial_board_x_offset_m": 0.1273,
+    "minimum_confirmed_circle_seconds": 22.02,
+    "mount_final_hold_seconds": 4,
+    "ride_command_mps": 0.2,
+    "ride_seconds": 10,
+    "timeline_s": {
+      "x": 0.0,
+      "walk_motion_start": 4.0,
+      "walk_motion_end": 5.0,
+      "circle": 7.0,
+      "mount_motion_start": 11.0,
+      "mount_final_hold": 26.0,
+      "triangle": null,
+      "triangle_hold": null,
+      "square": 30.0,
+      "ride_start": 34.0,
+      "stop": 44.0
+    },
+    "first_fake_circle_confirmation": {
+      "tick": 370,
+      "time_s": 7.115384615384615
+    }
+  },
+  "guard": {
+    "mode_correspondence_updates": 2289,
+    "early_square_high_interval_s": [
+      29,
+      29.5
+    ],
+    "early_square_controls": 26,
+    "early_square_accepted": 0,
+    "first_eligible_tick": 1516,
+    "first_eligible_time_s": 29.153846153846153,
+    "fresh_square_accepted_time_s": 30,
+    "accepted_events": [
+      {
+        "tick": 0,
+        "button": "x"
+      },
+      {
+        "tick": 364,
+        "button": "circle"
+      },
+      {
+        "tick": 1560,
+        "button": "square"
+      },
+      {
+        "tick": 2288,
+        "button": "stop"
+      }
+    ],
+    "failure_reasons": []
+  },
+  "physical": {
+    "continuous_terminal_ready_seconds": 3.9999999999999902,
+    "ride_seconds": 10.0,
+    "walking_displacement_m": [
+      0.11057119816541672,
+      -0.002321358537301421,
+      -0.0024530887603759766
+    ],
+    "ride_travel_m": 2.156168618967058,
+    "ride_speed_ratio": 1.0780842432166122,
+    "ride_deck_contact_fraction": [
+      1.0,
+      0.9807692307692307
+    ],
+    "torque_saturated_physics_samples": 4,
+    "torque_saturated_fraction": 0.00017482517482517483,
+    "joint_limit_ever": false,
+    "shell_collision_ever": false,
+    "tipped_ever": false,
+    "reset_ever": false,
+    "nonfinite_ever": false,
+    "joint_margin_physics": {
+      "contract": "caster_joint_margin_520hz_v1",
+      "physics_hz": 520,
+      "scope": "all_phases",
+      "sampling": "post_integration_each_physics_step",
+      "joint_names": [
+        "leg_front_r_1",
+        "leg_front_r_2",
+        "leg_front_r_3",
+        "leg_front_l_1",
+        "leg_front_l_2",
+        "leg_front_l_3",
+        "leg_back_r_1",
+        "leg_back_r_2",
+        "leg_back_r_3",
+        "leg_back_l_1",
+        "leg_back_l_2",
+        "leg_back_l_3"
+      ],
+      "samples_per_trial": [
+        22880
+      ],
+      "per_joint_minimum_margin_rad": [
+        [
+          0.6879557967185974,
+          0.012247174978256226,
+          0.41721877455711365,
+          0.4038704037666321,
+          0.2831786274909973,
+          0.13526636362075806,
+          0.5924929976463318,
+          0.07018545269966125,
+          0.5157041549682617,
+          0.13480687141418457,
+          0.011238783597946167,
+          0.05043095350265503
+        ]
+      ],
+      "minimum_margin_rad": [
+        0.011238783597946167
+      ],
+      "finite_per_trial": [
+        true
+      ]
+    }
+  },
+  "cost": {
+    "controls": 2288,
+    "physics_steps": 22880,
+    "policy_inferences": 1976,
+    "parent_policy_inferences": 0,
+    "external_wall_seconds": 130.13440275000175,
+    "child_cpu_seconds": 128.844742,
+    "watchdog_timeout": false,
+    "exit_code": 0
+  },
+  "input_sha256": {
+    "mount": "176dd31ecd9d8c8211b3a9351dc18a3d7deae7c00c31cd690297f3da7e6fbbf2",
+    "walk": "ecf3a4ab8ea392dccda64977faa29d813dadc0d6099ae3abff5f84cc57156712",
+    "ride": "d8e0d211a744dd1381434c07b41655f0a4525e6dfac7e3065a0da3b7e1d73f85",
+    "motion": "77ff9aa2d128295c94914167ab014f9cb0a18bd92b2d11a7d0e2f42ab7d74855"
+  },
+  "source_sha256": {
+    "skateboard/caster_mount/guard_plan.py": "2597d40c030cac3308950435b3470268411db4b40a1a2f28e5dbd25fabf41708",
+    "skateboard/caster_mount/guard_plan_driver.cpp": "75da722f5e36996ee0de2d845b1678f12229d027f9ccdec372bae9ab2493cb76",
+    "skateboard/caster_mount/guarded_sequence.py": "d22bb175a1250f165a48730a4d7142f211d4d13efa259d102aaea280c729f57e",
+    "skateboard/caster_mount/controller_sequence.py": "df606fdd22642bf4b40b748d06aebecc2c6889a481b9fe0a5715df2d69d0bdca",
+    "skateboard/caster_mount/controller_runtime.py": "6ba115fd18f8792cc5d358672b7312d5de494498554ed2c6f86d043bed6a7b43",
+    "skateboard/caster_mount/metrics.py": "86f0dc06a34185078c96be606bb34cb9eab4fd5c346e3aa590e0707fc2871be9",
+    "skateboard/caster_mount/evaluate.py": "5761ce09fc2f256e0c4e08125193f5c15a9ff75d9d6ccb0424da48be8392ad7d"
+  },
+  "cpp_provenance": {
+    "archive_sha256": "ccf8759e49ee8ce745bf7c0159517486ea6286718cf59e0dd34719cd7b5e941d",
+    "published_adapter_sha256": "6e4d39b6c963251fe982b823c0ab7e1bd51214e18037b41bf4985ac231e8d8f0",
+    "published_header_sha256": "96560b61e46231c722a7583462076af7ce4991c7edc5a79a676f4a1fca8e03ac",
+    "driver_sha256": "75da722f5e36996ee0de2d845b1678f12229d027f9ccdec372bae9ab2493cb76",
+    "plan_generator_sha256": "2597d40c030cac3308950435b3470268411db4b40a1a2f28e5dbd25fabf41708"
+  },
+  "clock_binding": {
+    "kind": "one_exact_static_now_body_replacement",
+    "occurrences": 1,
+    "original_text": "  static double now() {\n    return std::chrono::duration<double>(\n        std::chrono::steady_clock::now().time_since_epoch()).count();\n  }",
+    "replacement_text": "  static double now() {\n    return guard_plan_clock::now_seconds();\n  }",
+    "original_adapter_sha256": "6e4d39b6c963251fe982b823c0ab7e1bd51214e18037b41bf4985ac231e8d8f0",
+    "transformed_adapter_sha256": "184e24567f7ef46483b3c5af798db817a4ca2df17df26de8765118cd5e8a79e7",
+    "private_guard_timestamp_writes": false
+  },
+  "artifact_sha256": {
+    "plan.json": "c0fd5093b3bbeb8f193140da229ebd59e2fadb2721fc37349f762d208713d1cb",
+    "report.json": "daaf5bbd6215c6f8e9f8d38df24362bcf6e9ea7aa7b7f4726e1b24681693031a",
+    "guarded_report.json": "09b927b0dd947d2859cae13b7e8e0d17f81410ee7bb6012df6461839ef4f3db3",
+    "guard_trace.json": "edc891c89ed5487aafa83bb11afbed7c93db5288a358ac85e77de95ec65029b4",
+    "trace.npz": "b2e537036ba8b3da0e05a0ab9c4095394d625c5f2583bb63bdfb708d60718735",
+    "protocol.json": "cf6537d4935c43caa325e789539f6b9777b30ddb3ebe64a553de5757c6374744",
+    "cost.json": "a0bab1350b453e83bc4338693a0cbab4ab3c909808d3f97c4db625d9afb54348",
+    "independent_trace_audit.json": "cde9cd999952a022ec8e85e30a29caf30cbd9e9dc2834bdefa14e97311560451",
+    "independent_trace_audit.py": "835084e72da3cfacec53c303952e952d75f924b51ffbe67082f61440ad44c0f8",
+    "guard_timing_audit.json": "54e8a2517ab4cf99b5978ca5c825493e6ead6a6eeb45a87d36ff0d5b5f4421da",
+    "guard_timing_audit.py": "353ddf010f3deca9381e844b663c41d2c085f51d350001d3c8d8b1448aa442ce"
+  },
+  "source_and_inputs_unchanged_during_run": true,
+  "host_checks": {
+    "tests_passed": 32,
+    "static_checks": {
+      "pyright": "0 errors, 0 warnings, 0 informations",
+      "ty": "All checks passed",
+      "ruff_check": "All checks passed",
+      "ruff_format": "4 files already formatted"
+    },
+    "source_review": "No blockers; both findings fixed; externally pinned plan validates all 2289 rows and expected accepted edges"
+  },
+  "independent_trace_review": {
+    "status": "pass",
+    "physical_artifact_checks_passed": 46,
+    "guard_timing_provenance_checks_passed": 46,
+    "recomputed": {
+      "control_samples": 2288,
+      "physics_samples_from_continuous_counter": 22880,
+      "noninitializing_controls": 1976,
+      "hold_s": 4.0,
+      "terminal_ready_dwell_s": 4.0,
+      "ride_s": 10.0,
+      "ride_deck_contact_fraction": [
+        1.0,
+        0.9807692307692307
+      ],
+      "ride_ground_contact_fraction": [
+        0.5903846153846154,
+        0.5673076923076923
+      ],
+      "ride_travel_m_float64": 2.1561685356383142,
+      "requested_travel_m_float64": 2.0000000298023224,
+      "ride_speed_ratio_float64": 1.07808425175445,
+      "saturated_physics_samples": 4,
+      "saturated_fraction": 0.00017482517482517483,
+      "minimum_control_joint_margin_rad": 0.011295914649963379,
+      "walking_displacement_m": [
+        0.11057119816541672,
+        -0.002321358537301421,
+        -0.0024530887603759766
+      ],
+      "report_travel_difference_m": 8.33287439050423e-08,
+      "report_ratio_difference": -8.537837770106194e-09
+    },
+    "physical_timestamp_convention": "trace row k ends at (k+1)/52; guard row k occurs at k/52; ten substeps k/52+j/520",
+    "scope": [
+      "One nominal simulated trial; existing JSON and NumPy arrays only, no NN/physics/hardware executed by audit.",
+      "Guard timing/mode provenance is independently covered by companion audit; C++ adapter uses fake ROS service replies and rebound clock, not real ROS/hardware proof.",
+      "Physical strict readiness is distinct from guard eligibility. The real guard does not observe board contacts or infer mounting success.",
+      "All 2288 control samples and cumulative physics monitor flags checked. The 22880 substep joint configurations are not archived; substep clearance is a checked recorded monitor summary, not independently reconstructed positions.",
+      "No-reset conclusion binds source and report plus continuous sample counters; no dedicated reset event array is present.",
+      "Ride float64 integration agrees with per-step report arithmetic within 1e-6; this rounding allowance is far below physical pass boundaries."
+    ],
+    "additional_neural_inferences": 0,
+    "additional_physics_steps": 0
+  },
+  "limits": [
+    "One nominal development run, not a placement-tolerance estimate or success rate.",
+    "Full prepared-placement robustness remains unqualified; prior full prepared cases failed.",
+    "No physical robot, gamepad, ROS build, network-service latency or installed robot configuration was tested.",
+    "The guard checks time and confirmed mode. The operator still judges board contact and successful mounting.",
+    "C++ guard code used a temporary clock binding and fake ROS; physics used source-transcribed robot controllers."
+  ]
+}
