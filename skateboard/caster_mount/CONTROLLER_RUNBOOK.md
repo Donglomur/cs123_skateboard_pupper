@@ -57,6 +57,14 @@ previous action. It needs no board-pose feed, camera or contact sensor. A person
 aligns the robot and decides when it is mounted; circle does not perform visual
 navigation, and square has no deck-contact/readiness interlock.
 
+The complete walk → mount → ride sequence requires live IMU orientation
+(quaternion) and angular velocity (gyro), plus measured positions and velocities
+for all 12 joints through the controller's hardware state interfaces. The mount
+actor uses the joint velocities; v19 uses joint positions without that velocity
+input. Verify these readings before activation.
+The policy JSON's `use_imu` flag does not enable the IMU in the robot description
+or hardware driver; the installed URDF/hardware configuration must supply it.
+
 Mounting and riding use separate policies, both loaded before the sequence.
 Circle runs the mount and automatically keeps tracking its final reference
 frame; Square manually switches to the frozen v19 rider. There is no redeployment
@@ -151,6 +159,10 @@ triangle split-hold setup. The primary flow below does not use triangle.
 These are **hardware launch commands**, not part of the dry run. The project's
 [robot rules](../../gemini_pupper/AGENTS.md) require the student's explicit OK
 at the robot and a TA's OK before the first hardware run of new weights.
+
+The stock launcher also starts `camera_ros` on the real robot and
+`foxglove_bridge`, so both packages are launcher dependencies even though the
+mount and ride actors consume no camera images, board-pose feed or contact feed.
 
 ```bash
 (
@@ -251,11 +263,18 @@ stopping a voice app to abort the mount. Stock `/cmd_vel` retains its last
 command without a freshness timeout. Its topic e-stop check is deferred during
 initialization; that topic is not a substitute for the reviewed gamepad stop.
 
-**Options reactivates the last controller.** After an aborted mount, that can
-restart the stand transition and the entire mount. Support Pupper, remove it
-from the board and restore a suitable starting pose before choosing a recovery
-controller. Exact options/button interactions must be confirmed on the installed
-gamepad stack; the local `joy_utils` implementation was not available to audit.
+**Stock Options requests the last selected controller.** After an aborted mount,
+successful reactivation restarts the stand transition and the entire mount.
+The reviewed `joy_utils` source implements this behavior; the installed robot's
+binary, button mapping and stop latency still require verification.
+
+With the **optional guard**, e-stop invalidates the mounting interval. Options
+can restart the mount if it was the last confirmed controller, but riding still
+requires a fresh confirmed mounting interval and a fresh Square press after the
+wait. Direct ride resumption after e-stop is rejected, including via Options;
+releasing e-stop does not restore the old countdown. Support Pupper, remove it
+from the board and restore a suitable starting pose before restarting a mount
+or selecting a recovery controller.
 
 To restore the previous files later, stop the stack with Pupper supported and
 motors inactive, copy the saved `config.yaml` and saved policy files from the
@@ -271,6 +290,10 @@ The stock deployment contract was inspected at
 [configuration](https://github.com/cs123-stanford/pupper_gait_deploy/blob/70df56dd47e98195b7d51fe7ff7194a2581b0e0d/config.yaml),
 [motion clock](https://github.com/cs123-stanford/pupper_gait_deploy/blob/70df56dd47e98195b7d51fe7ff7194a2581b0e0d/src/trick_motion.hpp),
 and [controller](https://github.com/cs123-stanford/pupper_gait_deploy/blob/70df56dd47e98195b7d51fe7ff7194a2581b0e0d/src/neural_controller.cpp).
+The separate stock
+[joystick switcher](https://github.com/Nate711/pupperv3-monorepo/blob/6f96c5e79faa05492992c19918f8cd90b9243281/ros2_ws/src/joy_utils/src/estop_controller.cpp)
+was reviewed at `pupperv3-monorepo` commit `6f96c5e79faa05492992c19918f8cd90b9243281`;
+the [optional guard package](deployment_guard/README.md) pins that source and its patch.
 `controller_config` and `spawn_student` launch arguments belong to local custom
 branches and are not required or assumed here.
 
@@ -279,3 +302,8 @@ installer dry-run checks with the selected residual-v2 mount and frozen v19.
 Those checks performed no neural-network inference, simulation, rebuild, ROS
 launch or hardware communication.
 They establish file-format/installation-path compatibility only.
+
+The [release manifest](release_manifest.json) inventories the current listed
+files. Historical validation and execution receipts retain the hashes of the
+document and source versions used for those checks. Refreshing the inventory
+does not rerun those checks or qualify the current source on hardware.

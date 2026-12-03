@@ -1,5 +1,12 @@
 # Mount runbook: the mount trick on circle, the ride on square
 
+**Superseded for the selected caster mount.** Use the current
+[caster controller runbook](caster_mount/CONTROLLER_RUNBOOK.md) for the selected
+policy, stock launch, button behavior and qualification limits. The historical
+instructions below assume an earlier robot-specific checkout, `skate-voice`
+policy location and triangle split-hold configuration. Those assumptions are
+not the stock deployment defaults; in stock configuration triangle is a walker.
+
 The mount is a trick (tracking) policy for task
 `Mjlab-Tracking-SkateMount-Caster1-Pupper-v3`, trick name `skate_mount`. It plays
 a fixed 15 s motion (751 frames at 50 Hz) from a stand beside the board into the

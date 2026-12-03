@@ -126,9 +126,9 @@
       "sha256": "325a48c984f0f984f88f959666135f1e28ef3cbf916f1319a35a148530fc6838"
     },
     {
-      "bytes": 14602,
+      "bytes": 17651,
       "path": "skateboard/caster_mount/CONTROLLER_RUNBOOK.md",
-      "sha256": "12db3d9ca7b8c1938e454ac7629f755efaf5171cec85c1af9e5fca51df353ca1"
+      "sha256": "a1892186bbc6cce4d3b1a730a77effeab5381742e125251293313bbb1dc00277"
     },
     {
       "bytes": 18058,
@@ -389,9 +389,9 @@
       "sha256": "6ba115fd18f8792cc5d358672b7312d5de494498554ed2c6f86d043bed6a7b43"
     },
     {
-      "bytes": 27610,
+      "bytes": 30848,
       "path": "skateboard/caster_mount/controller_sequence.py",
-      "sha256": "f1a8524633b764a6b3618d40b68e195e5ee949a513f3609ac009fa27653467ac"
+      "sha256": "df606fdd22642bf4b40b748d06aebecc2c6889a481b9fe0a5715df2d69d0bdca"
     },
     {
       "bytes": 24604,
@@ -399,9 +399,9 @@
       "sha256": "96de9395744ce7154a9bb2ad5de8f7752e60880357f56ea18f7b9004fa951fe0"
     },
     {
-      "bytes": 18218,
+      "bytes": 19753,
       "path": "skateboard/caster_mount/evaluate.py",
-      "sha256": "47000785f927b86aebf5bfa1b4f3dd14b390703153c1d4c252980d33f7270669"
+      "sha256": "5761ce09fc2f256e0c4e08125193f5c15a9ff75d9d6ccb0424da48be8392ad7d"
     },
     {
       "bytes": 6550,
@@ -409,9 +409,9 @@
       "sha256": "887c2c46b3cca9fab07013729f90121fb8f6462661e83574f984e90fdb52acf9"
     },
     {
-      "bytes": 14729,
+      "bytes": 17626,
       "path": "skateboard/caster_mount/metrics.py",
-      "sha256": "61ce8c39f4e5b57cfb20f2a73476cc99fb00d127429ae9c51c1e7d68401b0464"
+      "sha256": "86f0dc06a34185078c96be606bb34cb9eab4fd5c346e3aa590e0707fc2871be9"
     },
     {
       "bytes": 18659,
@@ -595,7 +595,7 @@
     }
   ],
   "source_revision_provenance": "skateboard/caster_mount/release_evidence/source_revision_provenance.json",
-  "source_snapshot_status": "Current reviewable source integrates c492fb3 plus recorded format/type/compatibility changes; physical receipts retain original executed hashes. No subsequent physical rerun is claimed.",
+  "source_snapshot_status": "The source_files and documentation_and_protocols inventories identify the current listed file bytes, including subsequent evaluation/instrumentation and runbook edits. Historical source stages, physical execution receipts and RUNBOOK_VALIDATION.json retain their original hashes. An inventory refresh does not establish that the current source was used for historical runs or perform new validation or qualification.",
   "status": "Draft PR candidate: aligned nominal sequence confirmed on CPU and GPU; prepared development failed on both backends, broader robustness unqualified and hardware untested.",
   "training_inputs": {
     "ML_input_files_preserved_byte_exact": 5,
