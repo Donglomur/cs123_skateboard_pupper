@@ -33,6 +33,8 @@ separate. The corrected tests used the same selected policy bytes.
 See [compact evidence](release_evidence/nominal_development.json), the
 [release manifest](release_manifest.json), and the
 [controller installation/operator runbook](CONTROLLER_RUNBOOK.md).
+For the physical setup procedure and the limits of onboard sensing, see
+[manual placement and hardware setup](MANUAL_SETUP.md).
 
 The physical receipts retain their executed source hashes: controller sequence
 `71915695…55da` and runtime `6ba115fd…7b43`, on upstream base `d2cb7d7`. The

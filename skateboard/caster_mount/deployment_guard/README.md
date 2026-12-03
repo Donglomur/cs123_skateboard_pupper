@@ -42,3 +42,34 @@ services, 18 installer tests and 10 launch tests. It has **not** been built in
 the robot's ROS workspace or deployed to hardware. The earlier simulation's
 Square press at 22 seconds does not qualify this guarded sequence. These checks
 establish neither successful mounting nor stable board contact.
+
+## Optional camera and Foxglove services
+
+A complete versioned overlay adds optional launch services while retaining the
+original guard, policies, gains and default launch behavior:
+
+- [Optional-services v1 overlay](caster_mount_button_guard_optional_services_v1.tar.gz)
+- SHA-256: `2eb5ca98b0672a3c34595ffb92969d1ddd5cb82d00b01e30f1d2e02bacf19045`
+- [Source-only validation receipt](optional_services_v1_validation.json)
+- [Reviewable source diff](optional_services_v1.patch)
+
+Select this archive directly in a fresh checkout of the same pinned deployment
+commit, instead of the historical archive above. Follow the included
+`docs/MOUNT_SWITCH_GUARD.md` for the existing installer and guard receipt flow.
+Do not combine overlays or reuse the old installed receipt after changing the
+launcher. The original archive and its simulation evidence remain unchanged.
+
+After installing this version, ordinary hardware launch accepts
+`enable_camera:=False enable_foxglove:=False`. The guarded wrapper accepts
+`--no-camera --no-foxglove`; without `--launch` it only validates and prints the
+command. With either disable flag, it additionally rejects an older installed
+launcher even if that launcher's old guard receipt is self-consistent.
+
+Each service defaults to enabled. Disabling it avoids node construction and
+package lookup completely; `sim=False`, controller bindings, and the full guard
+remain unchanged. Both packages are still required when enabled. Use the
+existing operator/TA authorization and hardware checks before any real launch.
+
+Twenty-five focused host tests passed, with an independent source review. Tests
+used mocked ROS APIs and process boundaries; no ROS build, robot connection,
+model inference, physics, or new hardware qualification was performed.

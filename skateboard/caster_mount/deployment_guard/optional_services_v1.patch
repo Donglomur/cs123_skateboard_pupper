@@ -1,0 +1,958 @@
+--- a/docs/MOUNT_SWITCH_GUARD.md
++++ b/docs/MOUNT_SWITCH_GUARD.md
+@@ -63,7 +63,7 @@
+ GUARD_DEPLOY="$HOME/pupper_gait_deploy_guard"
+ git clone https://github.com/cs123-stanford/pupper_gait_deploy.git "$GUARD_DEPLOY"
+ git -C "$GUARD_DEPLOY" checkout 70df56dd47e98195b7d51fe7ff7194a2581b0e0d
+-tar -xzf /path/to/caster_mount_button_guard_overlay.tar.gz -C "$GUARD_DEPLOY"
++tar -xzf /path/to/caster_mount_button_guard_optional_services_v1.tar.gz -C "$GUARD_DEPLOY"
+ cd "$GUARD_DEPLOY"
+ ```
+ 
+@@ -156,6 +156,57 @@
+ this timed guard. Replacing the mount, rider, or configuration requires reviewing
+ and regenerating the guard receipt and rebuilding its installed launch files.
+ 
++## Optional camera and Foxglove services
++
++This is the complete **optional-services v1** overlay for the same pinned
++deployment checkout. Select this archive directly; do not layer it over the
++historical guard archive or treat a previous installation receipt as current.
++The historical `caster_mount_button_guard_overlay.tar.gz` remains unchanged for
++reproduction of existing simulation evidence.
++
++Both services remain enabled by default. With this version installed, ordinary
++hardware launch can explicitly omit either or both optional packages:
++
++```bash
++ros2 launch neural_controller launch.py teleop:=True \
++  enable_camera:=False enable_foxglove:=False
++```
++
++For the guarded path, check the installed receipt and print the command first:
++
++```bash
++python3 launch_mount_guard.py --no-camera --no-foxglove
++```
++
++This command performs the existing read-only installed-file checks; it does not
++start ROS. During a separately approved operator session, add `--launch` to
++start the same checked stack. Each disable flag is independent. A disabled
++service is never constructed or resolved as a ROS node, so the corresponding
++package can be absent. With either service enabled its package is still required.
++The camera also remains disabled in simulation.
++
++The guarded wrapper rejects the disable flags if its package lacks the versioned
++capability declaration or the installed launcher differs from that package's
++pinned launcher. A self-consistent historical guard receipt alone is not enough:
++an old launch file could otherwise ignore the new arguments. The direct ordinary
++ROS command likewise requires installation of this version first.
++
++These switches preserve `sim=False`, the hardware description, gamepad/teleop,
++controller slots, gains, and the entire guard. They provide no camera-based
++alignment or contact check. Do not use `sim:=True` as a hardware workaround.
++Changing the installed launcher invalidates the old guard receipt: use the
++ordinary installation and guard dry-run/apply flow above to regenerate it, then
++verify installed files before any authorized launch.
++
++Pure host launch tests exercise these source files with missing-package and
++process-execution stubs. They establish source-level selection behavior, not a
++ROS build, hardware startup, device availability, or motion performance.
++
++```bash
++python3 -m unittest discover -s test -p test_launch_optional_services.py -v
++python3 -m unittest discover -s test -p test_launch_mount_guard.py -v
++```
++
+ ## Provenance and validation scope
+ 
+ [The patch manifest](../patches/estop_mount_guard_manifest.json) pins the upstream
+--- a/launch.py
++++ b/launch.py
+@@ -34,6 +34,30 @@
+     return []
+ 
+ 
++def _launch_foxglove_bridge(context):
++    # Resolve optional packages only after the launch argument is evaluated.
++    if not IfCondition(LaunchConfiguration("enable_foxglove")).evaluate(context):
++        return []
++    return [Node(
++        package="foxglove_bridge",
++        executable="foxglove_bridge",
++        output="both",
++    )]
++
++
++def _launch_camera(context):
++    if not IfCondition(LaunchConfiguration("enable_camera")).evaluate(context):
++        return []
++    if IfCondition(LaunchConfiguration("sim")).evaluate(context):
++        return []
++    return [Node(
++        package="camera_ros",
++        executable="camera_node",
++        output="both",
++        parameters=[{"format": "RGB888", "width": 1400, "height": 1050}],
++    )]
++
++
+ def generate_launch_description():
+     #
+     # 1. Declare a boolean launch argument 'sim' that controls whether to run the robot in the simulator or not
+@@ -59,6 +83,14 @@
+     declare_mount_guard_arg = DeclareLaunchArgument(
+         name="mount_guard", default_value="False",
+         description="Use the explicitly installed timed Circle-to-Square guard; does not detect board support.",
++    )
++    declare_camera_arg = DeclareLaunchArgument(
++        name="enable_camera", default_value="True",
++        description="Start camera_ros on hardware; False requires no camera_ros package.",
++    )
++    declare_foxglove_arg = DeclareLaunchArgument(
++        name="enable_foxglove", default_value="True",
++        description="Start foxglove_bridge; False requires no foxglove_bridge package.",
+     )
+ 
+ 
+@@ -259,11 +291,7 @@
+     )
+ 
+ 
+-    foxglove_bridge = Node(
+-        package="foxglove_bridge",
+-        executable="foxglove_bridge",
+-        output="both",
+-    )
++    foxglove_bridge = OpaqueFunction(function=_launch_foxglove_bridge)
+ 
+ 
+     joy_util_node = Node(
+@@ -284,13 +312,7 @@
+     )
+ 
+ 
+-    camera_node = Node(
+-        package="camera_ros",
+-        executable="camera_node",
+-        output="both",
+-        parameters=[{"format": "RGB888", "width": 1400, "height": 1050}],
+-        condition=UnlessCondition(LaunchConfiguration("sim")),
+-    )
++    camera_node = OpaqueFunction(function=_launch_camera)
+ 
+ 
+     #
+@@ -321,6 +343,7 @@
+     #
+     return LaunchDescription([
+         declare_sim_arg, declare_teleop_arg, declare_mount_guard_arg,
++        declare_camera_arg, declare_foxglove_arg,
+         OpaqueFunction(function=_check_mount_guard), *nodes,
+     ])
+ 
+--- a/launch_mount_guard.py
++++ b/launch_mount_guard.py
+@@ -7,6 +7,8 @@
+ """
+ 
+ import argparse
++import hashlib
++import json
+ import os
+ import shlex
+ from pathlib import Path
+@@ -14,19 +16,47 @@
+ from mount_guard_launch_check import validate_guard_launch
+ 
+ 
++OPTIONAL_SERVICES_CONTRACT = {
++    "schema_version": 1,
++    "launch_arguments": ["enable_camera", "enable_foxglove"],
++}
++
++
++def _validate_optional_service_launcher(launch_dir, manifest_path=None):
++    """An internally consistent old receipt does not imply support for new flags."""
++    if manifest_path is None:
++        manifest_path = Path(__file__).resolve().parent / "patches/estop_mount_guard_manifest.json"
++    manifest = json.loads(Path(manifest_path).read_text())
++    if manifest.get("optional_services") != OPTIONAL_SERVICES_CONTRACT:
++        raise ValueError("Package does not declare optional-services v1; install the complete overlay")
++    launcher = manifest.get("launcher", {})
++    actual = hashlib.sha256((Path(launch_dir) / "launch.py").read_bytes()).hexdigest()
++    if launcher.get("path") != "launch.py" or actual != launcher.get("sha256"):
++        raise ValueError("Installed launcher lacks the pinned optional-services version; "
++                         "install this overlay and regenerate the guard receipt")
++
++
+ def main(argv=None):
+     parser = argparse.ArgumentParser(description=__doc__)
+     parser.add_argument("--launch", action="store_true", help="Start the validated ROS controller stack")
+     parser.add_argument("--sim", action="store_true", help="Select the installed ROS simulator backend")
+     parser.add_argument("--no-teleop", action="store_true")
++    parser.add_argument("--no-camera", action="store_true",
++                        help="Do not start or resolve the optional camera_ros package")
++    parser.add_argument("--no-foxglove", action="store_true",
++                        help="Do not start or resolve the optional foxglove_bridge package")
+     args = parser.parse_args(argv)
+     from ament_index_python.packages import get_package_prefix, get_package_share_directory
+ 
+     launch_dir = Path(get_package_share_directory("neural_controller")) / "launch"
+     executable = Path(get_package_prefix("joy_utils")) / "lib/joy_utils/estop_controller_mount_guard"
+     validate_guard_launch(launch_dir, executable)
++    if args.no_camera or args.no_foxglove:
++        _validate_optional_service_launcher(launch_dir)
+     command = ["ros2", "launch", "neural_controller", "launch.py", "mount_guard:=True",
+-               f"sim:={args.sim}", f"teleop:={not args.no_teleop}"]
++               f"sim:={args.sim}", f"teleop:={not args.no_teleop}",
++               f"enable_camera:={not args.no_camera}",
++               f"enable_foxglove:={not args.no_foxglove}"]
+     print("Validated timed guard (operator still confirms board support): " + shlex.join(command), flush=True)
+     if args.launch:
+         os.execvp(command[0], command)
+--- a/mount_guard_overlay_manifest.json
++++ b/mount_guard_overlay_manifest.json
+@@ -8,8 +8,8 @@
+   "files": [
+     {
+       "path": "docs/MOUNT_SWITCH_GUARD.md",
+-      "sha256": "190bb3157b99d96eff04023c72bc7981e2bf4af29756c3899dab19b00c848861",
+-      "bytes": 8661
++      "sha256": "0b4bdcc8600c4b67d5b4a4078f18fe40ac2e7f3e8506875d2f057a77072950b5",
++      "bytes": 11139
+     },
+     {
+       "path": "install.py",
+@@ -18,13 +18,13 @@
+     },
+     {
+       "path": "launch.py",
+-      "sha256": "d8f7fa5dd2b03ecaef2f81106f695fece9ca083f2c0d83998179c80f178eb427",
+-      "bytes": 9105
++      "sha256": "20674f75cde65f75bca26ba2b24776355bdc719f8a945df5a25ae6a83ff1355e",
++      "bytes": 10033
+     },
+     {
+       "path": "launch_mount_guard.py",
+-      "sha256": "1047844898f38767840ed4022f0dd2a2eeb0168bb8d50409e74d1289c9a002c2",
+-      "bytes": 1546
++      "sha256": "a4f46bb59dbae6bef44a199c809a736001c7802ae07ae10ee36793346ddf0d60",
++      "bytes": 3120
+     },
+     {
+       "path": "mount_guard_launch_check.py",
+@@ -53,8 +53,8 @@
+     },
+     {
+       "path": "patches/estop_mount_guard_manifest.json",
+-      "sha256": "7032eb2d97bdbf31ff2679a56503ed5fd3237636046be91b96a6513ef3dd40ff",
+-      "bytes": 2178
++      "sha256": "32e9a7ac1e7f40075bb8e69e45a6c95128e6c4d83a65d650c74e0707a8b3c497",
++      "bytes": 2312
+     },
+     {
+       "path": "patches/joy_utils_guard_cmake.patch",
+@@ -65,6 +65,11 @@
+       "path": "src/mount_switch_guard.hpp",
+       "sha256": "96560b61e46231c722a7583462076af7ce4991c7edc5a79a676f4a1fca8e03ac",
+       "bytes": 2842
++    },
++    {
++      "path": "test/fixtures/launch_before_optional_services.py",
++      "sha256": "d8f7fa5dd2b03ecaef2f81106f695fece9ca083f2c0d83998179c80f178eb427",
++      "bytes": 9105
+     },
+     {
+       "path": "test/mount_guard_stubs/controller_manager_msgs/srv/list_controllers.hpp",
+@@ -103,8 +108,13 @@
+     },
+     {
+       "path": "test/test_launch_mount_guard.py",
+-      "sha256": "22c3d3937bd3862f9dc0a740e50da2fda601c49ae8f50f68333a8c339812e248",
+-      "bytes": 2224
++      "sha256": "b76c457d3622ce9f3db1673f189a903a7a5bdcb4c15a1dc415ff825f5eedbcc1",
++      "bytes": 6123
++    },
++    {
++      "path": "test/test_launch_optional_services.py",
++      "sha256": "d7519f28b10aceec7b048d1b44446c5282ed4a1e9b0173a90b394c93178b7c0b",
++      "bytes": 8724
+     },
+     {
+       "path": "test/test_mount_guard_adapter.cpp",
+@@ -126,5 +136,12 @@
+       "sha256": "c7828a1df98c85bb06d09f4421c9ecb0c497cfbe88c398877f7dc0d4ac97cff9",
+       "bytes": 16800
+     }
+-  ]
++  ],
++  "variant": "optional_services_v1",
++  "derived_from_overlay_sha256": "ccf8759e49ee8ce745bf7c0159517486ea6286718cf59e0dd34719cd7b5e941d",
++  "optional_service_defaults": {
++    "enable_camera": true,
++    "enable_foxglove": true
++  },
++  "disabled_service_behavior": "Do not construct or resolve the disabled ROS node; sim remains False by default."
+ }
+--- a/patches/estop_mount_guard_manifest.json
++++ b/patches/estop_mount_guard_manifest.json
+@@ -39,10 +39,17 @@
+   ],
+   "launcher": {
+     "path": "launch.py",
+-    "sha256": "d8f7fa5dd2b03ecaef2f81106f695fece9ca083f2c0d83998179c80f178eb427"
++    "sha256": "20674f75cde65f75bca26ba2b24776355bdc719f8a945df5a25ae6a83ff1355e"
+   },
+   "launch_check": {
+     "path": "mount_guard_launch_check.py",
+     "sha256": "e98290b4581488b2b420c8279559eb8eb8cbbc6bf35f064ba1bb22218ace215a"
++  },
++  "optional_services": {
++    "schema_version": 1,
++    "launch_arguments": [
++      "enable_camera",
++      "enable_foxglove"
++    ]
+   }
+ }
+--- /dev/null
++++ b/test/fixtures/launch_before_optional_services.py
+@@ -0,0 +1,326 @@
++import os
++import runpy
++from pathlib import Path
++
++from ament_index_python.packages import get_package_prefix, get_package_share_directory
++from launch import LaunchDescription
++from launch.actions import DeclareLaunchArgument, OpaqueFunction
++from launch.substitutions import (
++    Command,
++    FindExecutable,
++    PathJoinSubstitution,
++    LaunchConfiguration,
++    PythonExpression,
++    TextSubstitution,
++    IfElseSubstitution,
++)
++from launch_ros.actions import Node
++from launch_ros.parameter_descriptions import ParameterFile
++from launch_ros.substitutions import FindPackageShare
++from launch.conditions import IfCondition, UnlessCondition
++
++
++
++
++def _check_mount_guard(context):
++    if LaunchConfiguration("mount_guard").perform(context).lower() not in ("true", "1"):
++        return []
++    launch_dir = Path(get_package_share_directory("neural_controller")) / "launch"
++    helper = runpy.run_path(str(launch_dir / "mount_guard_launch_check.py"))
++    helper["validate_guard_launch"](
++        launch_dir,
++        Path(get_package_prefix("joy_utils")) / "lib/joy_utils/estop_controller_mount_guard",
++    )
++    return []
++
++
++def generate_launch_description():
++    #
++    # 1. Declare a boolean launch argument 'sim' that controls whether to run the robot in the simulator or not
++    #
++    declare_sim_arg = DeclareLaunchArgument(
++        name="sim",
++        default_value="False",
++        description=(
++            "Run `ros2 launch neural_controller launch.py sim:=True` to run the robot "
++            "in the Mujoco simulator, otherwise the default value of False will run the real robot."
++        ),
++    )
++
++
++    declare_teleop_arg = DeclareLaunchArgument(
++        name="teleop",
++        default_value="True",
++        description=(
++            "Run `ros2 launch neural_controller launch.py teleop:=True` to enable teleop, "
++            "otherwise the default value of False will not run teleop."
++        ),
++    )
++    declare_mount_guard_arg = DeclareLaunchArgument(
++        name="mount_guard", default_value="False",
++        description="Use the explicitly installed timed Circle-to-Square guard; does not detect board support.",
++    )
++
++
++    #
++    # 2. Construct the path to the URDF file using IfElseSubstitution
++
++
++    xacro_file = PathJoinSubstitution(
++        [
++            FindPackageShare("pupper_v3_description"),
++            "description",
++            IfElseSubstitution(
++                condition=PythonExpression(LaunchConfiguration("sim")),
++                if_value=TextSubstitution(text="pupper_v3_mujoco.urdf.xacro"),
++                else_value=TextSubstitution(text="pupper_v3.urdf.xacro"),
++            ),
++        ]
++    )
++
++
++    #
++    # 3. Create the robot_description using xacro
++    #
++    robot_description_content = Command(
++        [PathJoinSubstitution([FindExecutable(name="xacro")]), " ", xacro_file]
++    )
++    robot_description = {"robot_description": robot_description_content}
++
++
++    #
++    # 4. Robot State Publisher
++    #
++    robot_state_publisher = Node(
++        package="robot_state_publisher",
++        executable="robot_state_publisher",
++        output="both",
++        parameters=[robot_description],
++    )
++
++
++    #
++    # 5. Common controller parameters
++    #
++    robot_controllers = ParameterFile(
++        PathJoinSubstitution(
++            [FindPackageShare("neural_controller"), "launch", "config.yaml"]
++        ),
++        allow_substs=True,
++    )
++
++
++    #
++    # 6. Nodes from your original launch files
++    #
++    joy_node = Node(
++        package="joy",
++        executable="joy_node",
++        parameters=[robot_controllers],
++        output="both",
++    )
++
++
++    teleop_twist_joy_node = Node(
++        package="teleop_twist_joy",
++        executable="teleop_node",
++        parameters=[robot_controllers],
++        output="both",
++        condition=IfCondition(LaunchConfiguration("teleop")),
++    )
++
++
++    control_node = Node(
++        package="controller_manager",
++        executable="ros2_control_node",
++        parameters=[robot_controllers],
++        output="both",
++    )
++
++
++    robot_controller_spawner = Node(
++        package="controller_manager",
++        executable="spawner",
++        arguments=[
++            "neural_controller",
++            "--controller-manager",
++            "/controller_manager",
++            "--controller-manager-timeout",
++            "30",
++            "--service-call-timeout",
++            "120",
++            "--inactive",
++        ],
++    )
++
++
++    three_legged_robot_controller_spawner = Node(
++        package="controller_manager",
++        executable="spawner",
++        arguments=[
++            "neural_controller_three_legged",
++            "--controller-manager",
++            "/controller_manager",
++            "--controller-manager-timeout",
++            "30",
++            "--service-call-timeout",
++            "120",
++            "--inactive",
++        ],
++    )
++
++
++    # The student policy slot (square). Spawned only once a policy has been
++    # deployed: a spawner pointed at a missing JSON dies noisily, and a fresh
++    # install has nothing there yet.
++    student_policy_installed = os.path.exists(
++        os.path.join(
++            get_package_share_directory("neural_controller"),
++            "launch",
++            "test_policy.json",
++        )
++    )
++    student_robot_controller_spawner = Node(
++        package="controller_manager",
++        executable="spawner",
++        arguments=[
++            "neural_controller_student",
++            "--controller-manager",
++            "/controller_manager",
++            "--controller-manager-timeout",
++            "30",
++            "--service-call-timeout",
++            "120",
++            "--inactive",
++        ],
++    )
++
++
++    # The default policy (X button).
++    default_robot_controller_spawner = Node(
++        package="controller_manager",
++        executable="spawner",
++        arguments=[
++            "neural_controller_default",
++            "--controller-manager",
++            "/controller_manager",
++            "--controller-manager-timeout",
++            "30",
++            "--service-call-timeout",
++            "120",
++            "--inactive",
++        ],
++    )
++
++
++    default_alt_robot_controller_spawner = Node(
++        package="controller_manager",
++        executable="spawner",
++        arguments=[
++            "neural_controller_default_alt",
++            "--controller-manager",
++            "/controller_manager",
++            "--controller-manager-timeout",
++            "30",
++            "--service-call-timeout",
++            "120",
++            "--inactive",
++        ],
++    )
++
++
++    joint_state_broadcaster_spawner = Node(
++        package="controller_manager",
++        executable="spawner",
++        arguments=[
++            "joint_state_broadcaster",
++            "--controller-manager",
++            "/controller_manager",
++            "--controller-manager-timeout",
++            "30",
++            "--service-call-timeout",
++            "120",
++        ],
++    )
++
++
++    imu_sensor_broadcaster_spawner = Node(
++        package="controller_manager",
++        executable="spawner",
++        arguments=[
++            "imu_sensor_broadcaster",
++            "--controller-manager",
++            "/controller_manager",
++            "--controller-manager-timeout",
++            "30",
++            "--service-call-timeout",
++            "120",
++        ],
++    )
++
++
++    foxglove_bridge = Node(
++        package="foxglove_bridge",
++        executable="foxglove_bridge",
++        output="both",
++    )
++
++
++    joy_util_node = Node(
++        package="joy_utils",
++        executable="estop_controller",
++        parameters=[robot_controllers],
++        output="both",
++        condition=UnlessCondition(LaunchConfiguration("mount_guard")),
++    )
++    guarded_joy_util_node = Node(
++        package="joy_utils",
++        executable="estop_controller_mount_guard",
++        parameters=[robot_controllers, PathJoinSubstitution([
++            FindPackageShare("neural_controller"), "launch", "mount_guard_config.yaml"
++        ])],
++        output="both",
++        condition=IfCondition(LaunchConfiguration("mount_guard")),
++    )
++
++
++    camera_node = Node(
++        package="camera_ros",
++        executable="camera_node",
++        output="both",
++        parameters=[{"format": "RGB888", "width": 1400, "height": 1050}],
++        condition=UnlessCondition(LaunchConfiguration("sim")),
++    )
++
++
++    #
++    # 7. Put them all together
++    #
++    nodes = [
++        robot_state_publisher,
++        control_node,
++        robot_controller_spawner,
++        three_legged_robot_controller_spawner,
++        default_robot_controller_spawner,
++        default_alt_robot_controller_spawner,
++        *([student_robot_controller_spawner] if student_policy_installed else []),
++        joint_state_broadcaster_spawner,
++        # Comment/uncomment as needed:
++        imu_sensor_broadcaster_spawner,
++        foxglove_bridge,
++        joy_util_node,
++        guarded_joy_util_node,
++        joy_node,
++        teleop_twist_joy_node,
++        camera_node,
++    ]
++
++
++    #
++    # 8. Return the LaunchDescription with the declared arg + all nodes
++    #
++    return LaunchDescription([
++        declare_sim_arg, declare_teleop_arg, declare_mount_guard_arg,
++        OpaqueFunction(function=_check_mount_guard), *nodes,
++    ])
++
+--- a/test/test_launch_mount_guard.py
++++ b/test/test_launch_mount_guard.py
+@@ -2,7 +2,10 @@
+ 
+ import contextlib
+ import io
++import hashlib
++import json
+ import sys
++import tempfile
+ import types
+ import unittest
+ from pathlib import Path
+@@ -23,12 +26,14 @@
+         patch.dict(sys.modules, modules).start()
+         self.validate = patch.object(launch_mount_guard, "validate_guard_launch").start()
+         self.execute = patch.object(launch_mount_guard.os, "execvp").start()
++        self.optional_check = patch.object(launch_mount_guard, "_validate_optional_service_launcher").start()
+ 
+     def test_default_checks_without_launching(self):
+         with contextlib.redirect_stdout(io.StringIO()):
+             self.assertEqual(launch_mount_guard.main([]), 0)
+         self.validate.assert_called_once()
+         self.execute.assert_not_called()
++        self.optional_check.assert_not_called()
+ 
+     def test_explicit_launch_uses_guarded_target(self):
+         with contextlib.redirect_stdout(io.StringIO()):
+@@ -49,6 +54,80 @@
+             launch_mount_guard.main(["--launch", "mount_guard:=False"])
+         self.execute.assert_not_called()
+ 
++    def test_default_keeps_both_optional_services_enabled(self):
++        with contextlib.redirect_stdout(io.StringIO()):
++            launch_mount_guard.main(["--launch"])
++        command = self.execute.call_args.args[1]
++        self.assertIn("enable_camera:=True", command)
++        self.assertIn("enable_foxglove:=True", command)
++
++    def test_disabled_services_dry_run_prints_only_and_preserves_hardware_guard(self):
++        output = io.StringIO()
++        with contextlib.redirect_stdout(output):
++            launch_mount_guard.main(["--no-camera", "--no-foxglove"])
++        self.validate.assert_called_once()
++        self.optional_check.assert_called_once()
++        self.execute.assert_not_called()
++        for argument in ("mount_guard:=True", "sim:=False", "enable_camera:=False",
++                         "enable_foxglove:=False"):
++            self.assertIn(argument, output.getvalue())
++
++    def test_disabled_services_execute_forwards_only_explicit_flags(self):
++        with contextlib.redirect_stdout(io.StringIO()):
++            launch_mount_guard.main(["--launch", "--no-camera", "--no-foxglove"])
++        command = self.execute.call_args.args[1]
++        self.assertIn("mount_guard:=True", command)
++        self.assertIn("sim:=False", command)
++        self.assertIn("teleop:=True", command)
++        self.assertIn("enable_camera:=False", command)
++        self.assertIn("enable_foxglove:=False", command)
++
++    def test_disabled_services_cannot_skip_failed_guard_preflight(self):
++        self.validate.side_effect = ValueError("Installed launcher changed")
++        with self.assertRaisesRegex(ValueError, "launcher changed"):
++            launch_mount_guard.main(["--launch", "--no-camera", "--no-foxglove"])
++        self.execute.assert_not_called()
++        self.optional_check.assert_not_called()
++
++    def test_old_launcher_cannot_receive_silently_ignored_disable_flags(self):
++        self.optional_check.side_effect = ValueError("Installed launcher lacks the pinned version")
++        with self.assertRaisesRegex(ValueError, "launcher lacks"):
++            launch_mount_guard.main(["--launch", "--no-camera"])
++        self.execute.assert_not_called()
++
++
++class OptionalLauncherVersionTests(unittest.TestCase):
++    def setUp(self):
++        temporary = tempfile.TemporaryDirectory()
++        self.addCleanup(temporary.cleanup)
++        self.root = Path(temporary.name)
++        self.launcher = self.root / "launch.py"
++        self.launcher.write_bytes(b"selected optional-services launcher")
++        self.manifest = self.root / "manifest.json"
++        self.contents = {
++            "optional_services": launch_mount_guard.OPTIONAL_SERVICES_CONTRACT,
++            "launcher": {"path": "launch.py",
++                         "sha256": hashlib.sha256(self.launcher.read_bytes()).hexdigest()},
++        }
++        self.write_manifest()
++
++    def write_manifest(self):
++        self.manifest.write_text(json.dumps(self.contents))
++
++    def test_exact_version_passes_without_process_or_ros(self):
++        launch_mount_guard._validate_optional_service_launcher(self.root, self.manifest)
++
++    def test_historical_manifest_is_rejected_even_with_matching_launcher(self):
++        del self.contents["optional_services"]
++        self.write_manifest()
++        with self.assertRaisesRegex(ValueError, "does not declare"):
++            launch_mount_guard._validate_optional_service_launcher(self.root, self.manifest)
++
++    def test_old_installed_launcher_is_rejected(self):
++        self.launcher.write_bytes(b"historical launcher with self-consistent old receipt")
++        with self.assertRaisesRegex(ValueError, "launcher lacks"):
++            launch_mount_guard._validate_optional_service_launcher(self.root, self.manifest)
++
+ 
+ if __name__ == "__main__":
+     unittest.main()
+--- /dev/null
++++ b/test/test_launch_optional_services.py
+@@ -0,0 +1,199 @@
++"""Exercise the real launch module without ROS, binaries, models, or hardware.
++
++The fake Node rejects absent optional packages at construction, earlier than
++ROS may resolve them. Thus a disabled case cannot pass by merely attaching an
++IfCondition to an already-created Node. No fake executor starts processes.
++"""
++
++import hashlib
++import importlib.util
++from pathlib import Path
++import sys
++import types
++import unittest
++from unittest.mock import patch
++
++
++ROOT = Path(__file__).resolve().parents[1]
++BASELINE = ROOT / "test/fixtures/launch_before_optional_services.py"
++BASELINE_SHA = "d8f7fa5dd2b03ecaef2f81106f695fece9ca083f2c0d83998179c80f178eb427"
++
++
++class Expression:
++    def __init__(self, *args, **kwargs):
++        self.args, self.kwargs = args, kwargs
++
++    def perform(self, context):
++        return context[self.args[0]]
++
++
++def boolean(value):
++    value = str(value).lower()
++    if value not in ("true", "1", "false", "0"):
++        raise ValueError("Invalid boolean launch argument")
++    return value in ("true", "1")
++
++
++class IfCondition:
++    def __init__(self, expression):
++        self.expression = expression
++
++    def evaluate(self, context):
++        return boolean(self.expression.perform(context))
++
++
++class UnlessCondition(IfCondition):
++    def evaluate(self, context):
++        return not super().evaluate(context)
++
++
++class Declaration:
++    def __init__(self, *, name, default_value, description):
++        self.name, self.default = name, default_value
++
++
++class Opaque:
++    def __init__(self, *, function):
++        self.function = function
++
++
++def fingerprint(value):
++    if isinstance(value, Expression):
++        return (type(value).__name__, fingerprint(value.args), fingerprint(value.kwargs))
++    if isinstance(value, dict):
++        return tuple((key, fingerprint(item)) for key, item in value.items())
++    if isinstance(value, (list, tuple)):
++        return tuple(fingerprint(item) for item in value)
++    return value
++
++
++class LaunchHarness:
++    def __init__(self, missing=()):
++        self.missing = set(missing)
++        self.resolved = []
++        self.constructed = []
++        self.guard_validations = []
++
++    def resolve(self, package):
++        self.resolved.append(package)
++        if package in self.missing:
++            raise FileNotFoundError(f"Package not installed: {package}")
++        return "/fake/share/" + package
++
++    def node(self, **kwargs):
++        self.constructed.append(kwargs["package"])
++        self.resolve(kwargs["package"])
++        return kwargs
++
++    def execute(self, path=ROOT / "launch.py", **overrides):
++        modules = {}
++
++        def module(name, **attrs):
++            value = types.ModuleType(name)
++            value.__dict__.update(attrs)
++            modules[name] = value
++            return value
++
++        module("ament_index_python")
++        module("ament_index_python.packages", get_package_prefix=self.resolve,
++               get_package_share_directory=self.resolve)
++        module("launch", LaunchDescription=list)
++        module("launch.actions", DeclareLaunchArgument=Declaration, OpaqueFunction=Opaque)
++        substitutions = {name: type(name, (Expression,), {}) for name in (
++            "Command", "FindExecutable", "PathJoinSubstitution", "LaunchConfiguration",
++            "PythonExpression", "TextSubstitution", "IfElseSubstitution")}
++        module("launch.substitutions", **substitutions)
++        module("launch.conditions", IfCondition=IfCondition, UnlessCondition=UnlessCondition)
++        module("launch_ros")
++        module("launch_ros.actions", Node=self.node)
++        module("launch_ros.parameter_descriptions",
++               ParameterFile=type("ParameterFile", (Expression,), {}))
++        module("launch_ros.substitutions",
++               FindPackageShare=type("FindPackageShare", (Expression,), {}))
++        spec = importlib.util.spec_from_file_location("launch_under_test", path)
++        launch_module = importlib.util.module_from_spec(spec)
++        with patch.dict(sys.modules, modules):
++            spec.loader.exec_module(launch_module)
++            helper = {"validate_guard_launch": lambda *args: self.guard_validations.append(args)}
++            with patch.object(launch_module.os.path, "exists", return_value=True), \
++                 patch.object(launch_module.runpy, "run_path", return_value=helper):
++                entities = launch_module.generate_launch_description()
++                context = {item.name: item.default for item in entities
++                           if isinstance(item, Declaration)}
++                context.update(overrides)
++                output = []
++                for item in entities:
++                    if isinstance(item, Declaration):
++                        continue
++                    emitted = item.function(context) if isinstance(item, Opaque) else [item]
++                    for action in emitted:
++                        condition = action.get("condition")
++                        if condition is None or condition.evaluate(context):
++                            output.append({k: v for k, v in action.items() if k != "condition"})
++        self.context = context
++        return fingerprint(output), output
++
++
++class OptionalServicesTests(unittest.TestCase):
++    def test_original_fixture_is_exact_shipped_overlay_launcher(self):
++        self.assertEqual(hashlib.sha256(BASELINE.read_bytes()).hexdigest(), BASELINE_SHA)
++
++    def test_default_nodes_and_order_match_original_in_both_modes_and_backends(self):
++        for guard in ("False", "True"):
++            for sim in ("False", "True"):
++                with self.subTest(guard=guard, sim=sim):
++                    old = LaunchHarness()
++                    new = LaunchHarness()
++                    before, _ = old.execute(BASELINE, mount_guard=guard, sim=sim)
++                    after, _ = new.execute(mount_guard=guard, sim=sim)
++                    self.assertEqual(after, before)
++                    self.assertEqual(new.guard_validations, old.guard_validations)
++                    self.assertEqual(new.context["enable_camera"], "True")
++                    self.assertEqual(new.context["enable_foxglove"], "True")
++
++    def test_disabled_missing_packages_never_construct_or_resolve(self):
++        for guard in ("False", "True"):
++            with self.subTest(guard=guard):
++                h = LaunchHarness(missing=("camera_ros", "foxglove_bridge"))
++                _, nodes = h.execute(mount_guard=guard, enable_camera="False",
++                                     enable_foxglove="False")
++                self.assertEqual(h.context["sim"], "False")
++                self.assertEqual(h.context["teleop"], "True")
++                self.assertNotIn("camera_ros", h.constructed + h.resolved)
++                self.assertNotIn("foxglove_bridge", h.constructed + h.resolved)
++                self.assertEqual(len(h.guard_validations), int(guard == "True"))
++                switchers = [n["executable"] for n in nodes if n["package"] == "joy_utils"]
++                self.assertEqual(switchers, ["estop_controller_mount_guard"
++                                           if guard == "True" else "estop_controller"])
++
++    def test_disabling_services_changes_only_those_active_nodes(self):
++        for guard in ("False", "True"):
++            _, default_nodes = LaunchHarness().execute(mount_guard=guard)
++            _, disabled_nodes = LaunchHarness().execute(mount_guard=guard,
++                enable_camera="False", enable_foxglove="False")
++            expected = [n for n in default_nodes
++                        if n["package"] not in ("camera_ros", "foxglove_bridge")]
++            self.assertEqual(fingerprint(disabled_nodes), fingerprint(expected))
++
++    def test_independent_flags_leave_other_service_enabled(self):
++        for package, flag, other in (("camera_ros", "enable_camera", "foxglove_bridge"),
++                                     ("foxglove_bridge", "enable_foxglove", "camera_ros")):
++            with self.subTest(package=package):
++                h = LaunchHarness(missing=(package,))
++                _, nodes = h.execute(**{flag: "False"})
++                self.assertNotIn(package, h.constructed + h.resolved)
++                self.assertIn(other, [n["package"] for n in nodes])
++
++    def test_enabled_missing_packages_still_fail_instead_of_silent_skip(self):
++        for package in ("camera_ros", "foxglove_bridge"):
++            with self.subTest(package=package), self.assertRaisesRegex(FileNotFoundError, package):
++                LaunchHarness(missing=(package,)).execute()
++
++    def test_simulation_skips_camera_package_even_with_default_camera_flag(self):
++        h = LaunchHarness(missing=("camera_ros",))
++        h.execute(sim="True")
++        self.assertNotIn("camera_ros", h.constructed + h.resolved)
++
++
++if __name__ == "__main__":
++    unittest.main()

@@ -1,0 +1,82 @@
+{
+  "schema_version": 1,
+  "kind": "optional_launch_services_source_validation",
+  "status": "PASS_SOURCE_ONLY",
+  "created_at": "2026-12-03T10:56:23.599237+00:00",
+  "base_deployment_commit": "70df56dd47e98195b7d51fe7ff7194a2581b0e0d",
+  "original_guard_overlay_sha256": "ccf8759e49ee8ce745bf7c0159517486ea6286718cf59e0dd34719cd7b5e941d",
+  "archive": {
+    "path": "caster_mount_button_guard_optional_services_v1.tar.gz",
+    "sha256": "2eb5ca98b0672a3c34595ffb92969d1ddd5cb82d00b01e30f1d2e02bacf19045",
+    "bytes": 56462,
+    "members": 27,
+    "contains_policy_weights": false
+  },
+  "modified_files": [
+    "docs/MOUNT_SWITCH_GUARD.md",
+    "launch.py",
+    "launch_mount_guard.py",
+    "mount_guard_overlay_manifest.json",
+    "patches/estop_mount_guard_manifest.json",
+    "test/test_launch_mount_guard.py"
+  ],
+  "added_files": [
+    "test/fixtures/launch_before_optional_services.py",
+    "test/test_launch_optional_services.py"
+  ],
+  "launcher_sha256": "20674f75cde65f75bca26ba2b24776355bdc719f8a945df5a25ae6a83ff1355e",
+  "wrapper_sha256": "a4f46bb59dbae6bef44a199c809a736001c7802ae07ae10ee36793346ddf0d60",
+  "overlay_manifest_sha256": "8704857900791196bac7ac224fc328996d96cd6949e075d82c44ec554e6412e0",
+  "patch_sha256": "26107feac641eabf0bcca1bda0afbb785f4d53a90d091bd55c0ed53c7efe1a01",
+  "tests": [
+    {
+      "file": "test/test_launch_optional_services.py",
+      "passed": 7,
+      "framework_seconds": 0.007,
+      "mechanism": "Actual launch module with mocked ROS APIs and eager missing-package failure; ordinary/guarded defaults and sim/hardware compared to byte-pinned original"
+    },
+    {
+      "file": "test/test_launch_mount_guard.py",
+      "passed": 12,
+      "framework_seconds": 0.006,
+      "mechanism": "Real wrapper argument/preflight path, mocked exec boundary, temporary-file optional capability/hash checks"
+    },
+    {
+      "file": "test/test_mount_guard_launch_check.py",
+      "passed": 6,
+      "framework_seconds": 0.009,
+      "mechanism": "Existing receipt file/binary/tamper fail-closed checks"
+    }
+  ],
+  "unique_final_tests_passed": 25,
+  "total_test_functions_executed": 33,
+  "earlier_wrapper_passed_before_capability_hardening": 8,
+  "independent_review": {
+    "agent": "/root/caster_controller_sequence/deployment_contract",
+    "result": "PASS",
+    "scope": "Read-only source/API-contract/tests review, no real ROS execution"
+  },
+  "assertions": {
+    "original_primary_archive_unchanged": true,
+    "cpp_guard_adapter_and_cmake_unchanged": true,
+    "policies_gains_config_and_sim_default_unchanged": true,
+    "both_optional_services_default_enabled": true,
+    "disabled_services_not_constructed_or_resolved": true,
+    "old_launcher_rejected_by_disabled_guard_wrapper": true,
+    "historical_receipts_preserved": true
+  },
+  "costs": {
+    "ros_builds": 0,
+    "ros_processes_started": 0,
+    "robot_connections": 0,
+    "actual_model_forwards": 0,
+    "physics_steps": 0,
+    "scientific_rollouts": 0
+  },
+  "limitations": [
+    "ROS package and launch APIs mocked; no actual ROS build or robot launch performed",
+    "Ordinary direct launch requires installing this optional-services version first",
+    "Guard installation receipt must be regenerated for new launcher bytes",
+    "No new physical or hardware qualification; original qualification limits unchanged"
+  ]
+}

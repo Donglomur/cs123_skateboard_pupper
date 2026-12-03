@@ -160,9 +160,13 @@ These are **hardware launch commands**, not part of the dry run. The project's
 [robot rules](../../gemini_pupper/AGENTS.md) require the student's explicit OK
 at the robot and a TA's OK before the first hardware run of new weights.
 
-The stock launcher also starts `camera_ros` on the real robot and
-`foxglove_bridge`, so both packages are launcher dependencies even though the
-mount and ride actors consume no camera images, board-pose feed or contact feed.
+The stock launcher also starts `camera_ros` on hardware and `foxglove_bridge`,
+even though the policies do not consume camera images. The separate
+[optional-services v1 overlay](deployment_guard/README.md#optional-camera-and-foxglove-services)
+adds explicit disable flags that avoid resolving those packages. Install that
+version and regenerate its guard receipt first; the stock launcher and original
+guard archive do not support those flags. The original launch command below
+keeps both services enabled.
 
 ```bash
 (
@@ -217,6 +221,11 @@ The launch commands above use the stock button path. The optional
 separately to enforce the wait and fresh Square press described below. Its
 [nominal simulation check](GUARDED_SIM_RUNBOOK.md) used a four-second final hold
 and Square 23 seconds after Circle.
+
+Use the [manual placement and hardware setup guide](MANUAL_SETUP.md) to establish
+repeatable visual reference marks and record the robot/board configuration. It
+also distinguishes camera-free policy inputs from the launcher's optional
+camera services. No automatic board-alignment check runs on Circle.
 
 1. **X:** teleoperate beside the board, release the sticks, and let Pupper settle.
    Check placement before circle. The runbook does not assume a timed walking

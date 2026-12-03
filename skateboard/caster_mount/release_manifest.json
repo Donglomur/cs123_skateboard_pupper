@@ -1,6 +1,21 @@
 {
   "artifacts": [
     {
+      "path": "skateboard/caster_mount/deployment_guard/caster_mount_button_guard_optional_services_v1.tar.gz",
+      "bytes": 56462,
+      "sha256": "2eb5ca98b0672a3c34595ffb92969d1ddd5cb82d00b01e30f1d2e02bacf19045"
+    },
+    {
+      "path": "skateboard/caster_mount/deployment_guard/optional_services_v1.patch",
+      "bytes": 35816,
+      "sha256": "26107feac641eabf0bcca1bda0afbb785f4d53a90d091bd55c0ed53c7efe1a01"
+    },
+    {
+      "path": "skateboard/caster_mount/deployment_guard/optional_services_v1_validation.json",
+      "bytes": 3341,
+      "sha256": "51f1aec458b7432541cb0cc380ea303bd93f4d20cad75abced290a6f0dd7bf72"
+    },
+    {
       "bytes": 16115,
       "path": "skateboard/caster_mount/release_evidence/format_provenance.json",
       "sha256": "a0275bcd8f456f2b456ab71d41b0c06ffa104dd365eecd0dd689f89d43bd91e4"
@@ -126,14 +141,19 @@
       "sha256": "325a48c984f0f984f88f959666135f1e28ef3cbf916f1319a35a148530fc6838"
     },
     {
-      "bytes": 17651,
       "path": "skateboard/caster_mount/CONTROLLER_RUNBOOK.md",
-      "sha256": "a1892186bbc6cce4d3b1a730a77effeab5381742e125251293313bbb1dc00277"
+      "bytes": 18237,
+      "sha256": "1981a85f4da2bd1a3387d0dde4257a09b2719d97a75ad509c15b2b9eb3786345"
     },
     {
-      "bytes": 18058,
+      "path": "skateboard/caster_mount/MANUAL_SETUP.md",
+      "bytes": 9309,
+      "sha256": "0fe52605ad4206487a66b5da726d27d00c4310a61678c3f5bf078e4240ce61bf"
+    },
+    {
       "path": "skateboard/caster_mount/README.md",
-      "sha256": "e035ab3b118493921f3185b3df286e1021668036cf4e647102455ccf9c9ee26c"
+      "bytes": 18186,
+      "sha256": "86217dad432e520861a4a0ecfa6f90d2b8633bd198900f9a146fc2c63669503e"
     },
     {
       "bytes": 6358,
@@ -144,6 +164,11 @@
       "bytes": 3589,
       "path": "skateboard/caster_mount/controller_contract.json",
       "sha256": "35e352df3f59035cdf66b144cdb9cf41d88aba15726f93c5a6746a2a40b9fe06"
+    },
+    {
+      "path": "skateboard/caster_mount/deployment_guard/README.md",
+      "bytes": 4432,
+      "sha256": "595607d027f725995bf5cdb8d0320d70233b1905b7cf264b604e6da00cbca074"
     },
     {
       "bytes": 3486,
@@ -612,5 +637,11 @@
     "teacher_controller_scope": "original approximate initialization transcription; source reports retained",
     "verification": "skateboard/caster_mount/release_inputs/verification.json"
   },
-  "upstream_base_commit": "d2cb7d7bafdbf2dfb6166e0e8824223b55a78b69"
+  "upstream_base_commit": "d2cb7d7bafdbf2dfb6166e0e8824223b55a78b69",
+  "optional_launch_services": {
+    "archive": "skateboard/caster_mount/deployment_guard/caster_mount_button_guard_optional_services_v1.tar.gz",
+    "validation": "skateboard/caster_mount/deployment_guard/optional_services_v1_validation.json",
+    "scope": "Source-level optional camera/Foxglove package selection. Defaults and C++ guard unchanged; no new ROS build, hardware execution or physical qualification. Historical original overlay and execution receipts remain unchanged.",
+    "source_diff": "skateboard/caster_mount/deployment_guard/optional_services_v1.patch"
+  }
 }
